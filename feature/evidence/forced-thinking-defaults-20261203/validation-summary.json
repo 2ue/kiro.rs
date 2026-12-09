@@ -1,0 +1,85 @@
+{
+  "candidateSha256": "727f11d3edb01b85420c2b41bdc1361f95b4e7f3c531e88240603b570458e135",
+  "testsSha256": "fb62c81981d8d790c47d146239c16263120fdac01ca0f26024ba5575cf708923",
+  "focusedRust": {
+    "forcedModel": 57,
+    "forceHideThinking": 5,
+    "failed": 0
+  },
+  "clippy": {
+    "actual": 738,
+    "baseline": 849,
+    "passed": true
+  },
+  "ui": {
+    "passed": 111,
+    "failed": 0
+  },
+  "browser": {
+    "passed": true,
+    "checks": [
+      "old config defaults enabled and visible",
+      "save disabled and hidden",
+      "refresh preserves explicit false and hidden",
+      "restore model display and enable",
+      "save summarized display",
+      "390px layout",
+      "no page errors"
+    ],
+    "saved": [
+      {
+        "enabled": false,
+        "display": "omitted"
+      },
+      {
+        "enabled": true,
+        "display": "model"
+      },
+      {
+        "enabled": true,
+        "display": "summarized"
+      }
+    ],
+    "errors": []
+  },
+  "fullRust": "passed on exact current source in full Linux CI; local frozen earlier test fixture had one outdated-default failure",
+  "liveFreeAccounts": "not run; pending test-instance exception choice",
+  "publishedVersion": "forced-v0.0.287 does not include this new default; this is subsequent uncommitted work",
+  "codeCommit": "9ce3af4a7e0768cc56e3e008abebf569bd76a9be",
+  "fullQualityRun": {
+    "id": 47033120747,
+    "url": "https://github.com/2ue/kiro.rs/actions/runs/47033120747",
+    "status": "success",
+    "results": [
+      "Rust tests (default features)\tRun tests\t2026-12-03T04:18:57.5512338Z test result: ok. 3446 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 281.39s",
+      "Rust tests (default features)\tRun tests\t2026-12-03T04:18:59.0629981Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s",
+      "Timing-sensitive tests\tRun timing-sensitive tests\t2026-12-03T04:14:47.4759135Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3455 filtered out; finished in 46.35s",
+      "Frontend and Rust quality gate\tBuild ui\t2026-12-03T04:10:46.2127456Z ^[[32m✓ built in 4.46s^[[39m",
+      "Frontend and Rust quality gate\tCheck Clippy warning baseline\t2026-12-03T04:13:28.0359897Z Clippy emitted 738 warnings; the checked-in baseline allows 849.",
+      "Rust tests (no default features)\tRun tests\t2026-12-03T04:18:39.8916898Z test result: ok. 3446 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 318.01s",
+      "Rust tests (no default features)\tRun tests\t2026-12-03T04:18:41.4155904Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s"
+    ],
+    "default": {
+      "passed": 3446,
+      "failed": 0,
+      "ignored": 19,
+      "loadtestPassed": 31
+    },
+    "noDefault": {
+      "passed": 3446,
+      "failed": 0,
+      "ignored": 19,
+      "loadtestPassed": 31
+    },
+    "timingPassed": 10,
+    "releaseBuild": "passed"
+  },
+  "postgresRoundTrip": "passed against real isolated PostgreSQL in local full suite",
+  "localFullCaveat": "Frozen binary predates the test-only omitted-setting correction; its WebSearch hidden test failed under the new visible default. Current CI contains the explicit omitted setting.",
+  "localFull": {
+    "passed": 3445,
+    "failed": 1,
+    "ignored": 19,
+    "note": "binary predates test-only explicit omitted correction; corrected source full CI passed"
+  }
+}

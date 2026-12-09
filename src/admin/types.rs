@@ -217,6 +217,8 @@ pub struct CredentialRuntimeItem {
     pub recent_scheduler_selection_count_5m: u32,
     pub scheduler_selection_pressure: f64,
     pub scheduler_score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -418,6 +420,8 @@ pub struct CredentialListItem {
     /// 429 临时风控是否自动禁用账号。
     pub rate_limit_auto_disable_enabled: bool,
     pub warmup_remaining: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -611,6 +615,8 @@ pub struct CredentialStatusItem {
     /// 预热剩余请求数。
     pub warmup_remaining: u32,
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -1091,6 +1097,8 @@ pub struct AddCredentialRequest {
     pub enable_overage_after_import: Option<bool>,
 
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default)]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -1283,6 +1291,8 @@ pub struct BatchCredentialImportDefaults {
     pub warmup_remaining: Option<u32>,
     #[serde(default)]
     pub enable_overage_after_import: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default)]
     pub supported_models: Option<Vec<String>>,
     #[serde(default)]
@@ -1559,6 +1569,16 @@ pub struct BatchUpdateCredentialsRequest {
     pub proxy_resource_ids: Vec<u64>,
     #[serde(default)]
     pub model_filter: Option<SetSupportedModelsRequest>,
+    #[serde(default)]
+    pub forced_target_model: Option<SetForcedTargetModelRequest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetForcedTargetModelRequest {
+    /// 空字符串或 null 清除覆盖，恢复继承全局。
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1798,6 +1818,63 @@ pub struct ProfileArnSyncResponse {
 pub struct LoadBalancingModeResponse {
     /// 当前模式（"priority"、"balanced"、"health_balanced" 或 "weighted_least_inflight"）
     pub mode: String,
+}
+
+/// 满分配置的一行差异：当前值、目标值、以及它影响哪个检测面。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRow {
+    pub path: &'static str,
+    pub current: serde_json::Value,
+    pub target: serde_json::Value,
+    pub why: &'static str,
+    pub changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileResponse {
+    pub rows: Vec<ScoreProfileRow>,
+    pub pending: usize,
+    pub backups: Vec<ScoreProfileBackup>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileBackup {
+    pub id: String,
+    pub label: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileApplyRequest {
+    /// 备份用的备注，缺省时按时间生成。
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileApplyResponse {
+    pub applied: usize,
+    pub backup_id: String,
+    pub backup_label: String,
+    pub rows: Vec<ScoreProfileRow>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRestoreRequest {
+    pub id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRestoreResponse {
+    pub restored_from: String,
+    pub restored_label: Option<String>,
 }
 
 /// 系统版本响应
@@ -2096,6 +2173,7 @@ pub struct RuntimeConfigResponse {
     pub kiro_agent_mode_strategy: KiroAgentModeStrategy,
     pub model_resolution_mode: ModelResolutionMode,
     pub model_mapping: ModelMappingConfig,
+    pub forced_model_mapping: crate::model::forced_model_mapping::ForcedModelMappingConfig,
     pub extract_thinking: bool,
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
@@ -2400,6 +2478,8 @@ pub struct UpdateRuntimeConfigRequest {
     #[serde(default)]
     pub model_mapping: Option<ModelMappingConfig>,
     #[serde(default)]
+    pub forced_model_mapping: Option<crate::model::forced_model_mapping::ForcedModelMappingConfig>,
+    #[serde(default)]
     pub extract_thinking: Option<bool>,
     #[serde(default)]
     pub force_hide_thinking: Option<bool>,
@@ -2467,28 +2547,27 @@ impl ManualModelPricingRequest {
     pub fn to_pricing(&self) -> Option<ModelPricing> {
         let input = cost_per_token(self.input_cost_per_million)?;
         let output = cost_per_token(self.output_cost_per_million)?;
-        let cache_creation = self
-            .cache_creation_input_cost_per_million
-            .and_then(cost_per_token)
-            .unwrap_or(input * 1.25);
-        let cache_read = self
-            .cache_read_input_cost_per_million
-            .and_then(cost_per_token)
-            .unwrap_or(input * 0.1);
-        let cache_creation_1h = self
-            .cache_creation_1h_input_cost_per_million
-            .and_then(cost_per_token)
-            .unwrap_or(0.0);
-        Some(
-            ModelPricing {
-                input_cost_per_token: input,
-                output_cost_per_token: output,
-                cache_creation_input_token_cost: cache_creation,
-                cache_creation_1h_input_token_cost: cache_creation_1h,
-                cache_read_input_token_cost: cache_read,
-            }
-            .with_derived_cache_creation_1h_cost(),
-        )
+        let cache_creation = match self.cache_creation_input_cost_per_million {
+            Some(value) => cost_per_token(value)?,
+            None => input * 1.25,
+        };
+        let cache_read = match self.cache_read_input_cost_per_million {
+            Some(value) => cost_per_token(value)?,
+            None => input * 0.1,
+        };
+        let cache_creation_1h = match self.cache_creation_1h_input_cost_per_million {
+            Some(value) => cost_per_token(value)?,
+            None => 0.0,
+        };
+        let pricing = ModelPricing {
+            input_cost_per_token: input,
+            output_cost_per_token: output,
+            cache_creation_input_token_cost: cache_creation,
+            cache_creation_1h_input_token_cost: cache_creation_1h,
+            cache_read_input_token_cost: cache_read,
+        }
+        .with_derived_cache_creation_1h_cost();
+        pricing.is_usable().then_some(pricing)
     }
 }
 
@@ -2514,6 +2593,13 @@ pub struct UpsertManualModelRequest {
     pub clear_pricing: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertManualModelPriceRequest {
+    pub model: String,
+    pub pricing: ManualModelPricingRequest,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualModelResponse {
@@ -2533,7 +2619,7 @@ impl ManualModelResponse {
 }
 
 fn cost_per_token(value: f64) -> Option<f64> {
-    value.is_finite().then_some(value.max(0.0) / 1_000_000.0)
+    (value.is_finite() && value >= 0.0).then_some(value / 1_000_000.0)
 }
 
 // ============ 通用响应 ============
@@ -2601,6 +2687,70 @@ impl AdminErrorResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_model_pricing_rejects_negative_or_non_finite_optional_rates() {
+        let valid = ManualModelPricingRequest {
+            input_cost_per_million: 1.0,
+            output_cost_per_million: 2.0,
+            cache_creation_input_cost_per_million: None,
+            cache_creation_1h_input_cost_per_million: None,
+            cache_read_input_cost_per_million: None,
+        };
+        assert!(valid.to_pricing().is_some());
+
+        assert!(
+            ManualModelPricingRequest {
+                input_cost_per_million: 0.0,
+                output_cost_per_million: 0.0,
+                ..valid.clone()
+            }
+            .to_pricing()
+            .is_none()
+        );
+
+        for invalid_rate in [-1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                ManualModelPricingRequest {
+                    input_cost_per_million: invalid_rate,
+                    ..valid.clone()
+                }
+                .to_pricing()
+                .is_none()
+            );
+            assert!(
+                ManualModelPricingRequest {
+                    output_cost_per_million: invalid_rate,
+                    ..valid.clone()
+                }
+                .to_pricing()
+                .is_none()
+            );
+        }
+
+        for invalid_rate in [-1.0, f64::NAN, f64::INFINITY] {
+            for field in 0..3 {
+                let request = ManualModelPricingRequest {
+                    cache_creation_input_cost_per_million: (field == 0).then_some(invalid_rate),
+                    cache_creation_1h_input_cost_per_million: (field == 1).then_some(invalid_rate),
+                    cache_read_input_cost_per_million: (field == 2).then_some(invalid_rate),
+                    ..valid.clone()
+                };
+                assert!(
+                    request.to_pricing().is_none(),
+                    "field={field}, rate={invalid_rate}"
+                );
+            }
+        }
+
+        let zero_one_hour = ManualModelPricingRequest {
+            cache_creation_1h_input_cost_per_million: Some(0.0),
+            ..valid
+        }
+        .to_pricing()
+        .unwrap();
+        assert_eq!(zero_one_hour.cache_creation_1h_input_token_cost, 0.000002);
+    }
 
     #[test]
     fn add_credential_request_accepts_snake_case_import_fields() {

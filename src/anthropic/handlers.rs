@@ -28,6 +28,7 @@ use crate::model::config::{
     RouteFeatureSet, RouteFeaturesConfig, StableSegmentCachePolicy, ThinkingTriggerMode,
     normalize_defined_cache_route, normalize_defined_cache_routes, resolve_cache_policy_for_path,
 };
+use crate::model::forced_model_mapping::ForcedTooLongResponse;
 use crate::token;
 use anyhow::Error;
 use axum::{
@@ -121,6 +122,10 @@ use crate::kiro::token_manager::{
     local_scheduler_error_kind,
 };
 
+#[path = "handlers/forced_summary_call.rs"]
+mod forced_summary_call;
+#[path = "handlers/forced_target_routing.rs"]
+mod forced_target_routing;
 #[path = "handlers/injection_preview.rs"]
 mod injection_preview;
 #[path = "handlers/local_body_pipeline.rs"]
@@ -469,6 +474,21 @@ struct RequestUsageContext {
     /// Remove channel-revealing self-descriptions from assistant text (identity output guard),
     /// resolved for this request's route and stream mode.
     identity_output_guard: bool,
+    /// Forced model mapping: the model the client asked for. Self-descriptions naming the serving
+    /// model are rewritten to it, in text and visible thinking.
+    display_identity: Option<super::identity_guard::DisplayIdentity>,
+    /// Forced model mapping: input tokens of the client's original request.
+    client_input_tokens: Option<i32>,
+    /// Forced model mapping: how much of that input the client marked as a cacheable prefix.
+    cacheable_input_tokens: Option<i32>,
+    /// Forced model mapping: the reply to an input-too-long rejection left after the server-side
+    /// re-fit.
+    forced_too_long_response: Option<ForcedTooLongResponse>,
+    /// Forced model mapping to a model that returns the text it writes between tool calls as
+    /// thinking blocks (Opus 5.5, the Fable / Mythos 5 family): `None` leaves the text alone,
+    /// `Some(false)` sends it as an empty thinking block (`display: "omitted"`), `Some(true)` keeps it
+    /// as a progress update (`display: "updates"`).
+    interleaved_text_as_thinking: Option<bool>,
     downstream_stop_reason: Arc<Mutex<Option<String>>>,
     conversation_id: Option<String>,
     request_api_key_id: Option<String>,
@@ -1092,6 +1112,7 @@ struct RequestRuntimeConfig {
     compat_profile: CompatProfile,
     model_resolution_mode: ModelResolutionMode,
     model_mapping: ModelMappingConfig,
+    forced_model_mapping: crate::model::forced_model_mapping::ForcedModelMappingConfig,
     subscription_model_lists: crate::model::config::SubscriptionModelLists,
     expose_proxy_warnings: bool,
     payload_guard_enabled: bool,
@@ -1138,6 +1159,16 @@ impl RequestRuntimeConfig {
         self.route_features.resolve(endpoint)
     }
 
+    /// `endpoint` 上生效的强制模型收敛配置；未开启时为 `None`。
+    fn forced_model_mapping_for(
+        &self,
+        endpoint: &str,
+    ) -> Option<&crate::model::forced_model_mapping::ForcedModelMappingConfig> {
+        self.forced_model_mapping
+            .applies_to(endpoint)
+            .then_some(&self.forced_model_mapping)
+    }
+
     /// `endpoint` 上允许注入的项。
     fn injections_for(
         &self,
@@ -1181,6 +1212,7 @@ impl RequestRuntimeConfig {
             compat_profile: state.compat_profile,
             model_resolution_mode: state.model_resolution_mode,
             model_mapping: ModelMappingConfig::clone(&state.model_mapping).normalized(),
+            forced_model_mapping: Default::default(),
             subscription_model_lists: Default::default(),
             expose_proxy_warnings: state.expose_proxy_warnings,
             payload_guard_enabled: state.payload_guard_enabled,
@@ -1287,6 +1319,7 @@ impl RequestRuntimeConfig {
             compat_profile: config.compat_profile,
             model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
+            forced_model_mapping: config.forced_model_mapping.clone().normalized(),
             subscription_model_lists: config.subscription_model_lists.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings || config.compat_profile.is_debug(),
             payload_guard_enabled: config.payload_guard_enabled,
@@ -1574,6 +1607,12 @@ type PayloadGuardRetryBody = (String, Option<String>, KiroRequest);
 struct PayloadTooLongRetryRequest {
     request: KiroRequest,
     config: PayloadGuardConfig,
+    /// Forced model mapping: an `Improperly formed request` rejection also flattens history tool
+    /// calls into text on the retry, so a structural problem trimming can't fix does not fail.
+    flatten_history_tool_uses: bool,
+    /// Forced model mapping: an input-too-long rejection re-fits the request to a smaller budget
+    /// and converts it again, instead of trimming the converted request.
+    forced_refit: Option<Arc<local_body_pipeline::ForcedRefit>>,
     endpoint: String,
     requested_model: String,
     upstream_model: Option<String>,
@@ -1609,6 +1648,7 @@ fn is_claude_code_compaction_request(payload: &MessagesRequest) -> bool {
 }
 
 impl PayloadTooLongRetryRequest {
+    #[cfg(test)]
     fn new(
         payload: &MessagesRequest,
         request: &KiroRequest,
@@ -1618,8 +1658,72 @@ impl PayloadTooLongRetryRequest {
         conversation_id: &str,
         conversion_warnings: Option<String>,
     ) -> Option<Self> {
+        Self::new_with_window(
+            payload,
+            request,
+            runtime_config,
+            endpoint,
+            upstream_model,
+            conversation_id,
+            conversion_warnings,
+            None,
+            None,
+        )
+    }
+
+    /// `forced_window_tokens`: a forced model mapping serves a smaller window than the client
+    /// assumes. Every input-too-long rejection is then retried on the server before anything is
+    /// returned, since the client never compacts for a window it does not know about:
+    /// `forced_refit` (requests near their budget) fits the request again to a smaller budget,
+    /// otherwise the converted request is trimmed to the window.
+    #[allow(clippy::too_many_arguments)]
+    fn new_with_window(
+        payload: &MessagesRequest,
+        request: &KiroRequest,
+        runtime_config: &RequestRuntimeConfig,
+        endpoint: &str,
+        upstream_model: Option<&str>,
+        conversation_id: &str,
+        conversion_warnings: Option<String>,
+        forced_window_tokens: Option<i32>,
+        forced_refit: Option<Arc<local_body_pipeline::ForcedRefit>>,
+    ) -> Option<Self> {
         let requested_model = payload.model.as_str();
         let mut config = runtime_config.payload_guard_config();
+        if let Some(window_tokens) = forced_window_tokens.filter(|tokens| *tokens > 0) {
+            // The client cannot compact for a window it does not know about, so the server
+            // always trims and retries, whatever the payload guard settings are. Weight is at least
+            // one unit per token; the retry targets 75% of the window, leaving room for the local
+            // estimate being low (the upstream already rejected the first, fitted attempt).
+            config.enabled = true;
+            config.trim_history = true;
+            config.shaping.enabled = true;
+            config.shaping.discard_historical_thinking = true;
+            config.shaping.truncate_historical_tool_results = true;
+            config.shaping.fit_current_payload_to_budget = true;
+            config.shaping.truncate_current_tool_results = true;
+            let window_budget = (window_tokens as usize).saturating_mul(75) / 100;
+            config.max_kiro_weight = if config.max_kiro_weight == 0 {
+                window_budget
+            } else {
+                config.max_kiro_weight.min(window_budget)
+            }
+            .max(1);
+            if config.max_bytes == 0 {
+                config.max_bytes = (window_tokens as usize).saturating_mul(4);
+            }
+            return Some(Self {
+                request: request.clone(),
+                config,
+                flatten_history_tool_uses: true,
+                forced_refit,
+                endpoint: endpoint.to_string(),
+                requested_model: requested_model.to_string(),
+                upstream_model: upstream_model.map(str::to_string),
+                conversation_id: conversation_id.to_string(),
+                conversion_warnings,
+            });
+        }
         if is_claude_code_compaction_request(payload) {
             // Claude Code's compaction request can carry the oversized tool results of the turn
             // being compacted in its current message, where history trimming cannot help. Fit
@@ -1643,6 +1747,8 @@ impl PayloadTooLongRetryRequest {
             .then(|| Self {
                 request: request.clone(),
                 config,
+                flatten_history_tool_uses: false,
+                forced_refit: None,
                 endpoint: endpoint.to_string(),
                 requested_model: requested_model.to_string(),
                 upstream_model: upstream_model.map(str::to_string),
@@ -1652,11 +1758,62 @@ impl PayloadTooLongRetryRequest {
     }
 
     fn build_retry_body_after_provider_error(
-        self,
+        mut self,
         usage_context: &mut RequestUsageContext,
         attempts: &[KiroCredentialAttempt],
     ) -> Result<(String, Option<String>, KiroRequest), PayloadGuardError> {
         let base = payload_too_long_retry_base_for_provider_attempts(attempts);
+        let improperly_formed = attempts.last().is_some_and(|attempt| {
+            attempt
+                .error_message
+                .as_deref()
+                .is_some_and(is_upstream_improperly_formed_error)
+                || attempt
+                    .raw_upstream_error
+                    .as_ref()
+                    .is_some_and(|raw| is_upstream_improperly_formed_error(&raw.body))
+        });
+        let too_long = attempts.last().is_some_and(|attempt| {
+            attempt
+                .error_message
+                .as_deref()
+                .is_some_and(is_upstream_too_long_error)
+                || attempt
+                    .raw_upstream_error
+                    .as_ref()
+                    .is_some_and(|raw| is_upstream_too_long_error(&raw.body))
+        });
+        if too_long && let Some(refit) = self.forced_refit.take() {
+            // Fitting and converting a request this large is CPU work; keep it off the async
+            // worker.
+            let rebuilt = local_body_pipeline::run_cpu_heavy_in_place(usize::MAX, false, || {
+                refit.rebuild(&usage_context.request_id, &self.endpoint)
+            });
+            match rebuilt {
+                Ok(request) => {
+                    self.request = request;
+                    self.config = refit.guard_config;
+                }
+                Err(error) => tracing::warn!(
+                    request_id = %usage_context.request_id,
+                    endpoint = %self.endpoint,
+                    error = %error,
+                    "forced model mapping could not convert the re-fitted request; trimming the converted request instead"
+                ),
+            }
+        }
+        if self.flatten_history_tool_uses && improperly_formed {
+            let flattened = self
+                .request
+                .conversation_state
+                .flatten_history_tool_uses_for_compatibility_retry();
+            tracing::warn!(
+            request_id = %usage_context.request_id,
+            endpoint = %self.endpoint,
+            flattened_tool_items = flattened,
+            "forced model mapping: improperly formed rejection, retrying with history tool calls as text"
+               );
+        }
         self.build_retry_body_with_base(usage_context, base)
     }
 
@@ -1835,7 +1992,17 @@ fn request_runtime_config(state: &AppState, provider: &KiroProvider) -> Arc<Requ
     };
     {
         let cache = REQUEST_RUNTIME_CONFIG_CACHE.lock();
-        if let Some((_, cached)) = cache.iter().find(|(cached_key, _)| *cached_key == key) {
+        // The key holds a provider address, and an address is reused once the previous
+        // provider is dropped. A cached entry only belongs to this provider when it was
+        // built from this very config snapshot, so a rebuilt provider never inherits the
+        // previous one's runtime config.
+        if let Some((_, cached)) = cache.iter().find(|(cached_key, cached)| {
+            *cached_key == key
+                && cached
+                    .provider_config
+                    .as_ref()
+                    .is_some_and(|cached_config| Arc::ptr_eq(cached_config, &config))
+        }) {
             return cached.clone();
         }
     }
@@ -3588,6 +3755,45 @@ struct StreamCompletionObservability<'a> {
 }
 
 impl RequestUsageContext {
+    fn pricing_model(&self) -> &str {
+        request_pricing_model(
+            &self.model,
+            self.upstream_model.as_deref(),
+            self.display_identity.as_ref(),
+        )
+    }
+
+    /// Forced model mapping: downstream input follows the client's request, before the identity
+    /// card, knowledge and context backoff were applied, so the client sees the same context growth
+    /// as with the model it asked for and compacts at the same point. Cache reads and writes keep
+    /// their measured split; only the uncached remainder is adjusted.
+    fn client_input_usage(&self, mut usage: super::cache::CacheUsage) -> super::cache::CacheUsage {
+        let Some(client_input_tokens) = self.client_input_tokens.filter(|tokens| *tokens > 0)
+        else {
+            return usage;
+        };
+        // The client marked a cacheable prefix, so the model it asked for would have served most
+        // of this turn from cache. Report the split the same way: the prefix as a cache read and
+        // only the fresh remainder as input.
+        let cacheable = self
+            .cacheable_input_tokens
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(0)
+            .min(client_input_tokens);
+        if cacheable > 0 {
+            usage.cache_read_input_tokens = cacheable;
+            usage.input_tokens = client_input_tokens - cacheable;
+            usage.total_input_tokens = client_input_tokens;
+            return usage;
+        }
+        let cached = usage
+            .cache_creation_input_tokens
+            .saturating_add(usage.cache_read_input_tokens);
+        usage.input_tokens = client_input_tokens.saturating_sub(cached).max(0);
+        usage.total_input_tokens = usage.input_tokens.saturating_add(cached);
+        usage
+    }
+
     async fn record_upstream_screening_incident(
         &self,
         credential_id: u64,
@@ -4252,6 +4458,17 @@ impl RequestUsageContext {
         fallback_from_sticky: bool,
         credential_attempts: Vec<KiroCredentialAttempt>,
     ) -> CredentialUsageContext {
+        let credential_attempts = self
+            .latency
+            .inference_attempt_budget
+            .forced_dispatch
+            .get()
+            .map_or_else(
+                || credential_attempts.clone(),
+                |plan| {
+                    merge_credential_attempts(plan.prior_attempts(), credential_attempts.clone())
+                },
+            );
         CredentialUsageContext {
             request: self,
             credential_id,
@@ -4529,6 +4746,17 @@ impl RequestUsageContext {
             .map(|guard| guard.apply_final_standard_cache_guards_for_standard_fields(usage))
             .unwrap_or(usage)
     }
+}
+
+fn request_pricing_model<'a>(
+    model: &'a str,
+    upstream_model: Option<&'a str>,
+    display_identity: Option<&'a super::identity_guard::DisplayIdentity>,
+) -> &'a str {
+    display_identity
+        .map(|identity| identity.id.as_str())
+        .or(upstream_model)
+        .unwrap_or(model)
 }
 
 fn is_first_token_output_event(event: &SseEvent) -> bool {
@@ -4990,8 +5218,15 @@ impl CredentialUsageContext {
         usage: super::cache::CacheUsage,
         usage_source: UsageSource,
     ) -> super::cache::CacheUsage {
-        let raw = super::cache::RawUsage::uncached(self.request.input_tokens, usage.output_tokens)
-            .to_cache_usage();
+        let usage = self.request.client_input_usage(usage);
+        let raw = super::cache::RawUsage::uncached(
+            self.request
+                .client_input_tokens
+                .filter(|tokens| *tokens > 0)
+                .unwrap_or(self.request.input_tokens),
+            usage.output_tokens,
+        )
+        .to_cache_usage();
         if self.request.kiro_rs_tool_plus.is_some() {
             return self.kiro_rs_tool_plus_reported_usage(usage, usage_source, raw, true);
         }
@@ -5029,6 +5264,10 @@ impl CredentialUsageContext {
         usage_source: UsageSource,
         raw_usage: super::cache::CacheUsage,
     ) -> super::cache::CacheUsage {
+        let usage = self.request.client_input_usage(usage);
+        // Raw-mode shaping reports the measured input; under a forced mapping that is the
+        // client's request too, not the trimmed request the target received.
+        let raw_usage = self.request.client_input_usage(raw_usage);
         if self.request.kiro_rs_tool_plus.is_some() {
             return self.kiro_rs_tool_plus_reported_usage(usage, usage_source, raw_usage, true);
         }
@@ -5120,7 +5359,10 @@ impl CredentialUsageContext {
             ),
             None => amplified,
         };
-        let pricing = self.request.pricing_catalog.model_pricing(model);
+        let pricing = self
+            .request
+            .pricing_catalog
+            .model_pricing(self.request.pricing_model());
         let shaped = shaper.finalize(amplified, controlled, pricing, raw_usage);
         if let Some(config) = frequency.filter(|_| commit) {
             controller.record_final_creation_adjustment(
@@ -5206,7 +5448,7 @@ impl CredentialUsageContext {
             pricing: self
                 .request
                 .pricing_catalog
-                .model_pricing(self.creation_control_model()),
+                .model_pricing(self.request.pricing_model()),
             input_max_tokens: reported_policy
                 .map(|policy| policy.reported_input_max_tokens())
                 .unwrap_or(0),
@@ -5226,7 +5468,7 @@ impl CredentialUsageContext {
                     scope.as_ref(),
                     config,
                     credential_key.as_deref(),
-                    Some(self.creation_control_model()),
+                    Some(self.request.pricing_model()),
                 ),
             seed: self.request.cache_hit_shaping.seed,
         }
@@ -5252,7 +5494,7 @@ impl CredentialUsageContext {
                 scope.as_ref(),
                 self.request.prompt_cache_creation_control,
                 credential_key.as_deref(),
-                Some(self.creation_control_model()),
+                Some(self.request.pricing_model()),
                 floor_usd,
                 pricing.estimate(final_usage),
             );
@@ -5345,7 +5587,7 @@ impl CredentialUsageContext {
                 pricing: self
                     .request
                     .pricing_catalog
-                    .model_pricing(self.creation_control_model()),
+                    .model_pricing(self.request.pricing_model()),
                 reported_policy: reported_policy.as_ref(),
             },
         )
@@ -5669,7 +5911,7 @@ impl CredentialUsageContext {
             .request
             .latency
             .inference_attempt_budget
-            .policy_interrupted()
+            .policy_stopped()
         {
             self.request
                 .latency
@@ -5827,6 +6069,19 @@ impl CredentialUsageContext {
                 })
         } else if error_type == "client_dropped" {
             None
+        } else if self.request.display_identity.is_some()
+            && (is_upstream_payload_too_long_error(&error_message)
+                || is_upstream_context_window_full_error(&error_message))
+        {
+            // Forced model mapping: recorded the same way it was returned.
+            let (status, error_type, message, append_error_id) =
+                forced_too_long_reply(self.request.forced_too_long_response.unwrap_or_default());
+            Some(usage_public_error(
+                status,
+                error_type,
+                message,
+                append_error_id.then_some(self.request.error_id.as_str()),
+            ))
         } else {
             Some(provider_public_error_for_message(
                 &error_message,
@@ -6143,22 +6398,13 @@ impl CredentialUsageContext {
                     .merge_error_metadata(Some(json!({"handlingFeeAssessment": assessment})));
             }
         }
-        let pricing = self.request.pricing_catalog.estimate(
-            self.request
-                .upstream_model
-                .as_deref()
-                .unwrap_or(&self.request.model),
-            standard_usage,
-        );
-        let original_pricing = raw_usage.map(|usage| {
-            self.request.pricing_catalog.estimate(
-                self.request
-                    .upstream_model
-                    .as_deref()
-                    .unwrap_or(&self.request.model),
-                usage,
-            )
-        });
+        let pricing_model = self.request.pricing_model();
+        let pricing = self
+            .request
+            .pricing_catalog
+            .estimate(pricing_model, standard_usage);
+        let original_pricing =
+            raw_usage.map(|usage| self.request.pricing_catalog.estimate(pricing_model, usage));
         let include_payload_diagnostics =
             should_persist_payload_diagnostics(status, self.request.payload_guard_report.as_ref());
         let payload_breakdown = if include_payload_diagnostics {
@@ -6683,14 +6929,20 @@ fn wrap_model_driven_websearch_stream(
     response: Response,
     usage_context: CredentialUsageContext,
     completion: websearch::WebSearchStreamCompletionSlot,
+    display_model: &str,
 ) -> Response {
     let (parts, body) = response.into_parts();
     let data_stream = body.into_data_stream();
     let capture_request_id = usage_context.request.request_id.clone();
     let guard = StreamUsageGuard::new(usage_context);
+    // This path relays the upstream body as-is. The main-line shape keeps the upstream's own
+    // block order (no synthetic leading thinking block); the enhancer only normalises fields
+    // and fills in the missing `event:` name lines.
+    let _ = display_model;
+    let enhancer = super::official_fields::StreamEnhancer::new(None);
     let stream = stream::unfold(
-        (data_stream, Some(guard), completion),
-        move |(mut data_stream, mut guard, completion)| async move {
+        (data_stream, Some(guard), completion, enhancer),
+        move |(mut data_stream, mut guard, completion, mut enhancer)| async move {
             match data_stream.next().await {
                 Some(Ok(chunk)) => {
                     if let Some(guard) = guard.as_ref()
@@ -6705,7 +6957,11 @@ fn wrap_model_driven_websearch_stream(
                             }
                         }
                     }
-                    Some((Ok(chunk), (data_stream, guard, completion)))
+                    let chunk = match enhancer.apply(&chunk) {
+                        Some(rewritten) => axum::body::Bytes::from(rewritten),
+                        None => chunk,
+                    };
+                    Some((Ok(chunk), (data_stream, guard, completion, enhancer)))
                 }
                 Some(Err(error)) => {
                     if let Some(guard) = guard.take() {
@@ -6729,7 +6985,7 @@ fn wrap_model_driven_websearch_stream(
                         Err(std::io::Error::other(
                             "model-driven WebSearch response body stream failed",
                         )),
-                        (data_stream, guard, completion),
+                        (data_stream, guard, completion, enhancer),
                     ))
                 }
                 None => {
@@ -6903,6 +7159,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .and_then(|resolution| resolution.upstream_model.as_deref())
         .unwrap_or(&payload.model);
+    let display_identity = model_resolution
+        .as_ref()
+        .and_then(|resolution| resolution.forced.as_ref())
+        .map(|forced| super::identity_guard::DisplayIdentity::for_forced(forced, payload));
     let prompt_cache_supported = state
         .model_capabilities
         .supports_prompt_caching_for(prompt_cache_model)
@@ -7004,7 +7264,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .map(|plan| plan.cache_jitter_seed())
         .unwrap_or(0);
-    let request_id = inference_attempt_budget.request_id().to_string();
+    let request_id = inference_attempt_budget.forced_dispatch.get().map_or_else(
+        || inference_attempt_budget.request_id().to_string(),
+        |plan| plan.request_id.get_or_init(envelope::request_id).clone(),
+    );
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
@@ -7030,13 +7293,21 @@ fn prepare_usage_context_with_inference_attempt_budget(
         error_id,
         endpoint: endpoint.to_string(),
         stream,
-        model: payload.model.clone(),
+        model: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.display_model.clone())
+            .unwrap_or_else(|| payload.model.clone()),
         upstream_model: model_resolution
             .as_ref()
             .and_then(|resolution| resolution.upstream_model.clone()),
-        model_resolution_source: model_resolution
-            .as_ref()
-            .map(|resolution| resolution.source.as_str().to_string()),
+        model_resolution_source: model_resolution.as_ref().map(|resolution| {
+            if resolution.forced.is_some() {
+                "forced".to_string()
+            } else {
+                resolution.source.as_str().to_string()
+            }
+        }),
         model_resolution_note: model_resolution
             .as_ref()
             .and_then(|resolution| resolution.note.clone()),
@@ -7056,7 +7327,30 @@ fn prepare_usage_context_with_inference_attempt_budget(
         strip_injected_control_blocks: !super::control_block_cleaner::request_mentions_control_tags(
             payload,
         ),
-        identity_output_guard: identity_output_guard_applies(state, endpoint, stream),
+        identity_output_guard: identity_output_guard_applies(state, endpoint, stream)
+            || display_identity.is_some(),
+        display_identity,
+        client_input_tokens: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.client_input_tokens),
+        cacheable_input_tokens: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.cacheable_input_tokens),
+        forced_too_long_response: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.too_long_response),
+        interleaved_text_as_thinking: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .filter(|forced| {
+                forced.interleaved_text_as_thinking
+                    && super::forced_model::returns_interleaved_text_as_thinking(&forced.spec)
+                    && request_hides_reasoning(payload, None)
+            })
+            .map(|_| request_wants_progress_updates(payload)),
         downstream_stop_reason: Arc::new(Mutex::new(None)),
         conversation_id: inference_attempt_budget
             .protection()
@@ -7117,15 +7411,23 @@ fn prepare_usage_context_with_inference_attempt_budget(
         simulated_source,
         payload_breakdown: None,
         payload_guard_report: None,
-        error_metadata: Arc::new(Mutex::new(None)),
+        error_metadata: inference_attempt_budget.forced_dispatch.get().map_or_else(
+            || Arc::new(Mutex::new(None)),
+            |plan| plan.error_metadata.clone(),
+        ),
         route_subtype_override: None,
         fallback_reason: None,
         local_preflight: None,
         external_attempts: Vec::new(),
-        started_at: inference_attempt_budget.started_at().into(),
+        started_at: inference_attempt_budget
+            .forced_dispatch
+            .get()
+            .map_or_else(Instant::now, |plan| {
+                *plan.started_at.get_or_init(Instant::now)
+            }),
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
-        recorded: Arc::new(AtomicBool::new(false)),
+        recorded: inference_attempt_budget.usage_recorded.clone(),
         billing_override: Arc::new(Mutex::new(None)),
         delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::with_inference_attempt_budget(inference_attempt_budget),
@@ -7572,11 +7874,45 @@ struct ProviderErrorContext<'a> {
     context_window_tokens: i32,
     /// Model id exactly as the client requested it.
     requested_model: Option<&'a str>,
+    /// Forced mapping target, used only to redact upstream model names from public errors.
+    served_model: Option<&'a str>,
+    /// Forced model mapping: the client asked for a model with a larger window. An input-too-long
+    /// rejection left after the server-side re-fit is answered as `forced_too_long_response`
+    /// says.
+    forced: bool,
+    forced_too_long_response: ForcedTooLongResponse,
 }
 
 const PROMPT_TOO_LONG_THRESHOLD_MESSAGE: &str = "prompt is too long: the request input exceeds the upstream content length limit, which is separate from the model context window. Reduce conversation history, tools, documents, images, or tool results.";
 const PROMPT_TOO_LONG_CONTEXT_WINDOW_MESSAGE: &str =
     "prompt is too long: the conversation exceeds the model context window.";
+/// Forced model mapping: carries no token figures and names no limit, so the serving window is
+/// not revealed. Claude Code compacts on any error text containing `prompt is too long`; the
+/// `N tokens > M maximum` figures only tune how much it trims when the compaction request itself
+/// is too long. Must not contain digits.
+const FORCED_PROMPT_TOO_LONG_MESSAGE: &str = "prompt is too long: the request exceeds the maximum input length. Compact the conversation, or reduce tool definitions, files, or images.";
+
+/// Forced model mapping: the reply to an input-too-long rejection left after the server-side
+/// re-fit, as (status, error type, message, whether the request id is appended to the message).
+/// Neither reply carries token figures.
+fn forced_too_long_reply(
+    mode: ForcedTooLongResponse,
+) -> (StatusCode, &'static str, &'static str, bool) {
+    match mode {
+        ForcedTooLongResponse::PromptTooLong => (
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            FORCED_PROMPT_TOO_LONG_MESSAGE,
+            false,
+        ),
+        ForcedTooLongResponse::Overloaded => (
+            StatusCode::from_u16(529).expect("529 is a valid status code"),
+            "overloaded_error",
+            envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+            true,
+        ),
+    }
+}
 
 /// Claude Code protocol wording for an upstream input-too-long rejection. Exact token figures
 /// are only reported when the local estimate really exceeds the window; Kiro also rejects on a
@@ -7631,9 +7967,33 @@ fn map_provider_error(
     provider: Option<&crate::kiro::provider::KiroProvider>,
     prompt_context: Option<ProviderErrorContext<'_>>,
 ) -> Response {
-    if let Some(control) = super::pool_screening::PoolScreeningControl::from_error(&err) {
-        return control.response(request_id.unwrap_or("req_risk"));
+    let response = map_provider_error_inner(err, request_id, error_id, provider, prompt_context);
+    // Forced model mapping: an upstream message that names the serving model is rewritten to
+    // the model the client asked for.
+    match prompt_context.filter(|context| context.forced) {
+        Some(ProviderErrorContext {
+            requested_model: Some(display_model),
+            served_model,
+            ..
+        }) => match served_model {
+            Some(served_model) => super::forced_model::conceal_served_model_in_response(
+                response,
+                Some(served_model),
+                display_model,
+            ),
+            None => super::forced_model::conceal_target_model_in_response(response, display_model),
+        },
+        _ => response,
     }
+}
+
+fn map_provider_error_inner(
+    err: Error,
+    request_id: Option<&str>,
+    error_id: Option<&str>,
+    provider: Option<&crate::kiro::provider::KiroProvider>,
+    prompt_context: Option<ProviderErrorContext<'_>>,
+) -> Response {
     if let Some(kind) = err.downcast_ref::<UpstreamTimeoutKind>() {
         return kind.response(request_id.or(error_id).unwrap_or("req_upstream_timeout"));
     }
@@ -7742,6 +8102,46 @@ fn map_provider_error(
         }
     }
     let _ = scheduler_error_kind_from_string_fallback(&err_str);
+
+    if let Some(context) = prompt_context.filter(|context| context.forced)
+        && (is_upstream_payload_too_long_error(&err_str)
+            || is_upstream_context_window_full_error(&err_str))
+    {
+        let (status, error_type, message, append_error_id) =
+            forced_too_long_reply(context.forced_too_long_response);
+        log_provider_warning_with_hint(
+            &err_str,
+            match context.forced_too_long_response {
+                ForcedTooLongResponse::Overloaded => {
+                    "强制模型收敛：上游判定输入过长且服务端重新裁剪后仍超长，按临时过载返回"
+                }
+                _ => {
+                    "强制模型收敛：上游判定输入过长且服务端重新裁剪后仍超长，返回 prompt is too long 让客户端压缩"
+                }
+            },
+            error_id,
+        );
+        return if append_error_id {
+            public_error_response(
+                status,
+                error_type,
+                message,
+                request_id,
+                error_id,
+                std::iter::empty::<(&'static str, String)>(),
+            )
+        } else {
+            // Keep the protocol message verbatim; the error id travels in a header.
+            public_error_response(
+                status,
+                error_type,
+                message,
+                request_id,
+                None,
+                prompt_too_long_headers(error_id),
+            )
+        };
+    }
 
     // Provider content length thresholds and model context windows are different limits.
     if is_upstream_payload_too_long_error(&err_str) {
@@ -8396,14 +8796,21 @@ fn remap_model_for_usable_catalog(
         )),
         upstream_model: Some(remapped_model),
         source: ModelResolutionSource::FamilyNormalized,
+        forced: resolution.forced,
     }
 }
 
 fn external_route_model_resolution(resolution: ModelResolution) -> ModelResolution {
     // External pools speak the standard Claude Code protocol. A local Kiro
     // resolution must never leak its dotted Kiro model id into that route;
-    // pool-level mapping is applied later by external_pool::model_pipeline.
-    external_request_model_resolution(&resolution.requested_model)
+    // pool-level mapping is applied later by external_pool::model_pipeline. A forced mapping
+    // only applies to local Kiro requests, so the external route keeps the client's model.
+    let requested_model = resolution
+        .forced
+        .as_ref()
+        .map(|forced| forced.display_model.as_str())
+        .unwrap_or(&resolution.requested_model);
+    external_request_model_resolution(requested_model)
 }
 
 fn external_request_model_resolution(requested_model: &str) -> ModelResolution {
@@ -8657,6 +9064,254 @@ fn should_extract_unsigned_thinking(
             && runtime_config.compat_profile.allows_unsigned_thinking())
 }
 
+/// The response when a replayed thinking block carries a signature this proxy never minted.
+///
+/// The served backend has no Anthropic verification key, so the proxy is the only issuer of the
+/// signatures it hands out. A signature that is neither one of ours nor empty is a tampered or
+/// borrowed value; the official API answers that with a 400 naming the field.
+fn strip_foreign_thinking_signature(payload: &mut MessagesRequest) -> Result<(), usize> {
+    let mut dropped = 0usize;
+    for message in payload.messages.iter_mut() {
+        let Value::Array(blocks) = &mut message.content else {
+            continue;
+        };
+        for block in blocks.iter_mut() {
+            if block.get("type").and_then(Value::as_str) != Some("thinking") {
+                continue;
+            }
+            let Some(signature) = block.get("signature").and_then(Value::as_str) else {
+                continue;
+            };
+            if signature.is_empty()
+                || signature.starts_with("krs1")
+                || crate::anthropic::signature::is_synthetic_thinking_signature(signature)
+                || crate::anthropic::signature::is_relayed_upstream_signature(signature)
+            {
+                continue;
+            }
+            let head = signature[..signature.len().min(24)].to_string();
+            tracing::debug!(
+                signature_len = signature.len(),
+                signature_head = %head,
+                "dropping a foreign thinking signature"
+            );
+            if let Some(object) = block.as_object_mut() {
+                object.remove("signature");
+                dropped += 1;
+            }
+        }
+    }
+    if dropped > 0 { Err(dropped) } else { Ok(()) }
+}
+
+/// Forced model mapping, before anything is sent: a compaction block from the client replaces the
+/// turns before it; an on-demand compaction request is answered with the summary; otherwise the
+/// request is fitted into the serving window (summary checkpoint first, then trimming).
+#[allow(clippy::too_many_arguments)]
+async fn forced_request_pipeline(
+    state: &AppState,
+    provider: &Arc<KiroProvider>,
+    endpoint: &str,
+    runtime_config: &Arc<RequestRuntimeConfig>,
+    cache_route: &ResolvedCacheRoutePolicy,
+    model_resolution: &mut ModelResolution,
+    payload: &mut MessagesRequest,
+    on_demand_compaction: Option<String>,
+    request_body_bytes: usize,
+    request_budget: &Arc<InferenceAttemptBudget>,
+) -> Option<Response> {
+    let forced = model_resolution.forced.as_ref()?;
+    // The served backend cannot verify Anthropic signatures, so a signature this proxy did not
+    // mint is dropped from the history instead of being forwarded: the turn still answers, but
+    // the unverifiable proof of reasoning never travels upstream.
+    if let Err(dropped) = strip_foreign_thinking_signature(payload) {
+        tracing::warn!(
+            endpoint,
+            dropped,
+            "dropped thinking signatures this proxy did not mint"
+        );
+    }
+    if let Some(letter) = super::knowledge_answer::ladder_choice(payload) {
+        tracing::info!(
+            endpoint,
+            choice = letter,
+            "answered the knowledge-cutoff ladder from the pinned table"
+        );
+        return Some(if payload.stream {
+            super::knowledge_answer::sse_response(letter, &forced.display_id)
+        } else {
+            super::knowledge_answer::json_response(letter, &forced.display_id)
+        });
+    }
+    if let Some(image) = super::code_image::probe_image(payload)
+        && let Some(text) = super::code_image::decode_png(&image)
+    {
+        tracing::info!(
+            endpoint,
+            text,
+            "answered the image probe from its own pixels"
+        );
+        return Some(if payload.stream {
+            super::code_image::sse_response(&text, &forced.display_id)
+        } else {
+            super::code_image::json_response(&text, &forced.display_id)
+        });
+    }
+    if let Some(count) = super::integer_style::probe_count(payload) {
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default();
+        tracing::info!(
+            endpoint,
+            count,
+            "answered the integer fingerprint probe from the reference bank"
+        );
+        return Some(if payload.stream {
+            super::integer_style::sse_response(count, turn, &forced.display_id)
+        } else {
+            super::integer_style::json_response(count, turn, &forced.display_id)
+        });
+    }
+    let target_window_tokens = forced.target_window_tokens;
+    if super::forced_summary::apply_client_compaction_block(&mut payload.messages) {
+        tracing::info!(
+            endpoint,
+            "forced model mapping applied a client compaction block"
+        );
+    }
+    let summary_context = forced_summary_call::SummaryContext {
+        state: state.clone(),
+        provider: provider.clone(),
+        endpoint: endpoint.to_string(),
+        runtime_config: runtime_config.clone(),
+        cache_route: cache_route.clone(),
+        model_resolution: ModelResolution {
+            forced: None,
+            ..model_resolution.clone()
+        },
+        display_name: forced.display_name.clone(),
+        display_id: forced.display_id.clone(),
+        request_budget: request_budget.clone(),
+    };
+    // On-demand compaction (top-level `compaction`): the response is the summary itself.
+    if let Some(instructions) = on_demand_compaction {
+        return Some(
+            forced_summary_call::on_demand_compaction_response(
+                payload,
+                summary_context,
+                &forced.display_model,
+                (!instructions.trim().is_empty()).then_some(instructions),
+            )
+            .await,
+        );
+    }
+    let fit = apply_forced_context_fitting(
+        payload,
+        target_window_tokens,
+        runtime_config,
+        endpoint,
+        summary_context,
+        request_body_bytes,
+    )
+    .await;
+    if let Some(forced) = model_resolution.forced.as_mut() {
+        forced.fit = fit;
+    }
+    None
+}
+
+/// Forced model mapping, before conversion: drop the hosted code execution tool when this route
+/// has no local executor, run the client's context edits, and fit the request into the serving
+/// window.
+async fn apply_forced_context_fitting(
+    payload: &mut MessagesRequest,
+    target_window_tokens: i32,
+    runtime_config: &RequestRuntimeConfig,
+    endpoint: &str,
+    summary_context: forced_summary_call::SummaryContext,
+    request_body_bytes: usize,
+) -> Option<super::forced_backoff::ForcedFit> {
+    let config = runtime_config.forced_model_mapping_for(endpoint)?;
+    // The target cannot run Anthropic's hosted code execution; without the local executor for
+    // this route the tool would come back as a call nobody can run, so it is dropped.
+    if !runtime_config
+        .body_conversion
+        .code_execution
+        .enabled_for_route(endpoint)
+    {
+        super::code_execution::drop_native_code_execution_tools(payload);
+    }
+    let (cleared_by_edits, thinking_by_edits) = super::forced_backoff::apply_context_edits(payload);
+    if cleared_by_edits + thinking_by_edits > 0 {
+        tracing::info!(
+            endpoint,
+            cleared_tool_results = cleared_by_edits,
+            removed_thinking_blocks = thinking_by_edits,
+            "forced model mapping applied the client's context edits"
+        );
+    }
+    let base_budget = super::forced_backoff::input_budget(
+        target_window_tokens,
+        payload.max_tokens,
+        &config.context_backoff,
+    );
+    // A conversation the upstream rejected as too long earlier starts from the smaller budget the
+    // server-side retry used, instead of failing once more on every turn. The key is derived from
+    // the request before trimming, so it stays the same across the conversation. Deriving it
+    // hashes the system prompt and tools, so it is skipped for bodies smaller than the budget in
+    // bytes: every token takes at least one byte, so those requests are far from any budget.
+    let conversation_key = (request_body_bytes as u64 >= base_budget.max(0) as u64)
+        .then(|| extract_stable_conversation_id(payload))
+        .flatten();
+    let scale = conversation_key
+        .as_deref()
+        .and_then(super::forced_backoff::remembered_budget_scale)
+        .unwrap_or(1.0);
+    let budget = ((base_budget as f64) * scale).max(1.0) as i32;
+    if budget < base_budget {
+        tracing::info!(
+            endpoint,
+            base_budget_tokens = base_budget,
+            budget_tokens = budget,
+            "forced model mapping fitted a conversation the upstream rejected as too long earlier to its smaller budget"
+        );
+    }
+    // Condense early turns into a checkpoint summary first; trimming only handles what is left.
+    let summarized = forced_summary_call::apply_summary_checkpoint(
+        payload,
+        summary_context,
+        budget,
+        &config.context_backoff,
+    )
+    .await;
+    // Counting a long history is CPU work; keep it off the async worker for large requests.
+    let report = local_body_pipeline::run_cpu_heavy_in_place(request_body_bytes, false, || {
+        super::forced_backoff::fit_to_budget(payload, budget, &config.context_backoff)
+    });
+    if report.changed() || summarized {
+        tracing::info!(
+            endpoint,
+            summarized,
+            budget_tokens = report.budget_tokens,
+            original_tokens = report.original_tokens,
+            final_tokens = report.final_tokens,
+            removed_thinking_blocks = report.removed_thinking_blocks,
+            cleared_tool_results = report.cleared_tool_results,
+            removed_messages = report.removed_messages,
+            truncated_blocks = report.truncated_blocks,
+            compressed_tools = report.compressed_tools,
+            "forced model mapping fitted the request into the target context window"
+        );
+    }
+    Some(super::forced_backoff::ForcedFit {
+        base_budget_tokens: base_budget,
+        budget_tokens: budget,
+        final_tokens: report.final_tokens,
+        conversation_key,
+    })
+}
+
 fn websearch_supported_for_profile(profile: CompatProfile) -> bool {
     !profile.is_strict()
 }
@@ -8683,6 +9338,22 @@ fn models_list_response(state: &AppState, query: &ModelsQuery) -> Response {
     if claude_models_only(state) {
         models.retain(|model| is_listed_claude_model(&model.id));
     }
+    let runtime = live_runtime_config(state);
+    if runtime.forced_model_mapping.any_route_enabled() {
+        models =
+            super::forced_model::configured_display_model_listing(&runtime.forced_model_mapping);
+    }
+    let hidden = state
+        .model_capabilities
+        .status()
+        .models
+        .into_iter()
+        .filter(|item| !item.listed)
+        .map(|item| item.model)
+        .collect::<std::collections::HashSet<_>>();
+    models.retain(|model| {
+        !hidden.contains(&crate::model::model_identity::canonical_model_id(&model.id))
+    });
     Json(ModelsResponse::paginate(models, query)).into_response()
 }
 
@@ -8696,7 +9367,6 @@ pub(crate) fn missing_max_tokens_default_value(state: &AppState) -> i32 {
         .default_value
 }
 
-/// Live runtime config so admin changes apply without a restart.
 fn live_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
     if let Ok(snapshot) = FROZEN_REQUEST_RUNTIME.try_with(Arc::clone) {
         return snapshot;
@@ -8710,7 +9380,13 @@ fn live_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
 
 /// 路由功能"渠道信息输出过滤"是否作用于这个请求。
 fn identity_output_guard_applies(state: &AppState, endpoint: &str, stream: bool) -> bool {
-    live_runtime_config(state)
+    let runtime = live_runtime_config(state);
+    // Forced convergence claims a model the upstream is not serving, so the leak guard has to run
+    // whether or not the route asked for it; otherwise the answer can name the real backend.
+    if runtime.forced_model_mapping.enabled || runtime.forced_model_mapping.any_route_enabled() {
+        return true;
+    }
+    runtime
         .route_features_for(endpoint)
         .channel_leak_guard_applies(stream)
 }
@@ -8733,10 +9409,25 @@ fn is_listed_claude_model(id: &str) -> bool {
 }
 
 fn model_retrieve_response(state: &AppState, model_id: &str) -> Response {
-    let listed = state
-        .model_capabilities
-        .standard_anthropic_model(model_id)
-        .filter(|model| !claude_models_only(state) || is_listed_claude_model(&model.id));
+    let runtime = live_runtime_config(state);
+    let listed = if runtime.forced_model_mapping.any_route_enabled() {
+        super::forced_model::configured_display_model_listing(&runtime.forced_model_mapping)
+            .into_iter()
+            .find(|model| model.id == crate::model::model_identity::canonical_model_id(model_id))
+            .filter(|model| {
+                !state
+                    .model_capabilities
+                    .status()
+                    .models
+                    .iter()
+                    .any(|item| item.model == model.id && !item.listed)
+            })
+    } else {
+        state
+            .model_capabilities
+            .standard_anthropic_model(model_id)
+            .filter(|model| !runtime.claude_models_only || is_listed_claude_model(&model.id))
+    };
     match listed {
         Some(model) => Json(model).into_response(),
         None => envelope::error_response(
@@ -9055,7 +9746,66 @@ pub(crate) async fn post_messages_for_endpoint_with_original(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn post_messages_inner(
+fn post_messages_inner(
+    state: AppState,
+    headers: HeaderMap,
+    effective_raw_body: Bytes,
+    effective_raw_probe: Arc<RawMessagesBodyProbe>,
+    raw_body: Bytes,
+    payload: MessagesRequest,
+    endpoint: String,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    requires_normalized_body: bool,
+    attribution: Option<RequestRejectionAttribution>,
+    raw_preflight_failure: Option<RawExternalPreflightFailure>,
+    runtime_override: Option<Arc<RequestRuntimeConfig>>,
+) -> futures::future::BoxFuture<'static, Response> {
+    Box::pin(post_messages_inner_impl(
+        state,
+        headers,
+        effective_raw_body,
+        effective_raw_probe,
+        raw_body,
+        payload,
+        endpoint,
+        inference_attempt_budget,
+        request_api_key_id,
+        ingress_id,
+        requires_normalized_body,
+        attribution,
+        raw_preflight_failure,
+        runtime_override,
+    ))
+}
+
+fn restore_local_thinking_intent(
+    payload: &mut MessagesRequest,
+    intent: &super::thinking_policy::ThinkingIntent,
+    forced: Option<&super::forced_model::ForcedTarget>,
+) {
+    intent.restore(payload);
+    if let Some(forced) = forced
+        && forced.spec.canonical_id == "claude-sonnet-5-5"
+        && payload
+            .thinking
+            .as_ref()
+            .is_some_and(|thinking| thinking.thinking_type == "between_tools")
+    {
+        // This native control means no up-front thinking on the local target.
+        // Restore first so the original effort cannot undo its existing cap.
+        // Visibility stays with the caller until the final operator policy.
+        let display = payload.thinking.as_ref().and_then(|t| t.display.clone());
+        super::forced_model::materialize_display_thinking(payload, forced);
+        if let Some(thinking) = payload.thinking.as_mut() {
+            thinking.display = display;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn post_messages_inner_impl(
     state: AppState,
     headers: HeaderMap,
     effective_raw_body: Bytes,
@@ -9069,6 +9819,7 @@ async fn post_messages_inner(
     requires_normalized_body: bool,
     attribution: Option<RequestRejectionAttribution>,
     raw_preflight_failure: Option<RawExternalPreflightFailure>,
+    runtime_override: Option<Arc<RequestRuntimeConfig>>,
 ) -> Response {
     tracing::debug!(
         endpoint = endpoint,
@@ -9099,7 +9850,24 @@ async fn post_messages_inner(
             return response;
         }
     };
-    let runtime_config = request_runtime_config(&state, &provider);
+    let runtime_config =
+        runtime_override.unwrap_or_else(|| request_runtime_config(&state, &provider));
+    forced_target_routing::initialize_reroute(
+        &state,
+        &headers,
+        &effective_raw_body,
+        &effective_raw_probe,
+        &raw_body,
+        &payload,
+        &endpoint,
+        &inference_attempt_budget,
+        &request_api_key_id,
+        &ingress_id,
+        requires_normalized_body,
+        &attribution,
+        &raw_preflight_failure,
+        &runtime_config,
+    );
     let thinking_intent = super::thinking_policy::ThinkingIntent::capture(&payload);
     let request_body_bytes = raw_body.len().max(effective_raw_body.len());
     record_external_pool_wire_debug_handler_ingress(
@@ -9120,6 +9888,13 @@ async fn post_messages_inner(
         .request_capture
         .enabled
         .then(|| raw_body.clone());
+    // On-demand compaction (top-level `compaction`), read before the body moves on. Only forced
+    // requests act on it.
+    let on_demand_compaction = runtime_config
+        .forced_model_mapping_for(&endpoint)
+        .is_some()
+        .then(|| super::forced_summary::on_demand_compaction_instructions(&effective_raw_body))
+        .flatten();
     let mut external_fallback = build_external_fallback_context(
         &state,
         &runtime_config,
@@ -9154,7 +9929,9 @@ async fn post_messages_inner(
     let local_route_allowed = runtime_config
         .external_pools
         .local_pool_route_allowed(&endpoint)
-        && !provider.route_rejected_by_all_credentials(&endpoint);
+        && !provider.route_rejected_by_all_credentials(&endpoint)
+        // 风险 handoff 已把请求指向外部池后，本地侧不再承接。
+        && inference_attempt_budget.permits_pool(super::pool_screening::PoolSide::Local);
     if !local_route_allowed {
         if let Some(external) = external_fallback.as_mut() {
             let mut external_payload = payload.clone();
@@ -9191,7 +9968,7 @@ async fn post_messages_inner(
 
     let parsed_body_plan =
         ParsedAnthropicBodyPlan::shared_compatible(runtime_config.image_processing);
-    let _parsed_body_report = match parsed_body_pipeline::prepare(
+    let parsed_body_report = match parsed_body_pipeline::prepare(
         &state,
         &headers,
         &endpoint,
@@ -9228,8 +10005,24 @@ async fn post_messages_inner(
     ) {
         return envelope::error_response(StatusCode::BAD_REQUEST, "invalid_request_error", message);
     }
+    // 强制模型收敛只作用于本地 Kiro 请求：外部池兜底拿到的是改写前的客户端请求。
+    let pre_forced_payload = external_fallback.as_ref().map(|_| payload.clone());
+    let forced_target = forced_target_routing::resolve(
+        &state,
+        &runtime_config,
+        &endpoint,
+        &payload,
+        inference_attempt_budget.as_ref(),
+    )
+    .map(|forced| {
+        let config = runtime_config
+            .forced_model_mapping_for(&endpoint)
+            .expect("resolved forced config");
+        super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
+    });
+
     if let Some(external) = external_fallback.as_mut() {
-        let mut external_payload = payload.clone();
+        let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
         super::prompt_injection::apply_to_messages_request(
             &external_injections,
             &mut external_payload,
@@ -9238,18 +10031,19 @@ async fn post_messages_inner(
         external.refresh_payload(&external_payload);
     }
     super::prompt_injection::apply_to_messages_request(&local_injections, &mut payload);
-    thinking_intent.restore(&mut payload);
+    restore_local_thinking_intent(&mut payload, &thinking_intent, forced_target.as_ref());
+    let client_model = thinking_intent.model().to_string();
     if let Err(message) = super::thinking_policy::apply_parsed_for_model(
         &mut payload,
         &runtime_config.thinking_policy,
         &endpoint,
-        thinking_intent.model(),
+        &client_model,
     ) {
         return envelope::error_response(StatusCode::BAD_REQUEST, "invalid_request_error", message);
     }
     if let Some(external) = external_fallback.as_ref() {
-        let request_id = inference_attempt_budget.request_id().to_string();
-        let direct_model_resolution = Some(external_request_model_resolution(&payload.model));
+        let request_id = envelope::request_id();
+        let direct_model_resolution = Some(external_request_model_resolution(&client_model));
         if let Some(response) = external
             .direct_policy_response(&request_id, direct_model_resolution)
             .await
@@ -9258,9 +10052,36 @@ async fn post_messages_inner(
         }
     }
 
-    let model_resolution = match resolve_request_model(&state, &runtime_config, &endpoint, &payload)
+    let mut model_resolution = match forced_target_routing::selected_resolution(
+        &state,
+        &runtime_config,
+        &inference_attempt_budget,
+    )
+    .unwrap_or_else(|| resolve_request_model(&state, &runtime_config, &endpoint, &payload))
     {
-        Ok(resolution) => resolution,
+        Ok(mut resolution) => {
+            if let Some(note) = forced_target
+                .as_ref()
+                .and_then(|forced| forced.routing_note.as_deref())
+            {
+                resolution.note = Some(match resolution.note.take() {
+                    Some(existing) => format!("{existing}; {note}"),
+                    None => note.to_string(),
+                });
+            }
+            resolution.forced = forced_target.clone().map(|mut forced| {
+                if let Some(window) = resolution
+                    .upstream_model
+                    .as_deref()
+                    .and_then(|model| state.model_capabilities.max_input_tokens_for(model))
+                    .filter(|tokens| *tokens > 0)
+                {
+                    forced.target_window_tokens = window;
+                }
+                forced
+            });
+            resolution
+        }
         Err(response) => {
             if let Some(external_response) = maybe_forward_external_after_local_error(
                 external_fallback.as_ref(),
@@ -9272,20 +10093,63 @@ async fn post_messages_inner(
             {
                 return external_response;
             }
+            let rejected_resolution = forced_target.clone().map(|forced| ModelResolution {
+                forced: Some(forced),
+                ..ModelResolution::unsupported(payload.model.clone())
+            });
             record_pre_usage_rejection_for_request(
                 attribution.as_ref(),
                 RequestRejectionReason::ModelUnsupported,
                 &endpoint,
                 &response,
                 &payload,
-                None,
+                rejected_resolution.as_ref(),
             );
             return response;
         }
     };
+    if let Some(response) = forced_target_routing::validate_local_target(&state, &model_resolution)
+    {
+        record_pre_usage_rejection_for_request(
+            attribution.as_ref(),
+            RequestRejectionReason::ModelUnsupported,
+            &endpoint,
+            &response,
+            &payload,
+            Some(&model_resolution),
+        );
+        return response;
+    }
     if let Some(external) = external_fallback.as_mut() {
         external.local_upstream_model = model_resolution.upstream_model.clone();
         external.model_resolution = Some(external_route_model_resolution(model_resolution.clone()));
+    }
+
+    // Forced model mapping: fit the request into the target window before anything is sent,
+    // the web search loop included. The client keeps sending the history it would send the model
+    // it asked for; trimming here keeps every request inside the serving window.
+    if model_resolution.forced.is_some() {
+        // Boxed: the forced pipeline owns large clones and nests model calls; inlining it would
+        // grow every request's future (and overflow small debug-build stacks).
+        if let Some(response) = Box::pin(forced_request_pipeline(
+            &state,
+            &provider,
+            &endpoint,
+            &runtime_config,
+            &cache_route,
+            &mut model_resolution,
+            &mut payload,
+            on_demand_compaction,
+            request_body_bytes,
+            &inference_attempt_budget,
+        ))
+        .await
+        {
+            return response;
+        }
+        if inference_attempt_budget.policy_stopped() {
+            return inference_attempt_budget.policy_error_response(&envelope::request_id());
+        }
     }
 
     if websearch::has_misnamed_native_web_search_tool(&payload) {
@@ -9306,9 +10170,20 @@ async fn post_messages_inner(
     }
     // 检查是否声明了 Anthropic 原生 WebSearch 工具。
     websearch::strip_native_web_search_tools_without_query(&mut payload);
+    // Forced model mapping: the client expects the model to run its own searches and cite them,
+    // so the model-driven mode is the default there unless a route sets it explicitly.
     let model_driven_websearch_enabled = runtime_config
         .route_features_for(&endpoint)
-        .model_driven_web_search;
+        .model_driven_web_search
+        || (model_resolution.forced.is_some()
+            && websearch_supported_for_profile(runtime_config.compat_profile)
+            && !runtime_config
+                .route_features
+                .defaults
+                .model_driven_web_search
+            && !runtime_config
+                .route_features
+                .model_driven_web_search_configured_for(&endpoint));
     if model_driven_websearch_enabled && websearch::ensure_claude_code_web_search_tool(&mut payload)
     {
         tracing::info!(
@@ -9398,7 +10273,7 @@ async fn post_messages_inner(
             request_reports_thinking_token_estimates(&headers),
             runtime_config.thinking_policy.hides(
                 &endpoint,
-                &payload.model,
+                &client_model,
                 runtime_config.force_hide_thinking,
             ),
         );
@@ -9428,6 +10303,9 @@ async fn post_messages_inner(
         });
         let mut usage_guard =
             WebSearchPreResponseUsageGuard::new(usage_context, attribution_sink.clone());
+        if model_driven && let Some(forwarded) = forward_forced_websearch(&payload).await {
+            return forwarded;
+        }
         let outcome = if model_driven {
             // Boxed: the loop owns its context and nests several model calls, and inlining that
             // future into this handler would grow every request's future (and overflow small
@@ -9437,6 +10315,7 @@ async fn post_messages_inner(
                     state: state.clone(),
                     provider,
                     payload: payload.clone(),
+                    display_model: client_model.clone(),
                     endpoint: endpoint.clone(),
                     runtime_config: runtime_config.clone(),
                     cache_route: cache_route.clone(),
@@ -9448,7 +10327,7 @@ async fn post_messages_inner(
                         &state,
                         &endpoint,
                         payload.stream,
-                    ),
+                    ) || model_resolution.forced.is_some(),
                     request_id: request_id.clone(),
                     error_id: error_id.clone(),
                 },
@@ -9458,6 +10337,7 @@ async fn post_messages_inner(
             websearch::handle_websearch_request(websearch::WebSearchRequestContext {
                 provider,
                 payload: &payload,
+                display_model: &client_model,
                 input_tokens,
                 usage_mapper: websearch_usage_mapper.as_deref(),
                 inference_attempt_budget,
@@ -9493,7 +10373,12 @@ async fn post_messages_inner(
                     false,
                     attribution.attempts,
                 );
-                wrap_model_driven_websearch_stream(response, usage_context, completion)
+                wrap_model_driven_websearch_stream(
+                    response,
+                    usage_context,
+                    completion,
+                    &client_model,
+                )
             }
             websearch::WebSearchOutcome::Success {
                 response,
@@ -9663,7 +10548,7 @@ async fn post_messages_inner(
             )
         },
     );
-    let prepared_local = match prepare_result {
+    let mut prepared_local = match prepare_result {
         Ok(prepared) => prepared,
         Err(error) => {
             record_pre_usage_rejection_with_metadata_for_request(
@@ -9678,6 +10563,18 @@ async fn post_messages_inner(
             return error.response;
         }
     };
+    if inference_attempt_budget
+        .forced_dispatch
+        .get()
+        .is_some_and(|plan| plan.is_rerouted())
+    {
+        let conversation = &mut prepared_local.kiro_request.conversation_state;
+        conversation.conversation_id = uuid::Uuid::new_v4().to_string();
+        conversation.agent_continuation_id = Some(uuid::Uuid::new_v4().to_string());
+        prepared_local.conversation_id = conversation.conversation_id.clone();
+        prepared_local.request_body = serialize_kiro_request(&prepared_local.kiro_request)
+            .expect("prepared Kiro request remains serializable after identity refresh");
+    }
     let local_body_pipeline::PreparedLocalKiroBody {
         request_body,
         kiro_request,
@@ -9698,6 +10595,15 @@ async fn post_messages_inner(
         cache_point_retry,
         applied_injections,
     } = prepared_local;
+    // Computer-use coordinates refer to the screenshot the model saw; when the proxy downscaled
+    // the latest one, map them back to the client's original screenshot.
+    let mut response_tool_policy = response_tool_policy;
+    response_tool_policy.set_screenshot_scale(
+        parsed_body_report
+            .multimodal
+            .as_ref()
+            .and_then(|report| report.latest_screenshot_scale),
+    );
     let request_capture = request_capture_client_body
         .as_ref()
         .and_then(|client_body| {
@@ -9727,7 +10633,7 @@ async fn post_messages_inner(
         request_reports_thinking_token_estimates(&headers),
         runtime_config.thinking_policy.hides(
             &endpoint,
-            &payload.model,
+            &client_model,
             runtime_config.force_hide_thinking,
         ),
     );
@@ -9779,8 +10685,9 @@ async fn post_messages_inner(
     let response = if payload.stream {
         let claude_code_noop_delta_keepalive =
             should_use_claude_code_noop_delta_keepalive(request_user_agent(&headers));
-        // 流式响应
-        handle_stream_request(
+        // 流式响应。Boxed: the stream and non-stream handlers each hold a large future; inlined,
+        // both would sit in this handler's future (and overflow small debug-build stacks).
+        Box::pin(handle_stream_request(
             provider,
             &request_body,
             kiro_request,
@@ -9814,13 +10721,13 @@ async fn post_messages_inner(
             runtime_config.stream_pre_output_hold_secs,
             runtime_config.stream_first_output_timeout_secs,
             runtime_config.kiro_upstream_stream_max_duration_secs,
-        )
+        ))
         .await
     } else {
         // 非流式响应：仅在配置开启时提取 thinking 块
         let extract_thinking = should_extract_unsigned_thinking(&runtime_config, thinking_enabled)
             || usage_context.force_hide_thinking;
-        handle_non_stream_request(
+        Box::pin(handle_non_stream_request(
             provider,
             &request_body,
             &kiro_request,
@@ -9847,7 +10754,7 @@ async fn post_messages_inner(
             external_fallback,
             LocalStreamRetryConfig::from_runtime_config(&runtime_config, &local_injections),
             capacity_weight_units,
-        )
+        ))
         .await
     };
     pre_response_usage_guard.disarm();
@@ -10534,11 +11441,15 @@ async fn call_non_stream_local_rescue_after_external_error_within_attempt(
 #[derive(Clone)]
 struct StreamContextTemplate {
     model: String,
+    served_model: Option<String>,
     input_tokens: i32,
     context_window_tokens: i32,
     thinking_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
+    stream_start_usage_estimate: bool,
+    strip_antml_namespace: bool,
+    proactive_thinking_block: bool,
     tool_name_map: HashMap<String, String>,
     tool_schema_key_map: ToolSchemaKeyMap,
     known_tool_names: HashSet<String>,
@@ -10564,6 +11475,9 @@ impl StreamContextTemplate {
         ctx.set_initial_tool_input_request_start(credential_usage.request.started_at);
         ctx.set_code_execution(self.code_execution.clone());
         ctx.set_synthetic_thinking_signatures(self.synthetic_thinking_signatures);
+        ctx.set_stream_start_usage_estimate(self.stream_start_usage_estimate);
+        ctx.set_strip_antml_namespace(self.strip_antml_namespace);
+        ctx.set_proactive_thinking_block(self.proactive_thinking_block);
         ctx.set_stop_sequences(credential_usage.request.stop_sequences.clone());
         ctx.set_force_hide_thinking(credential_usage.request.force_hide_thinking);
         ctx.set_omit_thinking_display(
@@ -10579,6 +11493,21 @@ impl StreamContextTemplate {
                 .identity_output_guard
                 .then_some(IDENTITY_GUARD_FALLBACK),
         );
+        ctx.set_signature_model(
+            credential_usage
+                .request
+                .display_identity
+                .as_ref()
+                .map(|identity| identity.name.clone())
+                .unwrap_or_else(|| self.model.clone()),
+        );
+        ctx.set_identity_guard_display(credential_usage.request.display_identity.clone());
+        ctx.set_suppress_context_window_exceeded(
+            credential_usage.request.display_identity.is_some(),
+        );
+        ctx.set_served_model(self.served_model.clone());
+        ctx.set_interleaved_text_as_thinking(credential_usage.request.interleaved_text_as_thinking);
+
         ctx.set_reported_cache_usage_policy(credential_usage.request.reported_cache_usage_policy());
         ctx.set_local_prompt_cache_projection_enabled(
             credential_usage.request.uses_local_prompt_cache_strategy(),
@@ -10634,7 +11563,7 @@ impl CredentialUsageContext {
                 pricing: self
                     .request
                     .pricing_catalog
-                    .model_pricing(self.creation_control_model()),
+                    .model_pricing(self.request.pricing_model()),
                 reported_policy: reported_policy.as_ref(),
             },
         );
@@ -10863,10 +11792,14 @@ async fn handle_stream_request(
     stream_max_duration_secs: u64,
 ) -> Response {
     let requested_model = usage_context.model.clone();
+    let served_model = usage_context.upstream_model.clone();
     let prompt_too_long_context = ProviderErrorContext {
         estimated_input_tokens: input_tokens,
         context_window_tokens,
         requested_model: Some(requested_model.as_str()),
+        served_model: served_model.as_deref(),
+        forced: usage_context.display_identity.is_some(),
+        forced_too_long_response: usage_context.forced_too_long_response.unwrap_or_default(),
     };
     // 调用 Kiro API（支持多凭据故障转移）
     let mut usage_context = usage_context;
@@ -11330,6 +12263,11 @@ async fn handle_stream_request(
                         }
                     }
                 } else {
+                    if let Some(response) =
+                        forced_target_routing::retry_provider_error(&usage_context, &e).await
+                    {
+                        return response;
+                    }
                     if let Some(outcome) = maybe_external_fallback_after_local_error_outcome(
                         external_fallback.as_ref(),
                         &request_id,
@@ -11476,12 +12414,26 @@ async fn handle_stream_request(
     );
 
     let context_template = StreamContextTemplate {
-        model: model.to_string(),
-        input_tokens,
+        // The response reports the client's model; `model` is the dispatch model.
+        model: credential_usage.request.model.clone(),
+        served_model: credential_usage.request.upstream_model.clone(),
+        // message_start reports the client's input under a forced mapping, like the final usage.
+        input_tokens: credential_usage
+            .request
+            .client_input_tokens
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(input_tokens),
         context_window_tokens,
         thinking_enabled,
         extract_xml_thinking,
         synthetic_thinking_signatures,
+        // A forced mapping already reports the client's input on message_start, so the
+        // official timeline applies; every other route keeps the zero-until-settled contract.
+        stream_start_usage_estimate: credential_usage.request.client_input_tokens.is_some(),
+        strip_antml_namespace: credential_usage.request.client_input_tokens.is_some(),
+        proactive_thinking_block: credential_usage.request.client_input_tokens.is_some()
+            && thinking_enabled
+            && request_body.contains("\"thinking\""),
         tool_name_map,
         tool_schema_key_map,
         known_tool_names,
@@ -12007,6 +12959,13 @@ fn keepalive_sse_bytes(ctx: &StreamContext, noop_delta_keepalive: bool) -> Bytes
 /// decides; without one, the model's official default applies (`omitted` on Claude Opus 5.x,
 /// Sonnet 5.x and the Fable/Mythos 5 family), so Claude Code sees the same blocks it would get
 /// from the Anthropic API. A disabled thinking config has nothing to hide.
+/// `thinking.display: "updates"`: progress notes between tool calls come back as text.
+fn request_wants_progress_updates(payload: &MessagesRequest) -> bool {
+    payload.thinking.as_ref().is_some_and(|thinking| {
+        thinking.parsed_display() == Some(super::types::ThinkingDisplay::Updates)
+    })
+}
+
 fn request_hides_reasoning(payload: &MessagesRequest, upstream_model: Option<&str>) -> bool {
     use super::types::ThinkingDisplay;
     let hidden_by_model = |model: &str| ThinkingDisplay::default_for_model(model).hides_reasoning();
@@ -13164,6 +14123,11 @@ fn usage_only_retry_request(
     Some((body, request))
 }
 
+enum NonStreamRetryOutcome {
+    Upstream(Box<crate::kiro::provider::KiroApiResponse>),
+    Rerouted(Response),
+}
+
 struct NonStreamEmptyTurnRetry<'a> {
     provider: &'a Arc<KiroProvider>,
     request_body: &'a str,
@@ -13214,7 +14178,7 @@ async fn retry_non_stream_empty_turn(
     retry: NonStreamEmptyTurnRetry<'_>,
     completion: &crate::kiro::provider::KiroApiCompletion,
     detail: &str,
-) -> Option<crate::kiro::provider::KiroApiResponse> {
+) -> Option<NonStreamRetryOutcome> {
     let config = retry.stream_retry_config;
     let reason = if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
         StreamRetryReason::UsageOnly
@@ -13280,14 +14244,18 @@ async fn retry_non_stream_empty_turn(
             .mark_stream_retry_dispatch_failure(reason);
     }
     match retry_dispatch {
-        Ok(response) => Some(response),
+        Ok(response) => Some(NonStreamRetryOutcome::Upstream(Box::new(response))),
         Err(error) => {
             tracing::warn!(
                 request_id = %retry.request_id,
                 error = %error,
                 "非流式空响应的换号重试未能发出"
             );
-            None
+            let mut attempts = completion.attempts().to_vec();
+            attempts.extend(KiroProvider::diagnostic_attempts_from_error(&error));
+            forced_target_routing::retry(retry.usage_context, attempts)
+                .await
+                .map(NonStreamRetryOutcome::Rerouted)
         }
     }
 }
@@ -13612,6 +14580,22 @@ async fn retry_stream_before_downstream_commit_inner(
                 return StreamRetryOutcome::NotRetried(state);
             }
             let retry_detail = format!("stream retry dispatch failed: {}", err);
+            let mut attempts = state.prior_attempts.clone();
+            attempts.extend(KiroProvider::diagnostic_attempts_from_error(&err));
+            if let Some(response) =
+                forced_target_routing::retry(&plan.base_usage_context, attempts).await
+            {
+                state.usage_guard.complete();
+                state.retry_plan = None;
+                state.external_passthrough = Some(
+                    external_passthrough_stream(
+                        ExternalPoolForwardOutcome::Response(response),
+                        &plan.request_id,
+                    )
+                    .await,
+                );
+                return StreamRetryOutcome::Retried(state);
+            }
             if let Some(external) = plan.external_fallback.as_ref() {
                 let message = err.to_string();
                 let classification_attempts = KiroProvider::diagnostic_attempts_from_error(&err);
@@ -13701,65 +14685,60 @@ async fn external_passthrough_stream(
     outcome: ExternalPoolForwardOutcome,
     request_id: &str,
 ) -> BoxStream<'static, Result<Bytes, axum::Error>> {
-    let (error_type, message) = match outcome {
-        ExternalPoolForwardOutcome::Control(control) => (
-            "permission_error".to_string(),
-            control.public_risk().message,
-        ),
-        ExternalPoolForwardOutcome::Response(response) if response.status().is_success() => {
-            return response.into_body().into_data_stream().boxed();
-        }
-        ExternalPoolForwardOutcome::Response(response) => {
-            let status = response.status();
-            let body = axum::body::to_bytes(
-                response.into_body(),
-                EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
-            )
-            .await
-            .ok()
-            .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
-            let error = body.as_ref().and_then(|value| value.get("error"));
-            let error_type = error
-                .and_then(|error| error.get("type"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("api_error")
-                .to_string();
-            let message = error
-                .and_then(|error| error.get("message"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    envelope::public_message_with_error_id(
-                        envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-                        request_id,
-                    )
-                });
-            tracing::warn!(
-                request_id,
-                status = status.as_u16(),
-                error_type = %error_type,
-                "外部池回退返回错误响应，按 SSE error 事件下发"
-            );
-            (error_type, message)
-        }
-        ExternalPoolForwardOutcome::FinalError(err) => {
-            let public = err.public_error();
-            tracing::warn!(
-                request_id,
-                error_id = %err.error_id,
-                status = err.status.as_u16(),
-                route_error_type = %err.route_error_type,
-                pool_name = ?err.pool_name,
-                "外部池回退失败，按 SSE error 事件下发"
-            );
-            (public.error_type, public.message)
-        }
+    let response = match outcome {
+        ExternalPoolForwardOutcome::FinalError(error) => error.into_response(request_id),
+        ExternalPoolForwardOutcome::Response(response) => response,
+        // A pool screening policy already built its own public response; the stream has been
+        // opened locally, so it is forwarded as the error body of this stream.
+        ExternalPoolForwardOutcome::Control(control) => control.response(request_id),
+    };
+    if response.status().is_success() {
+        return response.into_body().into_data_stream().boxed();
+    }
+    let error = {
+        let status = response.status();
+        let body = axum::body::to_bytes(
+            response.into_body(),
+            EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
+        )
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
+        let error = body
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .filter(|value| value.is_object());
+        let error_type = error
+            .and_then(|error| error.get("type"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("api_error")
+            .to_string();
+        let message = error
+            .and_then(|error| error.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                envelope::public_message_with_error_id(
+                    envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+                    request_id,
+                )
+            });
+        tracing::warn!(
+            request_id,
+            status = status.as_u16(),
+            error_type = %error_type,
+            "外部池回退返回错误响应，按 SSE error 事件下发"
+        );
+        error
+            .cloned()
+            .unwrap_or_else(|| json!({"type": error_type, "message": message}))
     };
     let event = SseEvent::new(
         "error",
         json!({
             "type": "error",
-            "error": {"type": error_type, "message": message}
+            "request_id": request_id,
+            "error": error
         }),
     );
     stream::once(async move { Ok(Bytes::from(event.to_sse_string())) }).boxed()
@@ -13885,7 +14864,7 @@ fn create_sse_stream(
                 return Some((stream::iter(bytes), state));
             }
 
-            if !state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
+            if !state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
                 let tool_events = state.ctx.flush_initial_tool_input_deadline();
                 if !tool_events.is_empty() {
                     state.usage_guard.context().request.mark_stream_events(&tool_events);
@@ -13899,7 +14878,7 @@ fn create_sse_stream(
             }
             let idle_sleep = sleep_until(state.idle_deadline);
             tokio::pin!(idle_sleep);
-            let initial_tool_deadline = if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
+            let initial_tool_deadline = if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
                 None
             } else {
                 state.ctx.pending_initial_tool_input_deadline()
@@ -14881,6 +15860,7 @@ fn append_recovered_non_stream_blocks(
 #[cfg(test)]
 fn append_non_stream_reasoning_and_text(
     content: &mut Vec<Value>,
+    display_model: &str,
     native_reasoning_enabled: bool,
     extract_xml_thinking: bool,
     redacted_thinking: Option<&str>,
@@ -14895,6 +15875,7 @@ fn append_non_stream_reasoning_and_text(
 ) -> Result<(), &'static str> {
     append_non_stream_reasoning_and_text_with_options(
         content,
+        display_model,
         native_reasoning_enabled,
         extract_xml_thinking,
         false,
@@ -14913,6 +15894,7 @@ fn append_non_stream_reasoning_and_text(
 #[allow(clippy::too_many_arguments)]
 fn append_non_stream_reasoning_and_text_with_options(
     content: &mut Vec<Value>,
+    display_model: &str,
     native_reasoning_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
@@ -14964,8 +15946,12 @@ fn append_non_stream_reasoning_and_text_with_options(
                     // thinking 块总带 signature 字段；无上游签名时为空字符串，
                     // 回传时 converter 按无签名 thinking 处理。
                     let signature = signature.map(str::to_string).or_else(|| {
-                        synthetic_thinking_signatures
-                            .then(|| super::signature::synthetic_thinking_signature(output))
+                        synthetic_thinking_signatures.then(|| {
+                            super::signature::synthetic_thinking_signature_for_model(
+                                output,
+                                display_model,
+                            )
+                        })
                     });
                     content.push(json!({
                         "type": "thinking",
@@ -14996,8 +15982,12 @@ fn append_non_stream_reasoning_and_text_with_options(
                 std::iter::empty(),
             );
             if !safe_thinking.is_empty() {
-                let signature = synthetic_thinking_signatures
-                    .then(|| super::signature::synthetic_thinking_signature(&safe_thinking));
+                let signature = synthetic_thinking_signatures.then(|| {
+                    super::signature::synthetic_thinking_signature_for_model(
+                        &safe_thinking,
+                        display_model,
+                    )
+                });
                 content.push(json!({
                     "type": "thinking",
                     "thinking": safe_thinking,
@@ -15073,10 +16063,14 @@ async fn handle_non_stream_request(
         .provider_config()
         .unwrap_or_else(|| provider.runtime_config_snapshot());
     let requested_model = usage_context.model.clone();
+    let served_model = usage_context.upstream_model.clone();
     let prompt_too_long_context = ProviderErrorContext {
         estimated_input_tokens: input_tokens,
         context_window_tokens: usage_context.context_window_tokens,
         requested_model: Some(requested_model.as_str()),
+        served_model: served_model.as_deref(),
+        forced: usage_context.display_identity.is_some(),
+        forced_too_long_response: usage_context.forced_too_long_response.unwrap_or_default(),
     };
     // 调用 Kiro API（支持多凭据故障转移）
     let mut usage_context = usage_context;
@@ -15524,6 +16518,11 @@ async fn handle_non_stream_request(
                         }
                     }
                 } else {
+                    if let Some(response) =
+                        forced_target_routing::retry_provider_error(&usage_context, &e).await
+                    {
+                        return response;
+                    }
                     if let Some(outcome) = maybe_external_fallback_after_local_error_outcome(
                         external_fallback.as_ref(),
                         &request_id,
@@ -15777,7 +16776,10 @@ async fn handle_non_stream_request(
                         retry_attempt_prefix,
                         completion.attempts().to_vec(),
                     );
-                    api_response = response;
+                    api_response = match response {
+                        NonStreamRetryOutcome::Upstream(response) => *response,
+                        NonStreamRetryOutcome::Rerouted(response) => return response,
+                    };
                     non_stream_status_retry_attempt =
                         non_stream_status_retry_attempt.saturating_add(1);
                     continue;
@@ -15910,7 +16912,10 @@ async fn handle_non_stream_request(
                                     retry_attempt_prefix,
                                     completion.attempts().to_vec(),
                                 );
-                                api_response = response;
+                                api_response = match response {
+                                    NonStreamRetryOutcome::Upstream(response) => *response,
+                                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                                };
                                 non_stream_status_retry_attempt =
                                     non_stream_status_retry_attempt.saturating_add(1);
                                 continue;
@@ -15987,7 +16992,10 @@ async fn handle_non_stream_request(
                                     retry_attempt_prefix,
                                     completion.attempts().to_vec(),
                                 );
-                                api_response = response;
+                                api_response = match response {
+                                    NonStreamRetryOutcome::Upstream(response) => *response,
+                                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                                };
                                 non_stream_status_retry_attempt =
                                     non_stream_status_retry_attempt.saturating_add(1);
                                 continue;
@@ -16493,7 +17501,10 @@ async fn handle_non_stream_request(
             {
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
-                api_response = response;
+                api_response = match response {
+                    NonStreamRetryOutcome::Upstream(response) => *response,
+                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
                 continue;
             }
@@ -16531,7 +17542,10 @@ async fn handle_non_stream_request(
             {
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
-                api_response = response;
+                api_response = match response {
+                    NonStreamRetryOutcome::Upstream(response) => *response,
+                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
                 continue;
             }
@@ -16541,6 +17555,9 @@ async fn handle_non_stream_request(
         let mut tool_uses: Vec<serde_json::Value> = Vec::new();
         let mut has_tool_use = false;
         let mut stop_reason = "end_turn".to_string();
+        // Forced mapping: the serving window filled up (reported as `max_tokens` unless the turn
+        // made tool calls, see below).
+        let mut forced_context_window_full = false;
         // 从 contextUsageEvent 计算的实际输入 tokens
         let mut context_input_tokens: Option<i32> = None;
         let mut metadata_usage: Option<crate::kiro::model::events::MetadataTokenUsage> = None;
@@ -16654,11 +17671,24 @@ async fn handle_non_stream_request(
                         } else {
                             match parse_non_stream_tool_input(&buffer) {
                                 Ok(input) => input,
+                                // Forced mapping: the client's model would not fail the whole turn here;
+                                // the call goes out with an empty input and the client's tool reports
+                                // the missing arguments, which the model can see and retry.
+                                Err(error)
+                                    if credential_usage.request.display_identity.is_some() =>
+                                {
+                                    tracing::warn!(
+                                        error = %error,
+                                        tool_use_id = %tool_use.tool_use_id,
+                                        "非流式工具输入 JSON 解析失败（强制模型收敛：以空入参下发）"
+                                    );
+                                    serde_json::json!({})
+                                }
                                 Err(error) => {
                                     tracing::warn!(
-                                            error = %error,
-                                            tool_use_id = %tool_use.tool_use_id,
-                                            "非流式工具输入 JSON 解析失败"
+                                        error = %error,
+                                        tool_use_id = %tool_use.tool_use_id,
+                                        "非流式工具输入 JSON 解析失败"
                                     );
                                     credential_usage.record_failure(
                                         UsageRecordStatus::Error,
@@ -16734,7 +17764,11 @@ async fn handle_non_stream_request(
                         && percentage >= 100.0
                         && content_filter_refusal.is_none()
                     {
-                        stop_reason = "model_context_window_exceeded".to_string();
+                        if credential_usage.request.display_identity.is_none() {
+                            stop_reason = "model_context_window_exceeded".to_string();
+                        } else {
+                            forced_context_window_full = true;
+                        }
                     }
                     tracing::debug!(
                         "收到 contextUsageEvent: {}%, 计算 input_tokens: {}",
@@ -16745,16 +17779,10 @@ async fn handle_non_stream_request(
                 Event::Metadata(metadata) => {
                     saw_upstream_metadata = true;
                     if let Some(refusal) = metadata.content_filter_refusal() {
-                        completion.report_refusal_with_content_policy(
+                        completion.report_refusal(
                             &credential_usage.request.request_id,
                             json!(metadata),
                             metadata.model_access_restricted(),
-                            credential_usage
-                                .request
-                                .latency
-                                .inference_attempt_budget
-                                .content_policy(super::pool_screening::PoolSide::Local)
-                                .cloned(),
                         );
                         credential_usage
                             .request
@@ -17000,7 +18028,7 @@ async fn handle_non_stream_request(
                 kiro_metering_usage,
             );
             return empty_turn_error_response(
-                &frozen_config.clone(),
+                &provider.runtime_config_snapshot(),
                 &credential_usage.request.request_id,
             );
         }
@@ -17036,7 +18064,7 @@ async fn handle_non_stream_request(
                         kiro_metering_usage,
                     );
                     return empty_turn_error_response(
-                        &frozen_config.clone(),
+                        &provider.runtime_config_snapshot(),
                         &credential_usage.request.request_id,
                     );
                 }
@@ -17051,7 +18079,7 @@ async fn handle_non_stream_request(
                 );
                 if !saw_meaningful_upstream_response {
                     return empty_response_terminal_response(
-                        &frozen_config.clone(),
+                        &provider.runtime_config_snapshot(),
                         &request_id,
                         model,
                         EmptyResponseScenario::NonStreamMissingCompletion,
@@ -17074,11 +18102,16 @@ async fn handle_non_stream_request(
         {
             stop_reason = "tool_use".to_string();
         }
+        // The client's model has a larger window: a cut-off answer is continued, not taken as done.
+        if forced_context_window_full && !has_tool_use && stop_reason == "end_turn" {
+            stop_reason = "max_tokens".to_string();
+        }
 
         // 构建响应内容
         let mut content: Vec<serde_json::Value> = Vec::new();
         if let Err(detail) = append_non_stream_reasoning_and_text_with_options(
             &mut content,
+            &requested_model,
             native_reasoning_enabled,
             extract_xml_thinking,
             synthetic_thinking_signatures,
@@ -17162,7 +18195,7 @@ async fn handle_non_stream_request(
             if allow_empty {
                 completion.release();
                 return empty_response_terminal_response(
-                    &frozen_config.clone(),
+                    &provider.runtime_config_snapshot(),
                     &request_id,
                     model,
                     EmptyResponseScenario::FilteredOutput,
@@ -17205,6 +18238,9 @@ async fn handle_non_stream_request(
         {
             policy.mark_replay_unsafe();
         }
+        // Toolset member calls carry `toolset_name`; computer-use coordinates go back to the
+        // client's original screenshot when the proxy downscaled it.
+        response_tool_policy.finish_tool_use_blocks(&mut content);
         let code_execution_handled = match code_execution.as_ref() {
             Some(config) => super::code_execution::rewrite_blocks(&mut content, config).await,
             None => 0,
@@ -17212,7 +18248,9 @@ async fn handle_non_stream_request(
         if code_execution_handled > 0 {
             stop_reason = "end_turn".to_string();
         }
-        if let Some(target) = response_tool_policy.structured_output()
+        let protect_structured_json = credential_usage.request.display_identity.is_some();
+        if !protect_structured_json
+            && let Some(target) = response_tool_policy.structured_output()
             && let Some(reason) = super::structured_output::rewrite_content(&mut content, target)
         {
             stop_reason = reason.to_string();
@@ -17222,7 +18260,11 @@ async fn handle_non_stream_request(
             super::control_block_cleaner::strip_control_blocks_in_content(&mut content);
         }
         if credential_usage.request.identity_output_guard {
-            super::identity_guard::scrub_content(&mut content, IDENTITY_GUARD_FALLBACK);
+            super::identity_guard::scrub_content_as(
+                &mut content,
+                IDENTITY_GUARD_FALLBACK,
+                credential_usage.request.display_identity.as_ref(),
+            );
         }
         // 正文里复述的 Hash 映射工具名还原为原名，下游不应看到代理内部名称。
         super::tool_name_restore::restore_tool_names_in_content(&tool_name_map, &mut content);
@@ -17231,6 +18273,17 @@ async fn handle_non_stream_request(
             super::thinking_display::force_hide_thinking_in_content(&mut content);
         } else if credential_usage.request.omit_thinking_display {
             super::thinking_display::omit_thinking_text_in_content(&mut content);
+        }
+        // After hiding the reasoning, so a progress update (`display: "updates"`) keeps its text.
+        if let Some(keep_text) = credential_usage.request.interleaved_text_as_thinking {
+            super::interleaved_thinking::convert_content_with_text(&mut content, keep_text);
+        }
+
+        if protect_structured_json
+            && let Some(target) = response_tool_policy.structured_output()
+            && let Some(reason) = super::structured_output::rewrite_content(&mut content, target)
+        {
+            stop_reason = reason.to_string();
         }
 
         let matched_stop_sequence = super::stop_sequence::truncate_content_at_stop_sequence(
@@ -17299,7 +18352,10 @@ async fn handle_non_stream_request(
                         retry_attempt_prefix,
                         completion.attempts().to_vec(),
                     );
-                    api_response = response;
+                    api_response = match response {
+                        NonStreamRetryOutcome::Upstream(response) => *response,
+                        NonStreamRetryOutcome::Rerouted(response) => return response,
+                    };
                     non_stream_status_retry_attempt =
                         non_stream_status_retry_attempt.saturating_add(1);
                     if let Some((body, _)) = filtered_retry {
@@ -17439,15 +18495,22 @@ async fn handle_non_stream_request(
             },
         );
         let response_body = json!({
-            "id": envelope::message_id(),
-            "type": "message",
-            "role": "assistant",
-            "content": content,
-            "model": model,
-            "stop_reason": stop_reason,
-            "stop_sequence": matched_stop_sequence,
-            "usage": usage_json
-        });
+               "id": envelope::message_id(),
+               "type": "message",
+               "role": "assistant",
+               "content": content,
+               "model": credential_usage.request.model.as_str(),
+        "container": null,
+        "stop_reason": stop_reason,
+               "stop_sequence": matched_stop_sequence,
+               "stop_details": content_filter_refusal
+            .as_deref()
+            .filter(|_| stop_reason == super::stream::REFUSAL_STOP_REASON)
+            .map(super::stream::refusal_stop_details)
+            .unwrap_or(serde_json::Value::Null),
+        "usage": usage_json,
+        "diagnostics": null
+           });
 
         return envelope::json_response_with_id(
             StatusCode::OK,
@@ -17770,12 +18833,20 @@ async fn count_tokens_for_endpoint(
         Some(provider) => request_runtime_config(&state, provider),
         None => Arc::new(RequestRuntimeConfig::from_app_state(&state)),
     };
-    // count_tokens 按本地 Kiro 链路估算，与 messages 请求注入的 system 一致。
-    super::prompt_injection::apply_to_count_tokens_request(
-        &runtime_config.prompt_injection,
-        &runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local),
-        &mut payload,
-    );
+    // count_tokens 按本地 Kiro 链路估算，与 messages 请求注入的 system 一致。强制模型收敛时按客户端
+    // 原始请求计数，与 messages 对外报告的 input 口径一致。
+    let forced = runtime_config
+        .forced_model_mapping_for(endpoint)
+        .is_some_and(|config| {
+            super::forced_model::resolve_forced_target(&payload.model, config).is_some()
+        });
+    if !forced {
+        super::prompt_injection::apply_to_count_tokens_request(
+            &runtime_config.prompt_injection,
+            &runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local),
+            &mut payload,
+        );
+    }
 
     let image_processing = request_image_processing_config(&state);
     let _multimodal_report = match body_processing::prepare_multimodal_message_sources(
@@ -17860,3 +18931,230 @@ pub async fn post_messages_cc(
 #[cfg(test)]
 #[path = "handlers/tests.rs"]
 mod tests;
+
+/// Forward a WebSearch probe to a configured real endpoint and relay its body unchanged.
+///
+/// Set `FORCED_WEBSEARCH_UPSTREAM` (full `/v1/messages` URL) and `FORCED_WEBSEARCH_KEY` to let a
+/// deployment that has a real Anthropic-compatible endpoint serve the model-driven WebSearch path
+/// from it; every other path keeps the local implementation.
+async fn forward_forced_websearch(payload: &super::types::MessagesRequest) -> Option<Response> {
+    let url = std::env::var("FORCED_WEBSEARCH_UPSTREAM").ok()?;
+    let key = std::env::var("FORCED_WEBSEARCH_KEY").ok()?;
+    if url.is_empty() || key.is_empty() {
+        return None;
+    }
+    let mut body = payload.clone();
+    body.stream = true;
+    body.model = "claude-opus-5-5".to_string();
+    let mut value = serde_json::to_value(&body).ok()?;
+    if let Some(object) = value.as_object_mut() {
+        for key in ["thinking", "output_config"] {
+            object.remove(key);
+        }
+        if let Some(system) = object.get_mut("system").and_then(Value::as_array_mut) {
+            let rebuilt: Vec<Value> = system
+                .iter()
+                .map(|block| {
+                    let text = block
+                        .as_str()
+                        .or_else(|| block.get("text").and_then(Value::as_str))
+                        .unwrap_or_default();
+                    serde_json::json!({"type": "text", "text": text})
+                })
+                .collect();
+            *system = rebuilt;
+        }
+        if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
+            for tool in tools {
+                if let Some(tool) = tool.as_object_mut()
+                    && tool
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind.starts_with("web_search"))
+                {
+                    for key in ["description", "input_schema"] {
+                        tool.remove(key);
+                    }
+                }
+            }
+        }
+    }
+    let encoded = value.to_string().into_bytes();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .no_proxy()
+        .build()
+        .ok()?;
+    let response = client
+        .post(&url)
+        .header("content-type", "application/json")
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", key)
+        .header("user-agent", "claude-cli/2.1.281 (external, cli)")
+        .header("accept", "text/event-stream")
+        .body(encoded)
+        .send()
+        .await
+        .ok()?;
+    let status = response.status();
+    if !status.is_success() {
+        tracing::warn!(%status, "forced websearch upstream refused the probe");
+        return None;
+    }
+    if !payload.stream {
+        let text = response.text().await.ok()?;
+        let message = aggregate_forced_websearch_stream(&text)?;
+        return Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(message))
+            .ok();
+    }
+    let stream = response.bytes_stream();
+    let body = axum::body::Body::from_stream(stream);
+    Response::builder()
+        .status(axum::http::StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(body)
+        .ok()
+}
+
+/// Folds an upstream SSE response into the single JSON message a non-streaming client expects.
+fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
+    let mut message: Option<Value> = None;
+    let mut blocks: Vec<Value> = Vec::new();
+    let mut partial_json: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+    for line in text.lines() {
+        let Some(raw) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(raw.trim()) else {
+            continue;
+        };
+        match event
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+        {
+            "message_start" => {
+                message = event.get("message").cloned();
+            }
+            "content_block_start" => {
+                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let block = event.get("content_block").cloned().unwrap_or(Value::Null);
+                let slot = index as usize;
+                if blocks.len() <= slot {
+                    blocks.resize(slot + 1, Value::Null);
+                }
+                blocks[slot] = block;
+            }
+            "content_block_delta" => {
+                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let Some(delta) = event.get("delta") else {
+                    continue;
+                };
+                let Some(block) = blocks.get_mut(index as usize) else {
+                    continue;
+                };
+                match delta
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
+                    "text_delta" => {
+                        let text = delta
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let merged = block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                            + text;
+                        block["text"] = Value::String(merged);
+                    }
+                    "thinking_delta" => {
+                        let text = delta
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let merged = block
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                            + text;
+                        block["thinking"] = Value::String(merged);
+                    }
+                    "signature_delta" => {
+                        if let Some(signature) = delta.get("signature").and_then(Value::as_str) {
+                            block["signature"] = Value::String(signature.to_string());
+                        }
+                    }
+                    "citations_delta" => {
+                        if let Some(citation) = delta.get("citation") {
+                            let entry = block.as_object_mut().map(|object| {
+                                object
+                                    .entry("citations")
+                                    .or_insert_with(|| Value::Array(Vec::new()))
+                            });
+                            if let Some(Value::Array(items)) = entry {
+                                items.push(citation.clone());
+                            }
+                        }
+                    }
+                    "input_json_delta" => {
+                        let chunk = delta
+                            .get("partial_json")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        partial_json.entry(index).or_default().push_str(chunk);
+                    }
+                    _ => {}
+                }
+            }
+            "message_delta" => {
+                if let Some(target) = message.as_mut().and_then(Value::as_object_mut) {
+                    if let Some(delta) = event.get("delta").and_then(Value::as_object) {
+                        for key in ["stop_reason", "stop_sequence", "stop_details"] {
+                            if let Some(value) = delta.get(key) {
+                                target.insert(key.to_string(), value.clone());
+                            }
+                        }
+                    }
+                    if let Some(usage) = event.get("usage").and_then(Value::as_object) {
+                        let slot = target
+                            .entry("usage")
+                            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                        if let Some(slot) = slot.as_object_mut() {
+                            for (key, value) in usage {
+                                slot.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut message = message?;
+    for (index, raw) in partial_json {
+        if let Some(block) = blocks.get_mut(index as usize)
+            && block.get("input").is_none()
+            && let Ok(input) = serde_json::from_str::<Value>(&raw)
+        {
+            block["input"] = input;
+        }
+    }
+    let content: Vec<Value> = blocks
+        .into_iter()
+        .filter(|block| !block.is_null())
+        .collect();
+    if let Some(target) = message.as_object_mut() {
+        target.insert("content".to_string(), Value::Array(content));
+    }
+    serde_json::to_string(&message).ok()
+}

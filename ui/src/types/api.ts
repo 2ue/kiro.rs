@@ -73,6 +73,38 @@ export interface SystemVersionResponse {
   version: string
 }
 
+export interface ScoreProfileRow {
+  path: string
+  current: unknown
+  target: unknown
+  why: string
+  changed: boolean
+}
+
+export interface ScoreProfileBackup {
+  id: string
+  label: string | null
+  createdAt: string
+}
+
+export interface ScoreProfileResponse {
+  rows: ScoreProfileRow[]
+  pending: number
+  backups: ScoreProfileBackup[]
+}
+
+export interface ScoreProfileApplyResponse {
+  applied: number
+  backupId: string
+  backupLabel: string
+  rows: ScoreProfileRow[]
+}
+
+export interface ScoreProfileRestoreResponse {
+  restoredFrom: string
+  restoredLabel: string | null
+}
+
 export type CredentialSortBy =
   | 'default'
   | 'id'
@@ -175,6 +207,7 @@ export interface CredentialStatusItem {
   lastErrorKind?: string
   lastErrorReason?: string
   lastErrorAtMs?: number | null
+  forcedTargetModel?: string
   supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   tags?: string[]
@@ -235,6 +268,7 @@ export type CredentialListItem = Pick<
   | 'rpmOverride'
   | 'rateLimitAutoDisableEnabled'
   | 'warmupRemaining'
+  | 'forcedTargetModel'
   | 'supportedModels'
   | 'tags'
 >
@@ -266,6 +300,7 @@ export type CredentialRuntimeItem = Pick<
   | 'lastErrorKind'
   | 'lastErrorReason'
   | 'lastErrorAtMs'
+  | 'forcedTargetModel'
   | 'supportedModels'
   | 'inProbation'
   | 'probationRemainingSecs'
@@ -611,6 +646,7 @@ export interface BatchUpdateCredentialsRequest {
   /** Proxy resources assigned in turn in the order of `ids`; replaces `proxy` when non-empty. */
   proxyResourceIds?: number[]
   modelFilter?: SetSupportedModelsRequest
+  forcedTargetModel?: { target?: string | null }
 }
 
 export interface BatchUpdateCredentialItem {
@@ -627,6 +663,7 @@ export interface BatchUpdateCredentialsResponse {
 }
 
 export interface AddCredentialRequest {
+  forcedTargetModel?: string
   accessToken?: string
   expiresAt?: string
   refreshToken?: string
@@ -1804,6 +1841,88 @@ export interface ModelMappingConfig {
   rules: ModelMappingRule[]
 }
 
+/** Model families the forced mapping recognises in the client's model name. */
+export type ForcedModelFamily = 'opus' | 'fable' | 'mythos' | 'sonnet' | 'haiku'
+
+/** A display model whose family is in `families` is sent to `target`; the first matching rule wins. */
+export interface ForcedModelRule {
+  families: string[]
+  target: string
+}
+
+/** Per-route override; an unset field keeps the global value. */
+export interface ForcedModelRouteOverride {
+  enabled?: boolean
+}
+
+export interface ForcedContextBackoffConfig {
+  safetyMarginRatio: number
+  minReservedOutputTokens: number
+  keepRecentToolResults: number
+  stepTokens: number
+  maxReservedOutputTokens: number
+  summaryEnabled: boolean
+  summaryPrecompactRatio: number
+  summaryTargetRatio: number
+  summaryTimeoutSecs: number
+  retryBudgetRatio: number
+  toolBudgetRatio: number
+  tooLongResponse: ForcedTooLongResponse
+}
+
+/** 服务端重新裁剪后上游仍判定输入过长时，对客户端的答复（都不带 token 数字）。 */
+export type ForcedTooLongResponse = 'prompt_too_long' | 'overloaded'
+
+export type ForcedKnowledgeLocale = 'en' | 'zh'
+
+export interface ForcedKnowledgeEntry {
+  id: string
+  enabled: boolean
+  topics: string[]
+  /** Absent means any language. */
+  locale?: ForcedKnowledgeLocale
+  fact: string
+}
+
+/** Forced model convergence; independent of `modelMapping`. */
+export interface ForcedModelMappingConfig {
+  /** Names published by /v1/models while forced mapping is active. */
+  listedModels: string[]
+  enabled: boolean
+  rules: ForcedModelRule[]
+  defaultTarget: string
+  pathOverrides: Record<string, ForcedModelRouteOverride>
+  /** Exact display-model overrides. These take precedence over family rules. */
+  modelOverrides: Record<string, string>
+  imageRouting: {
+    enabled: boolean
+    target: string
+    onlyWhenUnsupported: boolean
+    candidates: Array<{ model: string; requireExplicitSupport: boolean }>
+    textOnlyModels: string[]
+  }
+  contextBackoff: ForcedContextBackoffConfig
+  interleavedTextAsThinking: boolean
+  defaultThinkingEnabled: boolean
+  defaultThinkingDisplay: 'summarized' | 'omitted' | 'model'
+  /** Empty means the server uses its built-in entries. */
+  knowledge: ForcedKnowledgeEntry[]
+}
+
+export interface ForcedModelCatalogItem {
+  model: string
+  displayName?: string
+  maxInputTokens?: number
+  maxOutputTokens?: number
+  source?: string
+}
+
+export interface ForcedModelCatalog {
+  official: ForcedModelCatalogItem[]
+  kiro: ForcedModelCatalogItem[]
+  custom: ForcedModelCatalogItem[]
+}
+
 export interface ReportedUsageFieldPolicy {
   mode: ReportedUsageFieldMode
   maxTokens: number
@@ -2783,6 +2902,7 @@ export interface RuntimeConfig {
   kiroAgentModeStrategy: KiroAgentModeStrategy
   modelResolutionMode: ModelResolutionMode
   modelMapping: ModelMappingConfig
+  forcedModelMapping: ForcedModelMappingConfig
   extractThinking: boolean
   forceHideThinking: boolean
   reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
@@ -2894,6 +3014,8 @@ export interface ModelPricingStatus {
   source: string
   sourceUrl: string
   modelCount: number
+  /** Claude 外显/计费目录中尚未配置价格的模型 ID */
+  unpricedModels: string[]
   lastSyncedAt?: string
   lastError?: string
   models: ModelPriceItem[]
@@ -2936,6 +3058,11 @@ export interface ManualModelPricingRequest {
   cacheCreationInputCostPerMillion?: number
   cacheCreation1hInputCostPerMillion?: number
   cacheReadInputCostPerMillion?: number
+}
+
+export interface UpsertManualModelPriceRequest {
+  model: string
+  pricing: ManualModelPricingRequest
 }
 
 export interface UpsertManualModelRequest {
@@ -3059,6 +3186,7 @@ export interface RouteScenarioAccountOption extends RoutePolicy {
 
 /** Scheduling defaults applied server-side when accounts are imported into the pool. */
 export interface BatchCredentialImportDefaults {
+  forcedTargetModel?: string
   disabled?: boolean
   priority?: number
   fast?: number

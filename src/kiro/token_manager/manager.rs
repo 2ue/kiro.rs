@@ -3117,6 +3117,11 @@ impl MultiTokenManager {
         self.config.read().public_pool_free_accounts
     }
 
+    /// Whether any route serves Claude models through a forced model mapping.
+    pub fn forced_model_mapping_enabled(&self) -> bool {
+        self.config.read().forced_model_mapping.any_route_enabled()
+    }
+
     fn runtime_capacity_change_should_reset_warmup(previous: &Config, current: &Config) -> bool {
         previous.credential_rpm != current.credential_rpm
             || previous.credential_max_concurrent_requests
@@ -6753,6 +6758,22 @@ impl MultiTokenManager {
     ///
     /// 只要有一个可用凭据目录为空（未发现或发现失败），就无法断言"所有可用账号都不支持"，
     /// 返回 `None`；没有可用凭据时同样返回 `None`。
+    /// Enabled accounts whose model lists (own list, else subscription tier list) allow `model`;
+    /// an account with neither list is not restricted and counts too.
+    pub fn enabled_credentials_serving_model(&self, model: &str) -> usize {
+        let tier_lists = self.config.read().subscription_model_lists.clone();
+        self.entries
+            .lock()
+            .iter()
+            .filter(|entry| !entry.disabled)
+            .filter(|entry| {
+                entry
+                    .credentials
+                    .supports_model_with_tier_lists(&[Some(model)], &tier_lists)
+            })
+            .count()
+    }
+
     pub fn usable_explicit_model_catalog(&self) -> Option<Vec<String>> {
         let entries = self.entries.lock();
         let mut catalog = Vec::new();
@@ -6778,6 +6799,140 @@ impl MultiTokenManager {
             }
         }
         any_usable.then_some(catalog)
+    }
+
+    pub(crate) fn forced_target_overrides(&self) -> HashMap<u64, Option<String>> {
+        self.entries
+            .lock()
+            .iter()
+            .map(|entry| (entry.id, entry.credentials.forced_target_model.clone()))
+            .collect()
+    }
+
+    pub(crate) fn select_forced_target(
+        &self,
+        targets: &HashMap<u64, crate::model::forced_model_mapping::ForcedCredentialTarget>,
+        failed_models: &HashSet<String>,
+        route: &str,
+        session_id: Option<&str>,
+        only_dispatchable: bool,
+    ) -> Option<(String, HashSet<u64>)> {
+        let config = self.runtime_config_snapshot();
+        let sessions = self.active_bound_session_counts();
+        let mode = *self.load_balancing_mode.lock();
+        let bound_id = session_id.and_then(|id| self.bound_credential_id(id));
+        let entries = self.entries.lock();
+        let proxies = self.proxy_resources.lock();
+        let now = Instant::now();
+        let explicitly_supports = |entry: &CredentialEntry, model: &str| {
+            let credential = &entry.credentials;
+            let verified = credential
+                .verified_model_catalog_expires_at_ms
+                .is_some_and(|until| until > Utc::now().timestamp_millis())
+                && credential
+                    .verified_model_catalog
+                    .as_ref()
+                    .is_some_and(|catalog| {
+                        !catalog.is_empty()
+                            && crate::model::model_support::model_is_supported_by_list(
+                                catalog,
+                                &[Some(model)],
+                            )
+                    });
+            verified
+                || (credential.model_filter_mode
+                    == crate::model::model_support::ModelFilterMode::Allowlist
+                    && !credential.supported_models.is_empty()
+                    && credential.supports_model(&[Some(model)]))
+        };
+        let eligible: Vec<_> = entries
+            .iter()
+            .filter(|entry| {
+                let Some(target) = targets.get(&entry.id) else {
+                    return false;
+                };
+                !failed_models.contains(&target.model)
+                    && entry.credentials.allows_route(route)
+                    && (!target.require_explicit_support
+                        || explicitly_supports(entry, &target.model))
+                    && credential_is_dispatch_candidate(
+                        &proxies,
+                        entry,
+                        Some(&target.model),
+                        &HashSet::new(),
+                        &config.subscription_model_lists,
+                    )
+            })
+            .collect();
+        let eligible_ids: HashSet<_> = eligible.iter().map(|entry| entry.id).collect();
+        let dispatchable: Vec<_> = eligible
+            .iter()
+            .copied()
+            .filter(|entry| {
+                let target = &targets[&entry.id];
+                credential_is_dispatchable(
+                    &proxies,
+                    entry,
+                    Some(&target.model),
+                    now,
+                    config.credential_max_concurrent_requests,
+                    config.credential_rpm.unwrap_or(0),
+                    1,
+                    &config.subscription_model_lists,
+                )
+            })
+            .collect();
+        let mut available = if dispatchable.is_empty() && !only_dispatchable {
+            eligible
+        } else {
+            dispatchable
+        };
+        let rank = available
+            .iter()
+            .map(|entry| targets[&entry.id].rank)
+            .min()?;
+        available.retain(|entry| targets[&entry.id].rank == rank);
+        let selected = super::selection::select_mapped_candidate(
+            mode,
+            available.clone(),
+            |entry| Some(targets[&entry.id].model.as_str()),
+            Utc::now().timestamp_millis(),
+            &config,
+            &sessions,
+        )?;
+        let selected = bound_id
+            .and_then(|id| available.iter().copied().find(|entry| entry.id == id))
+            .filter(|entry| {
+                let model = Some(targets[&entry.id].model.as_str());
+                let resume = (config.credential_degrade_suspend_score
+                    * config.credential_degrade_resume_ratio.clamp(0.0, 1.0))
+                .max(0.0);
+                let degraded = config.credential_degrade_enabled
+                    && resume > 0.0
+                    && degrade::is_suspended(
+                        &entry.degrade_scores,
+                        model,
+                        Utc::now().timestamp_millis(),
+                        config.credential_degrade_half_life_secs.max(1) as f64 * 1000.0,
+                        resume,
+                    );
+                entry.warmup_remaining == 0
+                    && !degraded
+                    && !super::selection::StickyTier::of(&selected.credentials).is_better_than(
+                        super::selection::StickyTier::of(&entry.credentials),
+                        mode.fills_priority_tiers_in_order(),
+                    )
+            })
+            .unwrap_or(selected);
+        let model = targets[&selected.id].model.clone();
+        let ids = targets
+            .iter()
+            .filter(|(id, target)| {
+                eligible_ids.contains(id) && target.model == model && target.rank == rank
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        Some((model, ids))
     }
 
     /// 判断当前本机内存态中是否还有其他"模型目录明确列出该模型"的可调度凭据。
@@ -15415,6 +15570,29 @@ impl MultiTokenManager {
         supported_models: Vec<String>,
     ) -> anyhow::Result<Vec<String>> {
         self.set_credential_model_filter(id, None, supported_models)
+    }
+
+    pub(crate) fn set_forced_target_model_deferred(
+        &self,
+        id: u64,
+        target: Option<String>,
+    ) -> anyhow::Result<()> {
+        let target = target
+            .map(|value| crate::model::model_identity::canonical_model_id(&value))
+            .filter(|value| !value.is_empty());
+        if let Some(model) = &target
+            && (model.len() > 200
+                || !model
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/".contains(&byte)))
+        {
+            anyhow::bail!("底层目标模型名称无效");
+        }
+        self.persist_credential_mutation(id, |credential| {
+            credential.forced_target_model = target.clone();
+            Ok(())
+        })?;
+        Ok(())
     }
 
     pub fn set_credential_model_filter(

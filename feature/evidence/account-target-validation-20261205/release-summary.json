@@ -1,0 +1,97 @@
+{
+  "repository": "ghcr.io/2ue/kiro-rs-forced",
+  "version": "0.0.302",
+  "releaseTag": "forced-v0.0.302",
+  "releaseCommit": "8074c7dc72f5dc6a56bb55d7c58843e59c1df6e5",
+  "indexDigest": "sha256:92fb8a4d8e366b39ee7c2f820873840ee3a431c83a075a606455c89777f241e7",
+  "latestDigest": "sha256:92fb8a4d8e366b39ee7c2f820873840ee3a431c83a075a606455c89777f241e7",
+  "platforms": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:1174170d050babd2a105d4ebdf090253f16d25029c8fbd9458b76947d5d1ace7",
+      "version": "0.0.302",
+      "revision": "8074c7dc72f5dc6a56bb55d7c58843e59c1df6e5"
+    },
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:fe33ad0f690bdc4f02ea83b6038a19f0fb7b7ccc82f43ac25a1bf4875448f252",
+      "version": "0.0.302",
+      "revision": "8074c7dc72f5dc6a56bb55d7c58843e59c1df6e5"
+    }
+  ],
+  "labelsVerified": true,
+  "dockerHubManifestPush": "workflow manifest success; digest matches GHCR",
+  "publishedAt": "2026-12-05T08:45:10Z",
+  "preflight": {
+    "runId": 47496324689,
+    "headSha": "2c2a0ea344a5a2c1a48445780ee41294f33e6540",
+    "conclusion": "success"
+  },
+  "release": {
+    "runId": 47498355752,
+    "headSha": "8074c7dc72f5dc6a56bb55d7c58843e59c1df6e5",
+    "conclusion": "success",
+    "jobs": [
+      {
+        "name": "validate-version",
+        "conclusion": "success"
+      },
+      {
+        "name": "quality / Timing-sensitive tests",
+        "conclusion": "success"
+      },
+      {
+        "name": "quality / Rust tests (no default features)",
+        "conclusion": "success"
+      },
+      {
+        "name": "quality / Frontend and Rust quality gate",
+        "conclusion": "success"
+      },
+      {
+        "name": "quality / Rust tests (default features)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (linux/arm64, ubuntu-22.04-arm, arm64)",
+        "conclusion": "success"
+      },
+      {
+        "name": "build (linux/amd64, ubuntu-latest, amd64)",
+        "conclusion": "success"
+      },
+      {
+        "name": "manifest",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "tests": {
+    "default": {
+      "passed": 3582,
+      "failed": 0,
+      "ignored": 20,
+      "loadtestPassed": 31
+    },
+    "noDefault": {
+      "passed": 3582,
+      "failed": 0,
+      "ignored": 20,
+      "loadtestPassed": 31
+    },
+    "timingPassed": 10
+  },
+  "resourceInventory": {
+    "targetCount": 0,
+    "reservationCount": 0,
+    "invalidReservationCount": 0,
+    "targetProcessCount": 0,
+    "tempEntriesInspected": 1570,
+    "tempRootsInspected": 1,
+    "tempRootsUnreadable": 0,
+    "tempScanTruncated": false,
+    "processInspectionComplete": true,
+    "blockerCount": 0,
+    "releaseGate": "pass"
+  }
+}

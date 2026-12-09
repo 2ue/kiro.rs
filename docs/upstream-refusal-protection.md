@@ -10,6 +10,8 @@
 
 `blockContentFilteredSession`、`blockCyberSession`、`blockOnLocalRule` 分别控制会话封禁。没有鉴权 Key 和客户端明确提供的会话 UUID 时，只能停止本次请求继续换号，不能把它描述成后续整个会话已封禁。账号状态、内容审核和会话状态分别保留。
 
+forced 版本的内部摘要调用继承主请求的保护配置和会话身份。摘要收到受控的 metadata、EventStream error/exception 或 HTTP 200 JSON 错误时，原始请求和上游原因照常入库；停止结果传回主请求，不会因摘要失败回退到硬裁剪而继续发送同一请求。是否禁用账号仍由独立选项决定。
+
 ## 可扩展上游标识
 
 `upstreamErrorMarkers` 在管理页中一行一个，最多 64 行，每行 1–256 字符。匹配不区分大小写，任一包含即命中，只查看可信上游事件中的 stopReason、refusal category/explanation、error code/message。用户请求、助手生成正文、工具结果和错误 JSON 的其他任意字段不参与匹配。

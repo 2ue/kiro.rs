@@ -5,6 +5,7 @@ import {
   Gauge,
   Eye,
   EyeOff,
+  GitMerge,
   Router,
   Save,
   Shield,
@@ -31,7 +32,9 @@ import {
   Spinner,
   Switch,
 } from '@/components/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { extractErrorMessage } from '@/lib/utils'
+import { ScoreProfileDialog } from './score-profile-dialog'
 import {
   MAX_INFERENCE_UPSTREAM_ATTEMPTS,
   MAX_LOCAL_RETRY_HANDOFF_FAILURES,
@@ -54,6 +57,8 @@ import {
   normalizeLocalRequestCompat,
   normalizeRequestCapture,
   normalizeModelMapping,
+  normalizeForcedModelMapping,
+  forcedModelMappingError,
   normalizePayloadShaping,
   normalizePromptInjection,
   normalizeRouteFeatures,
@@ -72,6 +77,8 @@ import {
   useUpdateRuntimeConfig,
 } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
+import { knownRoutes } from '@/features/prompt-injection/injection-model'
+import { ForcedModelMappingSection, ForcedThinkingDefaultsSection } from './forced-model-mapping-section'
 import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
 import { ThinkingPolicySection } from './thinking-policy-section'
@@ -93,6 +100,7 @@ type RuntimeSectionKey =
   | 'warmup'
   | 'payload'
   | 'modelMapping'
+  | 'forcedModelMapping'
   | 'startupProxy'
   | 'compat'
   | 'requestCompat'
@@ -114,6 +122,7 @@ const runtimeSections: Array<{
   { key: 'warmup', title: '新账号预热', desc: '新账号逐步参与请求，稳定后恢复正常', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'payload', title: '请求体处理', desc: '协议转换、大小保护、历史清理和当前请求兜底', icon: <Wand2 className="h-4 w-4" /> },
   { key: 'modelMapping', title: '模型解析', desc: '模型名解析策略和映射规则', icon: <Shield className="h-4 w-4" /> },
+  { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
@@ -483,6 +492,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     cachePolicy: normalizeCachePolicy(draft.cachePolicy),
     definedCacheRoutes: normalizeDefinedCacheRoutes(draft.definedCacheRoutes),
     modelMapping: normalizeModelMapping(draft.modelMapping),
+    forcedModelMapping: normalizeForcedModelMapping(draft.forcedModelMapping),
     externalPools: {
       ...defaultExternalPoolsConfig(),
       ...draft.externalPools,
@@ -578,6 +588,7 @@ function runtimeConfigDraftFingerprint(config: RuntimeConfig): string {
 
 export function RuntimePage() {
   const config = useRuntimeConfig()
+  const queryClient = useQueryClient()
   const updateConfig = useUpdateRuntimeConfig()
   const loadBalancing = useLoadBalancingMode()
   const setLbMode = useSetLoadBalancingMode()
@@ -637,6 +648,7 @@ export function RuntimePage() {
         cachePolicy: normalizeCachePolicy(config.data.cachePolicy),
         definedCacheRoutes: normalizeDefinedCacheRoutes(config.data.definedCacheRoutes || []),
         modelMapping: normalizeModelMapping(config.data.modelMapping),
+        forcedModelMapping: normalizeForcedModelMapping(config.data.forcedModelMapping),
       }
       setDraft(hydratedDraft)
       setSavedDraft(hydratedDraft)
@@ -722,6 +734,12 @@ export function RuntimePage() {
     const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
     if (invalidDefinedCacheRoute)
       return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
+    // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
+    const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
+    if (forcedModelMappingProblem) {
+      setActiveSection('forcedModelMapping')
+      return toast.error(forcedModelMappingProblem)
+    }
     const next = normalizeConfig(draft)
     if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
       return toast.error('临时冷却秒数不能大于最大冷却秒数')
@@ -742,7 +760,12 @@ export function RuntimePage() {
         setSavedDraft(next)
         toast.success('配置已保存，新请求立即生效')
       },
-      onError: (e) => toast.error(`保存失败: ${extractErrorMessage(e)}`),
+      onError: (e) => {
+        const message = extractErrorMessage(e)
+        // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
+        if (message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
+        toast.error(`保存失败: ${message}`)
+      },
     })
   }
 
@@ -768,6 +791,7 @@ export function RuntimePage() {
   const imageProcessingMode = draft.imageProcessing?.mode ?? 'safe'
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
   const saveDisabled = updateConfig.isPending || !hasDraftChanges
+  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
 
   return (
     <PageContainer className="pb-24">
@@ -775,13 +799,28 @@ export function RuntimePage() {
         title="运行配置"
         subtitle="调度、限流、冷却、缓存与兼容等运行时参数，保存后新请求立即生效"
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link to="/cache-policies">
-              <Router className="size-4" />
-              管理路由策略
-            </Link>
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => setScoreProfileOpen(true)}>
+              <Sparkles className="size-4" />
+              加载满分配置
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/cache-policies">
+                <Router className="size-4" />
+                管理路由策略
+              </Link>
+            </Button>
+          </>
         }
+      />
+
+      <ScoreProfileDialog
+        open={scoreProfileOpen}
+        onOpenChange={setScoreProfileOpen}
+        onApplied={() => {
+          void queryClient.invalidateQueries({ queryKey: ['runtime-config'] })
+          void config.refetch()
+        }}
       />
 
       <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
@@ -1711,6 +1750,15 @@ export function RuntimePage() {
               </div>
             )}
 
+            {activeSection === 'forcedModelMapping' && (
+              <ForcedModelMappingSection
+                mapping={draft.forcedModelMapping}
+                capabilities={modelCapabilities.data}
+                routes={knownRoutes(draft)}
+                onChange={set('forcedModelMapping')}
+              />
+            )}
+
             {activeSection === 'startupProxy' && (
               <StartupProxySection config={draft} />
             )}
@@ -1751,7 +1799,7 @@ export function RuntimePage() {
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
-            {activeSection === 'thinking' && <ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />}
+            {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
             {activeSection === 'screening' && <RequestScreeningSection value={draft.requestScreening} onChange={set('requestScreening')} />}
 
           {activeSection === 'compat' && (

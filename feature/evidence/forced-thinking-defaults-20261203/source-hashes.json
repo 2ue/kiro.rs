@@ -1,0 +1,14 @@
+{
+  "baseCommit": "2b0166c5d4bd6a2b49b0d8a38f81d89c99a3316a",
+  "files": {
+    "src/model/forced_model_mapping.rs": "f5e8c6ed2199119973148b0d11d0f7a36db96a8538de9056caec8e61b6babb9e",
+    "src/anthropic/forced_model.rs": "66b36d8693a0aa6ff521ec6f612fba25d7aedfb34919dc549a055636c3ef00f7",
+    "src/anthropic/converter/thinking.rs": "90b71fe05851b4f072be67eb13b50a9da2254b22e2da67a257acbb420dad5651",
+    "src/storage/postgres.rs": "b8181f05a073f31ebb15199eecf4eb6f68a83ba237b2f715b9467ee38794850f",
+    "ui/src/types/api.ts": "c910afb47b4221c70acfbcee8e20f3d81bfe183e34942187135f1a3753d6e279",
+    "ui/src/lib/runtime-config-defaults.ts": "83d667ddc1221ebbd504d3f45f60482ddd00fa90f37e146f9fc543f266be3581",
+    "ui/src/features/runtime/forced-model-mapping-section.tsx": "8ee7128ee4f01cff13f7cda3d4322a142e4e2927d6742cbeeaaac6244a07e0fd",
+    "ui/tests/forced-thinking-defaults.test.ts": "fc997179e5cdd2a0d7d59b8fdc835009cf931f64f7b2e12b39d8ea1ccc34de78",
+    "src/anthropic/handlers/tests.rs": "b9f80e063506664640e2391278ed68b4d873a98e2d3f0c7eea1883ad7b59a3bf"
+  }
+}

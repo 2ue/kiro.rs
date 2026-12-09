@@ -13,47 +13,49 @@ use super::handlers::{get_model_access_diagnostics, run_model_access_diagnostics
 use super::{
     capture_handlers::{download_capture, get_capture_overview, start_capture, stop_capture},
     handlers::{
-        add_credential, apply_kiro_client_version, batch_create_kiro_api_keys,
+        add_credential, apply_kiro_client_version, apply_score_profile, batch_create_kiro_api_keys,
         batch_delete_credentials, batch_import_credentials, batch_update_credentials,
         cancel_usage_cleanup, check_kiro_client_version, clear_credential_in_flight,
         clear_external_pool_auto_disabled, clear_external_pool_cooldown, clear_usage_records,
         create_external_pool, create_kiro_api_key, create_proxy_resource, create_request_api_key,
         delete_credential, delete_disabled_credentials, delete_external_pool, delete_kiro_api_key,
-        delete_manual_model, delete_proxy_resource, delete_request_api_key,
-        discover_credential_supported_models, discover_external_pool_supported_models,
+        delete_manual_model, delete_manual_model_price, delete_proxy_resource,
+        delete_request_api_key, discover_credential_supported_models,
+        discover_external_pool_supported_models,
         discover_external_pool_supported_models_from_request, export_credentials,
         force_refresh_token, get_access_keys, get_account_event_summary, get_all_credentials,
         get_audit_logs, get_credential_balance, get_credential_credit_summary,
         get_credential_diagnostics, get_credential_info, get_credentials_account_info,
         get_credentials_facets, get_credentials_list, get_credentials_page,
         get_credentials_runtime, get_credentials_summary, get_credentials_usage_summary,
-        get_external_pool_status, get_external_pools, get_load_balancing_mode,
-        get_model_capabilities, get_model_pricing, get_prompt_injection_catalog,
-        get_proxy_resources, get_request_key_usage_limits, get_runtime_config,
-        get_subscription_model_lists, get_system_version, get_usage_cleanup_status,
-        get_usage_dashboard, get_usage_dashboard_accounts, get_usage_dashboard_breakdown,
-        get_usage_dashboard_external_pool_billing, get_usage_dashboard_external_pool_risk,
-        get_usage_dashboard_overview, get_usage_dashboard_overview_external,
-        get_usage_dashboard_overview_local, get_usage_dashboard_overview_rankings,
-        get_usage_dashboard_overview_series, get_usage_dashboard_overview_summary,
-        get_usage_dashboard_series, get_usage_dashboard_top, get_usage_dashboard_windows,
-        get_usage_records, get_usage_records_page, get_usage_summary, get_usage_writer_stats,
-        import_proxy_resources, list_kiro_api_keys, pin_kiro_client_version,
-        preview_prompt_injection, preview_request_screening, preview_usage_cleanup,
-        refresh_credentials_info, reset_failure_count, reset_request_key_usage,
-        resume_usage_cleanup, rollback_kiro_client_version, save_kiro_api_key,
-        set_credential_concurrency, set_credential_disabled, set_credential_fast,
-        set_credential_overage, set_credential_priority, set_credential_proxy,
-        set_credential_rate_limit_auto_disable, set_credential_regions,
-        set_credential_route_policy, set_credential_rpm, set_credential_supported_models,
-        set_credential_warmup, set_external_pool_enabled, set_external_pool_supported_models,
-        set_load_balancing_mode, set_subscription_model_list, start_usage_cleanup,
-        sync_credential_supported_models, sync_credentials_profile_arn,
+        get_external_pool_status, get_external_pools, get_forced_model_catalog,
+        get_load_balancing_mode, get_model_capabilities, get_model_pricing,
+        get_prompt_injection_catalog, get_proxy_resources, get_request_key_usage_limits,
+        get_runtime_config, get_score_profile, get_subscription_model_lists, get_system_version,
+        get_usage_cleanup_status, get_usage_dashboard, get_usage_dashboard_accounts,
+        get_usage_dashboard_breakdown, get_usage_dashboard_external_pool_billing,
+        get_usage_dashboard_external_pool_risk, get_usage_dashboard_overview,
+        get_usage_dashboard_overview_external, get_usage_dashboard_overview_local,
+        get_usage_dashboard_overview_rankings, get_usage_dashboard_overview_series,
+        get_usage_dashboard_overview_summary, get_usage_dashboard_series, get_usage_dashboard_top,
+        get_usage_dashboard_windows, get_usage_records, get_usage_records_page, get_usage_summary,
+        get_usage_writer_stats, import_proxy_resources, list_kiro_api_keys,
+        pin_kiro_client_version, preview_prompt_injection, preview_request_screening,
+        preview_usage_cleanup, refresh_credentials_info, reset_failure_count,
+        reset_request_key_usage, restore_score_profile, resume_usage_cleanup,
+        rollback_kiro_client_version, save_kiro_api_key, set_credential_concurrency,
+        set_credential_disabled, set_credential_fast, set_credential_overage,
+        set_credential_priority, set_credential_proxy, set_credential_rate_limit_auto_disable,
+        set_credential_regions, set_credential_route_policy, set_credential_rpm,
+        set_credential_supported_models, set_credential_warmup, set_external_pool_enabled,
+        set_external_pool_supported_models, set_load_balancing_mode, set_subscription_model_list,
+        start_usage_cleanup, sync_credential_supported_models, sync_credentials_profile_arn,
         sync_external_pool_supported_models, sync_model_capabilities, sync_model_pricing,
         sync_subscription_model_list, test_all_proxy_resources, test_credential,
         test_external_pool, test_proxy_resource, test_proxy_resource_config, update_admin_api_key,
         update_credential_auth, update_external_pool, update_proxy_resource,
         update_request_api_key, update_runtime_config, upsert_manual_model,
+        upsert_manual_model_price,
     },
     inventory::http as inventory_http,
     middleware::{AdminState, admin_auth_middleware},
@@ -406,6 +408,9 @@ pub fn create_admin_router(state: AdminState) -> Router {
             post(sync_subscription_model_list),
         )
         .route("/system/version", get(get_system_version))
+        .route("/score-profile", get(get_score_profile))
+        .route("/score-profile/apply", post(apply_score_profile))
+        .route("/score-profile/restore", post(restore_score_profile))
         .route(
             "/public-pool",
             get(get_public_pool_config).put(set_public_pool_config),
@@ -431,7 +436,24 @@ pub fn create_admin_router(state: AdminState) -> Router {
         )
         .route("/model-pricing", get(get_model_pricing))
         .route("/model-pricing/sync", post(sync_model_pricing))
+        .route("/model-pricing/manual", post(upsert_manual_model_price))
+        .route(
+            "/model-pricing/manual/{model}",
+            delete(delete_manual_model_price),
+        )
         .route("/model-capabilities", get(get_model_capabilities))
+        .route(
+            "/forced-model-mapping/catalog",
+            get(get_forced_model_catalog),
+        )
+        .route(
+            "/forced-model-mapping/targets",
+            get(super::handlers::get_forced_model_targets),
+        )
+        .route(
+            "/forced-model-mapping/knowledge",
+            get(super::handlers::get_forced_model_knowledge),
+        )
         .route(
             "/model-capabilities/{model}/listed",
             patch(super::handlers::set_model_listed),

@@ -245,6 +245,9 @@ impl HandlingFeeState {
     }
     /// A source attempt's marker remains in audit history but cannot charge a
     /// replacement attempt. The target must produce its own allowlisted refusal.
+    /// The source's risk evidence can still add the configured fee, but never
+    /// replaces the target channel's independent result.
+    #[allow(dead_code)]
     pub(crate) fn begin_risk_handoff(&self) {
         let mut state = self.inner.lock();
         state.matched_markers.clear();

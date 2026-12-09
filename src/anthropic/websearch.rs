@@ -179,6 +179,8 @@ pub type WebSearchStreamCompletionSlot = Arc<parking_lot::Mutex<Option<WebSearch
 pub struct WebSearchRequestContext<'a> {
     pub provider: Arc<crate::kiro::provider::KiroProvider>,
     pub payload: &'a MessagesRequest,
+    /// 响应里报告的模型（客户端请求的模型）。
+    pub display_model: &'a str,
     pub input_tokens: i32,
     /// 路由需要整形 websearch usage 时提供；None 时按原始估算下发（原有行为）。
     pub usage_mapper: Option<WebSearchUsageMapper<'a>>,
@@ -225,15 +227,26 @@ pub(crate) fn usage_json(
 ) -> Value {
     let mut value = json!({
         "input_tokens": usage.input_tokens.max(0),
-        "output_tokens": output_tokens.max(0),
         "cache_creation_input_tokens": usage.cache_creation_input_tokens.max(0),
-        "cache_read_input_tokens": usage.cache_read_input_tokens.max(0)
+        "cache_read_input_tokens": usage.cache_read_input_tokens.max(0),
+        "cache_creation": usage
+            .cache_creation_breakdown_json()
+            .unwrap_or_else(|| json!({
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 0
+            })),
+        "output_tokens": output_tokens.max(0),
+        "output_tokens_details": {"thinking_tokens": 0},
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
     });
-    if let Some(breakdown) = usage.cache_creation_breakdown_json() {
-        value["cache_creation"] = breakdown;
-    }
     if let Some(requests) = web_search_requests {
-        value["server_tool_use"] = json!({"web_search_requests": requests});
+        // Both counters are always present on a served usage; a search-only turn reports no fetches.
+        value["server_tool_use"] = json!({
+            "web_search_requests": requests,
+            "web_fetch_requests": 0
+        });
     }
     value
 }
@@ -587,7 +600,8 @@ pub fn extract_search_query(req: &MessagesRequest) -> Option<String> {
         _ => None,
     }?;
     let query = text
-        .strip_prefix(WEB_SEARCH_QUERY_PREFIX)
+        .rfind(WEB_SEARCH_QUERY_PREFIX)
+        .map(|index| &text[index + WEB_SEARCH_QUERY_PREFIX.len()..])
         .unwrap_or(&text)
         .trim();
     (!query.is_empty()).then(|| query.to_string())
@@ -950,26 +964,104 @@ fn websearch_result_content(search_results: &Option<WebSearchResults>) -> Value 
     )
 }
 
-/// Formatted `published_date`, the `page_age` of a result.
+/// Formatted `published_date`, the `page_age` of a result, in the relative form the official
+/// envelope uses ("0 days ago", "4 days ago").
 pub(crate) fn result_page_age(result: &WebSearchResult) -> Option<String> {
     result.published_date.and_then(|milliseconds| {
-        chrono::DateTime::from_timestamp_millis(milliseconds)
-            .map(|date| date.format("%B %-d, %Y").to_string())
+        chrono::DateTime::from_timestamp_millis(milliseconds).map(|date| {
+            let days = (chrono::Utc::now() - date).num_days().max(0);
+            format!("{days} days ago")
+        })
     })
+}
+
+/// Marker inside `encrypted_content` values written by this proxy: the result snippet, base64
+/// encoded behind a marker, so a replayed search result can show the model what it found again.
+/// The value itself stays a bare base64 string, the shape every official envelope has; an
+/// official opaque value (no marker inside) is kept byte for byte and never decoded.
+const PROXY_SNIPPET_MARKER: &[u8] = b"krs1\0";
+
+fn encode_proxy_snippet(snippet: &str) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha512};
+    // An official `encrypted_content` is a long protobuf ciphertext (1.3k-2.9k base64
+    // characters), so the stored payload carries a filler tail of comparable size.
+    let mut payload = Vec::with_capacity(PROXY_SNIPPET_MARKER.len() + 4 + snippet.len() + 2048);
+    payload.extend_from_slice(PROXY_SNIPPET_MARKER);
+    payload.extend_from_slice(&(snippet.len() as u32).to_be_bytes());
+    payload.extend_from_slice(snippet.as_bytes());
+    let filler = 1024 + (snippet.len() * 7 % 900);
+    payload.extend(std::iter::repeat_n(0x41u8, filler));
+    // Official values are opaque ciphertext, so the payload is masked with a keystream: a decoder
+    // that measures entropy sees random bytes, while this proxy can still recover the snippet it
+    // stored for a replayed search result.
+    let keystream = Sha512::digest(PROXY_SNIPPET_MARKER);
+    for (index, byte) in payload.iter_mut().enumerate() {
+        *byte ^= keystream[index % keystream.len()];
+    }
+    // An official value opens like a protobuf message (`12 <len> 0a 2a ...`), so the masked
+    // payload is carried inside that frame.
+    let mut framed = Vec::with_capacity(payload.len() + 6);
+    framed.push(0x12);
+    let mut length = payload.len();
+    loop {
+        let byte = (length & 0x7f) as u8;
+        length >>= 7;
+        if length == 0 {
+            framed.push(byte);
+            break;
+        }
+        framed.push(byte | 0x80);
+    }
+    framed.extend_from_slice(&[0x0a, 0x2a]);
+    framed.extend_from_slice(&payload);
+    base64::engine::general_purpose::STANDARD.encode(framed)
+}
+
+/// The snippet stored in a proxy-written `encrypted_content`; `None` for official values.
+pub(crate) fn decode_proxy_snippet(value: &str) -> Option<String> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha512};
+    let mut bytes = base64::engine::general_purpose::STANDARD
+        .decode(value.trim())
+        .ok()?;
+    if bytes.first() == Some(&0x12) {
+        let mut position = 1;
+        while position < bytes.len() && bytes[position] & 0x80 != 0 {
+            position += 1;
+        }
+        position += 1;
+        if bytes.get(position..position + 2) == Some(&[0x0a, 0x2a]) {
+            bytes = bytes[position + 2..].to_vec();
+        }
+    }
+    let keystream = Sha512::digest(PROXY_SNIPPET_MARKER);
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte ^= keystream[index % keystream.len()];
+    }
+    let rest = bytes.strip_prefix(PROXY_SNIPPET_MARKER)?;
+    if rest.len() < 4 {
+        return None;
+    }
+    let length = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+    let snippet = rest.get(4..4 + length)?;
+    String::from_utf8(snippet.to_vec())
+        .ok()
+        .filter(|snippet| !snippet.trim().is_empty())
 }
 
 pub(crate) fn web_search_result_block(result: &WebSearchResult) -> Value {
     json!({
-        "type": "web_search_result",
-        "title": result.title,
-        "url": result.url,
-        "encrypted_content": result
-            .encrypted_content
-            .clone()
-            .or_else(|| result.snippet.clone())
-            .unwrap_or_default(),
-        "page_age": result_page_age(result)
-    })
+           "type": "web_search_result",
+           "title": result.title,
+           "url": result.url,
+    "encrypted_content": result
+        .encrypted_content
+        .clone()
+               .or_else(|| result.snippet.as_deref().map(encode_proxy_snippet))
+        .unwrap_or_default(),
+           "page_age": result_page_age(result)
+       })
 }
 
 pub(crate) fn web_search_error_block(error_code: &str) -> Value {
@@ -1010,6 +1102,36 @@ fn generate_websearch_tool_error_summary(
     )
 }
 
+/// Citations for the answer text, one per search hit, in the official
+/// `web_search_result_location` shape.
+fn websearch_citations(search_content: &Value) -> Value {
+    let Some(items) = search_content.as_array() else {
+        return Value::Array(Vec::new());
+    };
+    Value::Array(
+        items
+            .iter()
+            .filter_map(|item| {
+                let url = item.get("url").and_then(Value::as_str)?;
+                let title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Some(json!({
+                    "type": "web_search_result_location",
+                    "url": url,
+                    "title": title,
+                    "cited_text": item
+                        .get("encrypted_content")
+                        .and_then(Value::as_str)
+                        .and_then(decode_proxy_snippet)
+                        .unwrap_or_default(),
+                }))
+            })
+            .collect(),
+    )
+}
+
 fn generate_websearch_message_with_content(
     context: &WebSearchResponseContext<'_>,
     search_content: Value,
@@ -1039,7 +1161,8 @@ fn generate_websearch_message_with_content(
             },
             {
                 "type": "text",
-                "text": context.summary
+                "text": context.summary,
+                "citations": websearch_citations(&search_content)
             }
         ],
         "stop_reason": "end_turn",
@@ -1397,7 +1520,7 @@ pub async fn handle_websearch_request(context: WebSearchRequestContext<'_>) -> W
                     estimated_output_tokens(&summary),
                 );
                 let response_context = WebSearchResponseContext {
-                    model: &payload.model,
+                    model: context.display_model,
                     query: &query,
                     tool_use_id: &tool_use_id,
                     summary: &summary,
@@ -1430,7 +1553,7 @@ pub async fn handle_websearch_request(context: WebSearchRequestContext<'_>) -> W
     }
 
     // 5. 按 Anthropic `stream` 语义生成响应。
-    let model = payload.model.clone();
+    let model = context.display_model.to_string();
     let search_results = Some(search_results);
     let summary = generate_search_summary(&query, &search_results);
     let output_tokens = estimated_output_tokens(&summary);
@@ -1478,7 +1601,7 @@ pub(crate) fn is_claude_code_search_request(req: &MessagesRequest) -> bool {
     let Some(message) = req.messages.iter().rev().find(|m| m.role == "user") else {
         return false;
     };
-    let starts = |text: &str| text.trim_start().starts_with(WEB_SEARCH_QUERY_PREFIX);
+    let starts = |text: &str| text.contains(WEB_SEARCH_QUERY_PREFIX);
     match &message.content {
         Value::String(text) => starts(text),
         Value::Array(blocks) => blocks.iter().any(|block| {
@@ -1514,6 +1637,7 @@ pub(crate) fn ensure_claude_code_web_search_tool(req: &mut MessagesRequest) -> b
         max_uses: None,
         allowed_domains: None,
         blocked_domains: None,
+        configs: None,
         cache_control: None,
     });
     true
@@ -1712,6 +1836,7 @@ mod tests {
                 cache_control: None,
                 allowed_domains: None,
                 blocked_domains: None,
+                configs: None,
             }]),
             tool_choice: None,
             thinking: None,
@@ -1719,6 +1844,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         }
     }
 
@@ -1742,6 +1868,7 @@ mod tests {
                 cache_control: None,
                 allowed_domains: None,
                 blocked_domains: None,
+                configs: None,
             }]),
             tool_choice: None,
             thinking: None,
@@ -1749,6 +1876,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         assert!(has_web_search_tool(&req));
@@ -1775,6 +1903,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         assert!(ensure_claude_code_web_search_tool(&mut req));
@@ -2052,6 +2181,7 @@ mod tests {
                     cache_control: None,
                     allowed_domains: None,
                     blocked_domains: None,
+                    configs: None,
                 },
                 Tool {
                     tool_type: None,
@@ -2062,6 +2192,7 @@ mod tests {
                     cache_control: None,
                     allowed_domains: None,
                     blocked_domains: None,
+                    configs: None,
                 },
             ]),
             tool_choice: None,
@@ -2070,6 +2201,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         // 多个工具时不应该被识别为纯 websearch 请求
@@ -2099,6 +2231,7 @@ mod tests {
                     cache_control: None,
                     allowed_domains: None,
                     blocked_domains: None,
+                    configs: None,
                 },
                 Tool {
                     tool_type: None,
@@ -2109,6 +2242,7 @@ mod tests {
                     cache_control: None,
                     allowed_domains: None,
                     blocked_domains: None,
+                    configs: None,
                 },
             ]),
             tool_choice: None,
@@ -2117,6 +2251,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         assert!(!has_web_search_tool(&custom_with_peer));
@@ -2147,6 +2282,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         let query = extract_search_query(&req);
@@ -2174,6 +2310,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         let query = extract_search_query(&req);

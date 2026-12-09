@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "mode": "read-only",
+  "summary": {
+    "targetCount": 0,
+    "reservationCount": 0,
+    "invalidReservationCount": 0,
+    "targetProcessCount": 0,
+    "tempEntriesInspected": 1557,
+    "tempRootsInspected": 1,
+    "tempRootsUnreadable": 0,
+    "tempScanTruncated": false,
+    "processInspectionComplete": true,
+    "blockerCount": 0,
+    "releaseGate": "pass"
+  },
+  "targets": [],
+  "reservations": [],
+  "processes": [],
+  "processInspection": {
+    "complete": true,
+    "ps": "complete",
+    "openFiles": "lsof-cwd-txt"
+  },
+  "docker": {
+    "status": "skipped",
+    "cleanup": "manual-only",
+    "rows": []
+  },
+  "cleanupPolicy": "report-only; delete scoped targets through run-cargo-scoped.sh; inspect Docker manually"
+}

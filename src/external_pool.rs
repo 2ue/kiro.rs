@@ -10570,6 +10570,7 @@ impl ExternalPoolManager {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) async fn pool_soft_failure_snapshot(
         &self,
         pool_id: u64,

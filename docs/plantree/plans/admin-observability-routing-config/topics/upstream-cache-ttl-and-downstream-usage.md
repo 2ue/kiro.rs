@@ -25,3 +25,9 @@ UI 将“缓存写入时长”更名为“下游 usage 写入时长”，注明�
 - 扫描器回归覆盖顶层、system、tools、消息、tool_result嵌套内容、escaped key/value、缺字段、既有5m、不新增标记及深度边界；schema/input/metadata/文本保留。
 - 原始请求体/模型映射既有回归、UI时长标签/策略导入导出及TypeScript检查。
 - 版本与发布结果由发版记录补充；本功能提交不修改依赖或版本。
+
+## forced-main 合并验收
+
+`forced-main` 直接合并 `main@1ca79422`，保留独立版本号和强制模型、身份处理、integer-output 请求改写。冲突只出现在根项目版本，合并阶段保持 `0.0.274`，发版版本另行更新。
+
+Rust 1.92 的 TTL 专项 11 项、forced-model 55 项、forced-backoff 19 项、forced-summary 11 项、integer-output 4 项全部通过；无默认特性 TTL 专项 11 项通过。UI 缓存时长与策略导入导出 7 项和 TypeScript 检查通过。所有 Cargo 调用使用 scoped wrapper，目标目录与磁盘预留已清理（removed=true / reservation_released=true）；未启动或更换服务、未访问生产。

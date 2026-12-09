@@ -250,9 +250,8 @@ async fn handle_messages_endpoint_inner(
         .kiro_provider
         .as_ref()
         .map(|provider| {
-            inference_attempt_budget
-                .provider_config()
-                .unwrap_or_else(|| provider.runtime_config_snapshot())
+            provider
+                .runtime_config_snapshot()
                 .credential_dispatch_max_wait_secs
         })
         .unwrap_or(5);
@@ -271,6 +270,8 @@ async fn handle_messages_endpoint_inner(
         shared_dispatch_max_wait_secs.max(1),
     ));
     let mut defaulted_max_tokens = None;
+    // `between_tools` is aliased to adaptive below; a forced mapping needs the original value.
+    let between_tools_requested = raw_thinking_type_is(&raw_body, "between_tools");
     let mut raw_probe = probe_raw_messages_body(&raw_body);
     if let Err(error) = apply_missing_max_tokens_policy_with_probe(
         &mut raw_body,
@@ -278,7 +279,7 @@ async fn handle_messages_endpoint_inner(
         runtime_config.missing_max_tokens,
         &mut defaulted_max_tokens,
     ) {
-        let request_id = inference_attempt_budget.request_id().to_string();
+        let request_id = envelope::request_id();
         record_entry_request_error(
             attribution.as_ref(),
             &endpoint,
@@ -291,8 +292,11 @@ async fn handle_messages_endpoint_inner(
     if defaulted_max_tokens.is_some() {
         raw_probe = probe_raw_messages_body(&raw_body);
     }
+    if let Some(response) = forced_cache_prewarm_response(&raw_probe, &runtime_config, &endpoint) {
+        return response;
+    }
     if let Some(probe_error) = raw_probe.scan_error() {
-        let request_id = inference_attempt_budget.request_id().to_string();
+        let request_id = envelope::request_id();
         let error = entry_error_from_raw_probe(probe_error);
         record_entry_request_error(
             attribution.as_ref(),
@@ -354,9 +358,7 @@ async fn handle_messages_endpoint_inner(
             );
         };
         let key_name = state.kiro_provider.as_ref().and_then(|provider| {
-            let config = inference_attempt_budget
-                .provider_config()
-                .unwrap_or_else(|| provider.runtime_config_snapshot());
+            let config = provider.runtime_config_snapshot();
             config
                 .request_api_keys()
                 .iter()
@@ -495,13 +497,9 @@ async fn handle_messages_endpoint_inner(
             attribution.set_screening_metadata(metadata.clone());
         }
     }
-    let screening_external_only = inference_attempt_budget
-        .pool_screening()
-        .and_then(|p| p.target())
-        == Some(super::super::pool_screening::PoolSide::External)
-        || screening_hits.iter().any(|hit| {
-            hit.action == crate::model::request_screening::ScreeningAction::ExternalOnly
-        });
+    let screening_external_only = screening_hits
+        .iter()
+        .any(|hit| hit.action == crate::model::request_screening::ScreeningAction::ExternalOnly);
     if screening_external_only {
         inference_attempt_budget.restrict_to_external();
     }
@@ -575,6 +573,13 @@ async fn handle_messages_endpoint_inner(
     }
     let thinking_policy_input = raw_body.clone();
     let mut requires_normalized_body = false;
+    let runtime_config = {
+        let mut config = runtime_config.as_ref().clone();
+        if let Some(forced) = config.forced_model_mapping_for(&endpoint).cloned() {
+            config.thinking_policy = config.thinking_policy.with_legacy_forced_defaults(&forced);
+        }
+        Arc::new(config)
+    };
     let mut compat = runtime_config.local_request_compat;
     let policy_model = raw_probe.model.clone().unwrap_or_default();
     if runtime_config
@@ -615,7 +620,7 @@ async fn handle_messages_endpoint_inner(
         }
         Ok(None) => {}
         Err(message) => {
-            let request_id = inference_attempt_budget.request_id().to_string();
+            let request_id = envelope::request_id();
             let error = EntryRequestError::invalid(message, "reasoning_alias_normalization_failed");
             record_entry_request_error(
                 attribution.as_ref(),
@@ -660,7 +665,7 @@ async fn handle_messages_endpoint_inner(
             }
             Ok(None) => {}
             Err(message) => {
-                let request_id = inference_attempt_budget.request_id().to_string();
+                let request_id = envelope::request_id();
                 let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
                 record_entry_request_error(
                     attribution.as_ref(),
@@ -706,7 +711,7 @@ async fn handle_messages_endpoint_inner(
         }
         Ok(None) => {}
         Err(message) => {
-            let request_id = inference_attempt_budget.request_id().to_string();
+            let request_id = envelope::request_id();
             let error = EntryRequestError::invalid(message, "reasoning_normalization_failed");
             record_entry_request_error(
                 attribution.as_ref(),
@@ -758,10 +763,19 @@ async fn handle_messages_endpoint_inner(
     // bypass raw passthrough so all routes use the same parsed body.
     let effective_raw_body = raw_body.clone();
 
-    if let Err(message) =
+    let reasoning_validation = if allows_forced_native_between_tools(
+        &runtime_config,
+        &endpoint,
+        &policy_model,
+    ) {
+        super::super::request_facts::validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+            &effective_raw_body, &raw_probe, true,
+        )
+    } else {
         validate_raw_reasoning_protocol_with_probe(&effective_raw_body, &raw_probe)
-    {
-        let request_id = inference_attempt_budget.request_id().to_string();
+    };
+    if let Err(message) = reasoning_validation {
+        let request_id = envelope::request_id();
         let original_effort = message
             .starts_with("output_config.effort")
             .then(|| {
@@ -792,7 +806,7 @@ async fn handle_messages_endpoint_inner(
     let raw_history_sanitization = match raw_history_sanitization {
         Ok(sanitization) => sanitization,
         Err(error) => {
-            let request_id = inference_attempt_budget.request_id().to_string();
+            let request_id = envelope::request_id();
             let error = EntryRequestError::invalid(
                 format!("Invalid JSON body: {error}"),
                 "request_history_inspection_failed",
@@ -814,7 +828,7 @@ async fn handle_messages_endpoint_inner(
     let mut parsed_raw_probe = effective_raw_probe.clone();
     if let Some((sanitized_body, report)) = raw_history_sanitization.sanitized_body {
         if runtime_config.compat_profile.is_strict() && report.blocks > 0 {
-            let request_id = inference_attempt_budget.request_id().to_string();
+            let request_id = envelope::request_id();
             let error = EntryRequestError::invalid(
                 envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
                 "strict_request_protocol_contamination",
@@ -854,12 +868,7 @@ async fn handle_messages_endpoint_inner(
         ))
         .await;
     }
-    if should_try_raw_external_routes(requires_normalized_body)
-        && inference_attempt_budget
-            .pool_screening()
-            .and_then(|p| p.target())
-            != Some(super::super::pool_screening::PoolSide::Local)
-    {
+    if should_try_raw_external_routes(requires_normalized_body) {
         if let Some(response) = maybe_raw_external_direct_response(
             &state,
             headers.clone(),
@@ -890,7 +899,6 @@ async fn handle_messages_endpoint_inner(
             match decision {
                 RawExternalPreflightDecision::Response(response) => return response,
                 RawExternalPreflightDecision::ContinueWithLocalRescue(failure) => {
-                    inference_attempt_budget.begin_retry_dispatch();
                     raw_preflight_failure = Some(failure);
                 }
             }
@@ -909,6 +917,7 @@ async fn handle_messages_endpoint_inner(
             requires_normalized_body,
             attribution,
             raw_preflight_failure,
+            between_tools_requested,
         ))
         .await;
     }
@@ -926,6 +935,7 @@ async fn handle_messages_endpoint_inner(
         requires_normalized_body,
         attribution,
         None,
+        between_tools_requested,
     ))
     .await
 }
@@ -945,23 +955,22 @@ async fn screening_external_only_response(
 ) -> Response {
     if external_pool_enabled_for_endpoint(&runtime.external_pools, endpoint)
         && let Some(manager) = &state.external_pool_manager
-        && (budget.pool_screening().is_some()
-            || manager
-                .has_eligible_pool_for_route_and_model(
-                    &runtime.external_pools,
-                    endpoint,
-                    probe.model.as_deref().unwrap_or(""),
-                )
-                .await)
+        && manager
+            .has_eligible_pool_for_route_and_model(
+                &runtime.external_pools,
+                endpoint,
+                probe.model.as_deref().unwrap_or(""),
+            )
+            .await
     {
-        let mut route = raw_external_route_request_with_hints(
+        let route = raw_external_route_request_with_hints(
             state,
             runtime,
             &runtime.cache_policy_for_path(endpoint),
             headers,
             body.clone(),
             endpoint,
-            budget.request_id().to_string(),
+            envelope::request_id(),
             UsageRouteSubtype::ExternalDirectPolicy,
             None,
             Some("request_screening_external_only".into()),
@@ -971,9 +980,7 @@ async fn screening_external_only_response(
             ingress_id,
             probe,
         );
-        route.body_mode_filter = None;
-        // Both raw and normalized pools are eligible; no local conversion or rescue is entered.
-        route.payload = serde_json::from_slice(&body).ok();
+        let route = prepare_screening_external_only_route(route);
         return manager
             .forward_with_failover(runtime.external_pools.clone(), route)
             .await;
@@ -994,6 +1001,14 @@ async fn screening_external_only_response(
     response
 }
 
+fn prepare_screening_external_only_route(mut route: ExternalRouteRequest) -> ExternalRouteRequest {
+    route.body_mode_filter = None;
+    // Both raw and normalized pools retain the native client controls; this
+    // branch never enters local materialization or rescue.
+    route.payload = serde_json::from_slice(&route.raw_body).ok();
+    route
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn continue_messages_endpoint_after_raw_external_routes(
     state: AppState,
@@ -1009,6 +1024,7 @@ async fn continue_messages_endpoint_after_raw_external_routes(
     requires_normalized_body: bool,
     attribution: Option<RequestRejectionAttribution>,
     raw_preflight_failure: Option<RawExternalPreflightFailure>,
+    between_tools_requested: bool,
 ) -> Response {
     let runtime_config = state
         .kiro_provider
@@ -1021,18 +1037,48 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         &endpoint,
         attribution.as_ref(),
         &parsed_raw_probe,
-        &inference_attempt_budget,
     ) {
         return response;
     }
-    let request_id = inference_attempt_budget.request_id().to_string();
-    let payload = match parse_messages_payload_with_probe(
+    let request_id = envelope::request_id();
+    // Forced model mapping keeps mid-conversation system messages in place (see
+    // `normalize_message_roles`); decide it from the requested model before parsing.
+    let keep_system_position = parsed_raw_probe.model.as_deref().is_some_and(|model| {
+        runtime_config
+            .forced_model_mapping_for(&endpoint)
+            .and_then(|config| super::super::forced_model::resolve_forced_target(model, config))
+            .is_some()
+    });
+    let allow_native_between_tools = allows_forced_native_between_tools(
+        &runtime_config,
+        &endpoint,
+        parsed_raw_probe.model.as_deref().unwrap_or(""),
+    );
+    let payload = match parse_messages_payload_with_probe_and_roles(
         &raw_body,
         &parsed_raw_probe,
         &request_id,
         &runtime_config.local_request_compat,
+        keep_system_position,
+        allow_native_between_tools,
     ) {
-        Ok(payload) => payload,
+        Ok(mut payload) => {
+            if keep_system_position {
+                super::super::forced_model::apply_mid_conversation_controls(
+                    &raw_body,
+                    &mut payload,
+                );
+                super::super::forced_model::apply_deferred_tool_loading(&raw_body, &mut payload);
+                super::super::forced_model::apply_tool_input_examples(&raw_body, &mut payload);
+                restore_forced_between_tools_alias(
+                    &mut payload,
+                    between_tools_requested,
+                    &runtime_config.thinking_policy,
+                    &endpoint,
+                );
+            }
+            payload
+        }
         Err(error) => {
             record_entry_request_error(
                 attribution.as_ref(),
@@ -1044,6 +1090,15 @@ async fn continue_messages_endpoint_after_raw_external_routes(
             return error.to_response(&request_id);
         }
     };
+    // Keep the same forced-route authorization through local conversion. A
+    // concurrent settings change must not turn an accepted native control into
+    // an ordinary local request with different reasoning semantics.
+    let runtime_override = (allow_native_between_tools
+        && payload
+            .thinking
+            .as_ref()
+            .is_some_and(|thinking| thinking.thinking_type == "between_tools"))
+    .then_some(runtime_config);
     Box::pin(post_messages_inner(
         state,
         headers,
@@ -1058,6 +1113,7 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         requires_normalized_body,
         attribution,
         raw_preflight_failure,
+        runtime_override,
     ))
     .await
 }
@@ -1077,17 +1133,24 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     endpoint: &str,
     attribution: Option<&RequestRejectionAttribution>,
     raw_probe: &RawMessagesBodyProbe,
-    budget: &InferenceAttemptBudget,
 ) -> Option<Response> {
-    // A transferred request already owns its identity, evidence and usage owner.
-    // Let the normal target scheduler produce its terminal result and accounting.
-    if budget
-        .pool_screening()
-        .is_some_and(|policy| policy.target().is_some())
+    let provider = state.kiro_provider.as_ref()?;
+    if runtime_config.forced_model_mapping_for(endpoint).is_some()
+        && provider
+            .forced_target_overrides()
+            .values()
+            .any(Option::is_some)
     {
         return None;
     }
-    let provider = state.kiro_provider.as_ref()?;
+    // The target depends on content not yet parsed/materialized. The normal dispatch gate
+    // remains authoritative once the image model has been selected.
+    if runtime_config
+        .forced_model_mapping_for(endpoint)
+        .is_some_and(|config| config.image_routing.enabled)
+    {
+        return None;
+    }
     let model = raw_probe
         .model
         .as_deref()
@@ -1106,13 +1169,20 @@ fn maybe_local_pool_unavailable_fast_fail_response(
                 model,
             )
         });
+    // A forced model mapping dispatches the local request under its target model.
+    let dispatch_model = runtime_config
+        .forced_model_mapping_for(endpoint)
+        .and_then(|config| super::super::forced_model::resolve_forced_target(model, config))
+        .map(|forced| forced.target_model);
+    let dispatch_model = dispatch_model.as_deref().unwrap_or(model);
     if !external_can_take_route
-        && let Some(retry_after_secs) = provider.dispatch_queue_full_retry_after(Some(model))
+        && let Some(retry_after_secs) =
+            provider.dispatch_queue_full_retry_after(Some(dispatch_model))
     {
         if let Some(attribution) = attribution {
             attribution.apply_local_temporary_backoff(retry_after_secs);
         }
-        let request_id = budget.request_id().to_string();
+        let request_id = envelope::request_id();
         // Every arriving request takes this path while the queue is full: log one line a second.
         if let Some(suppressed) = EARLY_REJECTION_LOG_THROTTLE.admit() {
             tracing::warn!(
@@ -1136,9 +1206,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
             RequestRejectionReason::LocalPoolTemporaryUnavailable,
             endpoint,
             &response,
-            budget.merge_screening_metadata(Some(
-                serde_json::json!({ "localState": "dispatch_queue_full" }),
-            )),
+            Some(serde_json::json!({ "localState": "dispatch_queue_full" })),
             request_rejection_usage_context_from_probe(raw_probe),
         );
         return Some(response);
@@ -1159,7 +1227,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         attribution.apply_local_temporary_backoff(retry_after_secs);
     }
 
-    let request_id = budget.request_id().to_string();
+    let request_id = envelope::request_id();
     tracing::warn!(
         request_id,
         endpoint,
@@ -1187,7 +1255,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         reason,
         endpoint,
         &response,
-        budget.merge_screening_metadata(None),
+        None,
         request_rejection_usage_context_from_probe(raw_probe),
     );
     Some(response)
@@ -1367,11 +1435,150 @@ pub(super) fn parse_messages_payload(
     )
 }
 
+#[cfg(test)]
 fn parse_messages_payload_with_probe(
+    raw_body: &Bytes,
+    probe: &RawMessagesBodyProbe,
+    request_id: &str,
+    compat: &crate::model::config::LocalRequestCompatConfig,
+) -> Result<MessagesRequest, EntryRequestError> {
+    parse_messages_payload_with_probe_and_roles(raw_body, probe, request_id, compat, false, false)
+}
+
+/// `max_tokens: 0` (cache pre-warm) for a model the forced mapping serves: the official response
+/// is an empty message ending in `max_tokens`, so it is answered here instead of being rejected.
+fn forced_cache_prewarm_response(
+    probe: &RawMessagesBodyProbe,
+    runtime_config: &RequestRuntimeConfig,
+    endpoint: &str,
+) -> Option<Response> {
+    if probe.max_tokens != Some(0) || probe.scan_error().is_some() {
+        return None;
+    }
+    let model = probe.model.as_deref()?;
+    let config = runtime_config.forced_model_mapping_for(endpoint)?;
+    super::super::forced_model::resolve_forced_target(model, config)?;
+    let request_id = envelope::request_id();
+    let message_id = envelope::message_id();
+    let usage = serde_json::json!({
+           "input_tokens": 0,
+    "output_tokens": 0,
+           "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+       });
+    let message = serde_json::json!({
+           "id": message_id,
+    "type": "message",
+           "role": "assistant",
+    "model": model,
+    "content": [],
+           "stop_reason": "max_tokens",
+    "stop_sequence": null,
+           "usage": usage,
+       });
+    tracing::info!(
+        endpoint,
+        model,
+        "forced model mapping answered a max_tokens: 0 pre-warm request"
+    );
+    if probe.stream != Some(true) {
+        let mut response = Json(message).into_response();
+        if let Ok(value) = axum::http::HeaderValue::from_str(&request_id) {
+            response.headers_mut().insert("request-id", value.clone());
+            response.headers_mut().insert("anthropic-request-id", value);
+        }
+        return Some(response);
+    }
+    let mut start = message.clone();
+    start["stop_reason"] = serde_json::Value::Null;
+    let events = [
+        super::super::stream::SseEvent::new(
+            "message_start",
+            serde_json::json!({"type": "message_start", "message": start}),
+        ),
+        super::super::stream::SseEvent::new(
+            "message_delta",
+            serde_json::json!({
+            "type": "message_delta",
+            "delta": {"stop_reason": "max_tokens", "stop_sequence": null},
+            "usage": usage,
+               }),
+        ),
+        super::super::stream::SseEvent::new(
+            "message_stop",
+            serde_json::json!({"type": "message_stop"}),
+        ),
+    ];
+    let body: String = events.iter().map(|event| event.to_sse_string()).collect();
+    envelope::sse_builder_with_id(&request_id)
+        .body(axum::body::Body::from(body))
+        .ok()
+}
+
+/// Whether the top-level `thinking.type` of a raw request body is `kind`.
+fn raw_thinking_type_is(raw_body: &[u8], kind: &str) -> bool {
+    let needle = format!("\"{kind}\"");
+    if !raw_body
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+    {
+        return false;
+    }
+    serde_json::from_slice::<Value>(raw_body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("thinking")?
+                .get("type")?
+                .as_str()
+                .map(|value| value == kind)
+        })
+        .unwrap_or(false)
+}
+
+fn allows_forced_native_between_tools(
+    runtime: &RequestRuntimeConfig,
+    endpoint: &str,
+    requested_model: &str,
+) -> bool {
+    !runtime.compat_profile.is_strict()
+        && runtime.local_request_compat.thinking_type_aliases
+        && runtime
+            .thinking_policy
+            .preserves_computation(endpoint, requested_model)
+        && runtime
+            .forced_model_mapping_for(endpoint)
+            .and_then(|config| {
+                super::super::forced_model::resolve_forced_target(requested_model, config)
+            })
+            .is_some_and(|forced| forced.spec.canonical_id == "claude-sonnet-5-5")
+}
+
+fn restore_forced_between_tools_alias(
+    payload: &mut MessagesRequest,
+    between_tools_requested: bool,
+    policy: &crate::model::thinking_policy::ThinkingPolicyConfig,
+    endpoint: &str,
+) {
+    if between_tools_requested
+        && policy.effective(endpoint, &payload.model).1.mode
+            == crate::model::thinking_policy::ThinkingMode::FollowUser
+        && let Some(thinking) = payload.thinking.as_mut()
+        && thinking.thinking_type == "adaptive"
+    {
+        // Only undo the compatibility carrier. Raw operator ForceOn/ForceOff
+        // decisions must never be replaced by the original native marker.
+        thinking.thinking_type = "between_tools".to_string();
+    }
+}
+
+fn parse_messages_payload_with_probe_and_roles(
     raw_body: &Bytes,
     probe: &RawMessagesBodyProbe,
     _request_id: &str,
     compat: &crate::model::config::LocalRequestCompatConfig,
+    keep_system_position: bool,
+    allow_native_between_tools: bool,
 ) -> Result<MessagesRequest, EntryRequestError> {
     if !probe.matches_body(raw_body) {
         return Err(EntryRequestError::invalid(
@@ -1390,8 +1597,8 @@ fn parse_messages_payload_with_probe(
             "empty_model",
         ));
     }
-    normalize_message_roles_and_content(&mut payload, compat)?;
-    validate_typed_reasoning_protocol(&payload)?;
+    normalize_message_roles_and_content(&mut payload, compat, keep_system_position)?;
+    validate_typed_reasoning_protocol(&payload, allow_native_between_tools)?;
     if payload.messages.is_empty() {
         return Err(EntryRequestError::invalid(
             "messages: at least one message is required",
@@ -1404,7 +1611,10 @@ fn parse_messages_payload_with_probe(
 /// Some clients put `system`/`developer` turns inside `messages`. Their text is moved into the
 /// system prompt (in order), and messages with any other non-user/assistant role are dropped,
 /// matching how earlier releases served these requests instead of rejecting them.
-fn normalize_message_roles(payload: &mut MessagesRequest) {
+/// Forced model mapping keeps a mid-conversation `system`/`developer` message where the client
+/// put it: it becomes a reminder in that position, so it applies from that point on instead of
+/// reading as an instruction given at the start, and the system prompt prefix stays cacheable.
+fn normalize_message_roles(payload: &mut MessagesRequest, keep_position: bool) {
     if payload
         .messages
         .iter()
@@ -1418,6 +1628,13 @@ fn normalize_message_roles(payload: &mut MessagesRequest) {
     for message in std::mem::take(&mut payload.messages) {
         match message.role.to_ascii_lowercase().as_str() {
             "user" | "assistant" => kept.push(message),
+            "system" | "developer" if keep_position && !kept.is_empty() => {
+                let text = message_content_text(&message.content);
+                if !text.trim().is_empty() {
+                    insert_instruction_turn(&mut kept, &text);
+                }
+                moved += 1;
+            }
             "system" | "developer" => {
                 let text = message_content_text(&message.content);
                 if !text.trim().is_empty() {
@@ -1440,6 +1657,59 @@ fn normalize_message_roles(payload: &mut MessagesRequest) {
         "normalized non-standard message roles"
     );
 }
+
+/// Places a mid-conversation operator instruction where the client put it, as its own exchange:
+/// the instruction as a user turn and an assistant turn acknowledging it. The serving upstream
+/// has no system role, and a `<system-reminder>` block folded into a turn is read as background
+/// context and not followed (0 of 9 in A/B runs); the exchange is followed (6 of 6), after tool
+/// results too, and replays as a fixed prefix.
+fn insert_instruction_turn(kept: &mut Vec<crate::anthropic::types::Message>, text: &str) {
+    let message = |role: &str, content: String| crate::anthropic::types::Message {
+        role: role.to_string(),
+        content: Value::String(content),
+    };
+    let instruction = message("user", text.trim().to_string());
+    let acknowledgement = message(
+        "assistant",
+        super::super::forced_model::instruction_acknowledgement(text),
+    );
+    let follows_tool_results = kept.last().is_some_and(|last| {
+        last.role == "user"
+            && last.content.as_array().is_some_and(|blocks| {
+                blocks
+                    .iter()
+                    .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+            })
+    });
+    if follows_tool_results {
+        // After tool results the tool turn stays where it is and the instruction follows it as
+        // its own exchange, then the agent turn continues: the result is acknowledged, the
+        // instruction is acknowledged, and a continue turn resumes the work with the results (A/B: 7–8 of 8, against
+        // 2 of 8 folded into the tool-result turn). Everything is appended, so earlier messages
+        // never change and the cache prefix stays valid.
+        kept.push(message(
+            "assistant",
+            TOOL_RESULT_ACKNOWLEDGEMENT.to_string(),
+        ));
+        kept.push(instruction);
+        kept.push(acknowledgement);
+        kept.push(message("user", CONTINUE_AFTER_INSTRUCTION.to_string()));
+        return;
+    }
+    // In front of the user turn the instruction follows (the request it applies to); after an
+    // assistant turn, at the end.
+    let at = match kept.last() {
+        Some(last) if last.role == "user" => kept.len() - 1,
+        _ => kept.len(),
+    };
+    kept.insert(at, acknowledgement);
+    kept.insert(at, instruction);
+}
+
+/// The assistant turn closing tool results before a mid-conversation instruction.
+const TOOL_RESULT_ACKNOWLEDGEMENT: &str = "Got the result.";
+/// The user turn resuming the agent turn after a mid-conversation instruction.
+const CONTINUE_AFTER_INSTRUCTION: &str = "Continue with the task using the tool results above.";
 
 fn message_content_text(content: &Value) -> String {
     match content {
@@ -1465,9 +1735,10 @@ fn message_content_text(content: &Value) -> String {
 fn normalize_message_roles_and_content(
     payload: &mut MessagesRequest,
     compat: &crate::model::config::LocalRequestCompatConfig,
+    keep_system_position: bool,
 ) -> Result<(), EntryRequestError> {
     if compat.normalize_message_roles {
-        normalize_message_roles(payload);
+        normalize_message_roles(payload, keep_system_position);
     }
     if !compat.normalize_message_content {
         return Ok(());
@@ -1537,7 +1808,10 @@ fn scalar_content_text(value: &Value) -> String {
     }
 }
 
-fn validate_typed_reasoning_protocol(payload: &MessagesRequest) -> Result<(), EntryRequestError> {
+fn validate_typed_reasoning_protocol(
+    payload: &MessagesRequest,
+    allow_native_between_tools: bool,
+) -> Result<(), EntryRequestError> {
     if payload
         .output_config
         .as_ref()
@@ -1555,10 +1829,12 @@ fn validate_typed_reasoning_protocol(payload: &MessagesRequest) -> Result<(), En
     let Some(thinking) = payload.thinking.as_ref() else {
         return Ok(());
     };
-    if !matches!(
+    let supported_type = matches!(
         thinking.thinking_type.as_str(),
         "enabled" | "adaptive" | "disabled"
-    ) {
+    ) || (allow_native_between_tools
+        && thinking.thinking_type == "between_tools");
+    if !supported_type {
         return Err(EntryRequestError::invalid(
             "thinking.type must be one of: enabled, adaptive, disabled",
             "invalid_thinking_type",
@@ -1677,6 +1953,471 @@ mod tests {
             recorder,
             identity,
         )
+    }
+
+    fn native_between_tools_runtime() -> RequestRuntimeConfig {
+        let state = test_state(Arc::new(UsageRecorder::new(10)));
+        let mut runtime = RequestRuntimeConfig::from_app_state(&state);
+        runtime.thinking_policy = serde_json::from_value(json!({
+            "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
+            "overrides":{"mode":"follow_user","display":"follow_user"}
+        }))
+        .unwrap();
+        runtime.forced_model_mapping.enabled = true;
+        runtime.forced_model_mapping.rules.clear();
+        runtime.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+        runtime
+    }
+
+    fn native_between_tools_body(effort: Option<&str>) -> Bytes {
+        let mut value = json!({"model":"claude-sonnet-5-5","max_tokens":4096,
+            "thinking":{"type":"between_tools","display":"updates"},
+            "system":"Reply briefly.","messages":[{"role":"user","content":"hello"}]});
+        if let Some(effort) = effort {
+            value["output_config"] = json!({"effort":effort});
+        }
+        Bytes::from(format!(" {} ", value))
+    }
+
+    fn parse_native_between_tools_body(
+        body: &Bytes,
+        runtime: &RequestRuntimeConfig,
+    ) -> MessagesRequest {
+        let probe = probe_raw_messages_body(body);
+        let allowed =
+            allows_forced_native_between_tools(runtime, "/v1/messages", "claude-sonnet-5-5");
+        super::super::super::request_facts::validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+            body, &probe, allowed
+        ).unwrap();
+        parse_messages_payload_with_probe_and_roles(
+            body,
+            &probe,
+            "req_native_fixture",
+            &runtime.local_request_compat,
+            true,
+            allowed,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn native_between_tools_permission_requires_declared_forced_route_and_compatibility() {
+        let runtime = native_between_tools_runtime();
+        assert!(allows_forced_native_between_tools(
+            &runtime,
+            "/v1/messages",
+            "claude-sonnet-5-5"
+        ));
+        for model in [
+            "claude-sonnet-5",
+            "claude-haiku-4-5",
+            "claude-opus-5-5",
+            "unknown",
+        ] {
+            assert!(
+                !allows_forced_native_between_tools(&runtime, "/v1/messages", model),
+                "{model}"
+            );
+        }
+        let body = native_between_tools_body(None);
+        for change in ["aliases_off", "strict", "forced_off", "route_off"] {
+            let mut config = runtime.clone();
+            match change {
+                "aliases_off" => config.local_request_compat.thinking_type_aliases = false,
+                "strict" => config.compat_profile = CompatProfile::AnthropicStrict,
+                "forced_off" => config.forced_model_mapping.enabled = false,
+                "route_off" => {
+                    config.forced_model_mapping.path_overrides.insert(
+                        "/v1".into(),
+                        serde_json::from_value(json!({"enabled":false})).unwrap(),
+                    );
+                }
+                _ => unreachable!(),
+            }
+            let allowed =
+                allows_forced_native_between_tools(&config, "/v1/messages", "claude-sonnet-5-5");
+            assert!(!allowed, "{change}");
+            let probe = probe_raw_messages_body(&body);
+            assert!(super::super::super::request_facts::validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+                &body, &probe, allowed).is_err(), "{change}");
+            assert!(
+                parse_messages_payload_with_probe_and_roles(
+                    &body,
+                    &probe,
+                    "req_native_reject",
+                    &config.local_request_compat,
+                    true,
+                    allowed
+                )
+                .is_err(),
+                "{change}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_between_tools_final_local_wire_keeps_no_upfront_thinking_and_capped_effort() {
+        use crate::anthropic::model_capabilities::{
+            KiroReasoningFieldCapability, KiroReasoningFieldPath, ModelResolutionSource,
+        };
+        for (target, wire_target) in [
+            ("claude-haiku-4-5", "claude-haiku-4.5"),
+            ("qwen3-coder-next", "qwen3-coder-next"),
+        ] {
+            let mut runtime = native_between_tools_runtime();
+            runtime.forced_model_mapping.default_target = target.into();
+            for effort in [
+                None,
+                Some("low"),
+                Some("medium"),
+                Some("high"),
+                Some("xhigh"),
+                Some("max"),
+            ] {
+                let original =
+                    parse_native_between_tools_body(&native_between_tools_body(effort), &runtime);
+                let intent =
+                    super::super::super::thinking_policy::ThinkingIntent::capture(&original);
+                let mut local = original.clone();
+                super::super::super::thinking_policy::apply_parsed(
+                    &mut local,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                )
+                .unwrap();
+                let forced = super::super::super::forced_model::resolve_forced_target(
+                    &local.model,
+                    &runtime.forced_model_mapping,
+                )
+                .unwrap();
+                let forced = super::super::super::forced_model::apply_resolved_forced_mapping(
+                    &mut local,
+                    &runtime.forced_model_mapping,
+                    forced,
+                );
+                restore_local_thinking_intent(&mut local, &intent, Some(&forced));
+                super::super::super::thinking_policy::apply_parsed_for_model(
+                    &mut local,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                    intent.model(),
+                )
+                .unwrap();
+                let expected_effort = effort.map(|value| {
+                    if matches!(value, "xhigh" | "max") {
+                        "high"
+                    } else {
+                        value
+                    }
+                });
+                assert_eq!(local.thinking.as_ref().unwrap().thinking_type, "disabled");
+                assert_eq!(
+                    local.thinking.as_ref().unwrap().display,
+                    Some(json!("updates"))
+                );
+                assert_eq!(
+                    local
+                        .output_config
+                        .as_ref()
+                        .and_then(|o| o.effort.as_deref()),
+                    expected_effort
+                );
+                let mut resolution = ModelResolution::resolved(
+                    intent.model().into(),
+                    wire_target.into(),
+                    ModelResolutionSource::Manual,
+                );
+                resolution.forced = Some(forced);
+                for path in [
+                    None,
+                    Some(KiroReasoningFieldPath::OutputConfig),
+                    Some(KiroReasoningFieldPath::Reasoning),
+                ] {
+                    let capability = path.map_or(KiroReasoningCapabilityState::Unknown, |path| {
+                        KiroReasoningCapabilityState::Supported(KiroReasoningFieldCapability {
+                            path,
+                            efforts: ["low", "medium", "high", "xhigh", "max"]
+                                .map(str::to_string)
+                                .to_vec(),
+                            default_effort: Some("max".into()),
+                        })
+                    });
+                    let prepared = local_body_pipeline::prepare(
+                        "/v1/messages",
+                        &local,
+                        &runtime,
+                        &runtime.cache_policy_for_path("/v1/messages"),
+                        &resolution,
+                        capability,
+                    )
+                    .unwrap_or_else(|_| {
+                        panic!("native fixture local conversion failed: {effort:?} {path:?}")
+                    });
+                    let wire: Value = serde_json::from_str(&prepared.request_body).unwrap();
+                    assert_eq!(
+                        wire.pointer("/conversationState/currentMessage/userInputMessage/modelId")
+                            .and_then(Value::as_str),
+                        Some(wire_target)
+                    );
+                    assert!(
+                        wire.pointer("/additionalModelRequestFields/thinking")
+                            .is_none()
+                    );
+                    for marker in [
+                        "<thinking_mode>",
+                        "<thinking_output_policy>",
+                        "<max_thinking_length>",
+                        "<thinking>",
+                    ] {
+                        assert!(
+                            !prepared.request_body.contains(marker),
+                            "{effort:?} {path:?}: {marker}"
+                        );
+                    }
+                    assert!(!prepared.thinking_enabled);
+                    let native_effort = wire
+                        .pointer("/additionalModelRequestFields/output_config/effort")
+                        .or_else(|| wire.pointer("/additionalModelRequestFields/reasoning/effort"))
+                        .and_then(Value::as_str);
+                    assert_eq!(
+                        native_effort,
+                        if path.is_some() {
+                            expected_effort
+                        } else {
+                            None
+                        }
+                    );
+                }
+                // The external branch restores its independent client snapshot.
+                let mut external = original.clone();
+                intent.restore(&mut external);
+                assert_eq!(external.thinking.unwrap().thinking_type, "between_tools");
+                assert_eq!(
+                    external
+                        .output_config
+                        .as_ref()
+                        .and_then(|o| o.effort.as_deref()),
+                    effort
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn native_between_tools_visibility_and_operator_modes_keep_their_priority() {
+        use crate::model::thinking_policy::{ThinkingMode, ThinkingVisibility};
+        for mode in [
+            ThinkingMode::FollowUser,
+            ThinkingMode::ForceOn,
+            ThinkingMode::ForceOff,
+        ] {
+            for visibility in [
+                ThinkingVisibility::FollowUser,
+                ThinkingVisibility::ForceShow,
+                ThinkingVisibility::ForceHide,
+            ] {
+                let mut runtime = native_between_tools_runtime();
+                runtime.thinking_policy.overrides.mode = mode;
+                runtime.thinking_policy.overrides.display = visibility;
+                let body = native_between_tools_body(Some("max"));
+                let effective = super::super::super::thinking_policy::apply_raw(
+                    &body,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                    "claude-sonnet-5-5",
+                )
+                .unwrap()
+                .unwrap_or(body);
+                let mut local: MessagesRequest = serde_json::from_slice(&effective).unwrap();
+                restore_forced_between_tools_alias(
+                    &mut local,
+                    true,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                );
+                match mode {
+                    ThinkingMode::ForceOn => {
+                        assert_eq!(local.thinking.as_ref().unwrap().thinking_type, "adaptive")
+                    }
+                    ThinkingMode::ForceOff => {
+                        assert_eq!(local.thinking.as_ref().unwrap().thinking_type, "disabled")
+                    }
+                    ThinkingMode::FollowUser => assert_eq!(
+                        local.thinking.as_ref().unwrap().thinking_type,
+                        "between_tools"
+                    ),
+                }
+                let intent = super::super::super::thinking_policy::ThinkingIntent::capture(&local);
+                let forced = super::super::super::forced_model::resolve_forced_target(
+                    &local.model,
+                    &runtime.forced_model_mapping,
+                )
+                .unwrap();
+                let forced = super::super::super::forced_model::apply_resolved_forced_mapping(
+                    &mut local,
+                    &runtime.forced_model_mapping,
+                    forced,
+                );
+                restore_local_thinking_intent(&mut local, &intent, Some(&forced));
+                super::super::super::thinking_policy::apply_parsed_for_model(
+                    &mut local,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                    intent.model(),
+                )
+                .unwrap();
+                assert_eq!(
+                    local.thinking.as_ref().unwrap().is_enabled(),
+                    mode == ThinkingMode::ForceOn
+                );
+                let expected_effort = match mode {
+                    ThinkingMode::ForceOff => None,
+                    ThinkingMode::ForceOn => Some("max"),
+                    ThinkingMode::FollowUser => Some("high"),
+                };
+                assert_eq!(
+                    local
+                        .output_config
+                        .as_ref()
+                        .and_then(|o| o.effort.as_deref()),
+                    expected_effort
+                );
+                let expected_display = match visibility {
+                    ThinkingVisibility::FollowUser => "updates",
+                    ThinkingVisibility::ForceShow => "summarized",
+                    ThinkingVisibility::ForceHide => "omitted",
+                };
+                assert_eq!(
+                    local.thinking.as_ref().unwrap().display,
+                    Some(json!(expected_display))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn native_between_tools_raw_external_routes_retain_native_type_and_original_effort() {
+        let runtime = native_between_tools_runtime();
+        let state = test_state(Arc::new(UsageRecorder::new(10)));
+        for subtype in [
+            UsageRouteSubtype::ExternalDirectPolicy,
+            UsageRouteSubtype::ExternalFallbackPreflight,
+        ] {
+            let body = native_between_tools_body(Some("max"));
+            assert!(
+                super::super::super::thinking_policy::apply_raw(
+                    &body,
+                    &runtime.thinking_policy,
+                    "/v1/messages",
+                    "claude-sonnet-5-5"
+                )
+                .unwrap()
+                .is_none()
+            );
+            let payload = parse_native_between_tools_body(&body, &runtime);
+            let route = raw_external_route_request(
+                &state,
+                &runtime,
+                &runtime.cache_policy_for_path("/v1/messages"),
+                HeaderMap::new(),
+                body.clone(),
+                "/v1/messages",
+                "req_native_external".into(),
+                subtype,
+                None,
+                None,
+                None,
+                Arc::new(InferenceAttemptBudget::new(4)),
+                None,
+            );
+            assert_eq!(route.effective_raw_body, body);
+            assert_eq!(route.raw_body, body);
+            assert_eq!(route.raw_body.as_ptr(), body.as_ptr());
+            assert!(should_try_raw_external_routes(false));
+            let screening_route = prepare_screening_external_only_route(route);
+            assert!(screening_route.body_mode_filter.is_none());
+            assert_eq!(screening_route.effective_raw_body, body);
+            assert_eq!(screening_route.raw_body, body);
+            let screening_payload = screening_route.payload.unwrap();
+            assert_eq!(
+                screening_payload.thinking.unwrap().thinking_type,
+                "between_tools"
+            );
+            assert_eq!(
+                screening_payload.output_config.unwrap().effort.as_deref(),
+                Some("max")
+            );
+            assert_eq!(payload.thinking.unwrap().thinking_type, "between_tools");
+            assert_eq!(
+                payload.output_config.unwrap().effort.as_deref(),
+                Some("max")
+            );
+        }
+    }
+
+    #[test]
+    fn native_between_tools_local_restoration_leaves_other_controls_unchanged() {
+        let runtime = native_between_tools_runtime();
+        for thinking in [
+            None,
+            Some(json!({"type":"disabled"})),
+            Some(json!({"type":"enabled","budget_tokens":2048,"display":"omitted"})),
+            Some(json!({"type":"adaptive","display":null})),
+        ] {
+            let mut value = json!({"model":"claude-sonnet-5-5","max_tokens":4096,
+                "messages":[{"role":"user","content":"hello"}],"output_config":{"effort":"max"}});
+            if let Some(thinking) = thinking {
+                value["thinking"] = thinking;
+            }
+            let original: MessagesRequest = serde_json::from_value(value).unwrap();
+            let intent = super::super::super::thinking_policy::ThinkingIntent::capture(&original);
+            let mut local = original.clone();
+            let forced = super::super::super::forced_model::resolve_forced_target(
+                &local.model,
+                &runtime.forced_model_mapping,
+            )
+            .unwrap();
+            let forced = super::super::super::forced_model::apply_resolved_forced_mapping(
+                &mut local,
+                &runtime.forced_model_mapping,
+                forced,
+            );
+            restore_local_thinking_intent(&mut local, &intent, Some(&forced));
+            assert_eq!(
+                serde_json::to_value(&local.thinking).unwrap(),
+                serde_json::to_value(&original.thinking).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(&local.output_config).unwrap(),
+                serde_json::to_value(&original.output_config).unwrap()
+            );
+        }
+        let mut native =
+            parse_native_between_tools_body(&native_between_tools_body(Some("max")), &runtime);
+        let intent = super::super::super::thinking_policy::ThinkingIntent::capture(&native);
+        restore_local_thinking_intent(&mut native, &intent, None);
+        assert_eq!(
+            native.thinking.as_ref().unwrap().thinking_type,
+            "between_tools"
+        );
+        assert_eq!(
+            native.output_config.as_ref().unwrap().effort.as_deref(),
+            Some("max")
+        );
+        let other = super::super::super::forced_model::resolve_forced_target(
+            "claude-opus-5-5",
+            &runtime.forced_model_mapping,
+        )
+        .unwrap();
+        restore_local_thinking_intent(&mut native, &intent, Some(&other));
+        assert_eq!(
+            native.thinking.as_ref().unwrap().thinking_type,
+            "between_tools"
+        );
+        assert_eq!(
+            native.output_config.as_ref().unwrap().effort.as_deref(),
+            Some("max")
+        );
     }
 
     fn nested_json_value(depth: usize) -> Value {
@@ -1802,6 +2543,84 @@ mod tests {
                 "round {round}"
             );
         }
+    }
+
+    #[test]
+    fn forced_mapping_keeps_mid_conversation_system_messages_in_place() {
+        let raw = Bytes::from_static(
+            br#"{"model":"claude-opus-5-5","max_tokens":16,"system":"base","messages":[{"role":"system","content":"leading"},{"role":"user","content":"hi"},{"role":"assistant","content":"ok"},{"role":"user","content":[{"type":"text","text":"again"}]},{"role":"system","content":"answer in English"}]}"#,
+        );
+        let probe = probe_raw_messages_body(&raw);
+        let payload = parse_messages_payload_with_probe_and_roles(
+            &raw,
+            &probe,
+            "req_forced_roles",
+            &crate::model::config::LocalRequestCompatConfig::default(),
+            true,
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message));
+        let roles: Vec<&str> = payload.messages.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
+        // A system message before any turn has no position to keep and joins the system prompt.
+        let system: Vec<&str> = payload
+            .system
+            .as_ref()
+            .expect("system")
+            .iter()
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(system, ["base", "leading"]);
+        // The trailing one becomes its own exchange in front of the user turn it applies to.
+        assert_eq!(payload.messages[2].content, json!("answer in English"));
+        assert_eq!(
+            payload.messages[3].content,
+            json!("Understood: answer in English")
+        );
+        let last = payload.messages.last().unwrap().content.as_array().unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0]["text"], "again");
+    }
+
+    #[test]
+    fn forced_mid_conversation_instructions_never_split_tool_calls_from_results() {
+        let raw = Bytes::from_static(
+     br#"{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"pick a color"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"pick","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"green"}]},{"role":"system","content":"From now on answer only in French."}]}"#,
+        );
+        let probe = probe_raw_messages_body(&raw);
+        let payload = parse_messages_payload_with_probe_and_roles(
+            &raw,
+            &probe,
+            "req_forced_roles_tools",
+            &crate::model::config::LocalRequestCompatConfig::default(),
+            true,
+            false,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message));
+        let roles: Vec<&str> = payload.messages.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(
+            roles,
+            [
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user",
+                "assistant",
+                "user"
+            ]
+        );
+        // The tool call and its result stay adjacent and unchanged; the instruction follows as its
+        // own exchange and the agent turn continues.
+        assert_eq!(payload.messages[2].content[0]["type"], json!("tool_result"));
+        assert_eq!(
+            payload.messages[4].content,
+            json!("From now on answer only in French.")
+        );
+        assert_eq!(
+            payload.messages[6].content,
+            json!(CONTINUE_AFTER_INSTRUCTION)
+        );
     }
 
     #[test]
@@ -2026,6 +2845,88 @@ mod tests {
         assert_eq!(payload.messages.len(), 2);
         assert_eq!(payload.messages[0].role, "system");
         assert_eq!(payload.messages[1].content, serde_json::json!(42));
+    }
+
+    #[test]
+    fn parameter_errors_distinguish_missing_fields_from_malformed_json_in_logs() {
+        let fixtures: &[(&[u8], &str, &str)] = &[
+            (
+                br#"{"model":"m","max_tokens":16}"#,
+                "invalid_request_body",
+                "missing field `messages`",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":{}}"#,
+                "invalid_request_body",
+                "invalid type: map",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":null}"#,
+                "invalid_request_body",
+                "invalid type: null",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":"hello"}"#,
+                "invalid_request_body",
+                "invalid type: string",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]"#,
+                "invalid_json_body",
+                "complete top-level object",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]} trailing"#,
+                "invalid_json_body",
+                "complete top-level object",
+            ),
+            (br#"[]"#, "invalid_json_body", "complete top-level object"),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]}"#,
+                "empty_messages",
+                "messages: at least one message is required",
+            ),
+        ];
+        for (index, (body, reason, message)) in fixtures.iter().enumerate() {
+            let raw = Bytes::copy_from_slice(body);
+            let error = parse_messages_payload(&raw, "req_parameter_error").unwrap_err();
+            assert_eq!(error.reason, *reason, "case {index}");
+            assert!(
+                error.message.contains(message),
+                "case {index}: {}",
+                error.message
+            );
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            let recorder = Arc::new(UsageRecorder::new(10));
+            let attribution = test_attribution(recorder.clone());
+            record_entry_request_error(
+                Some(&attribution),
+                "/v1/messages",
+                "req_parameter_error",
+                &error,
+                None,
+            );
+            let record = recorder
+                .query(UsageRecordQuery::default())
+                .records
+                .remove(0);
+            assert_eq!(
+                record.error_message.as_deref(),
+                Some(error.message.as_str())
+            );
+            assert_eq!(record.public_error_message, record.error_message);
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                Some("invalid_request_error")
+            );
+            assert_eq!(record.public_error_status_code, Some(400));
+            assert_eq!(record.error_source.as_deref(), Some("request_rejection"));
+            assert_eq!(record.error_type.as_deref(), Some("request_rejection"));
+            assert!(record.credential_id.is_none());
+            assert!(record.credential_attempts.is_empty());
+            assert_eq!(record.estimated_cost_usd, 0.0);
+            assert_eq!(record.output_tokens, 0);
+        }
     }
 
     #[test]
@@ -2432,88 +3333,6 @@ mod tests {
                 "round {round}"
             );
             assert_eq!(retry_after, Some(1), "round {round}");
-        }
-    }
-
-    #[test]
-    fn parameter_errors_distinguish_missing_fields_from_malformed_json_in_logs() {
-        let fixtures: &[(&[u8], &str, &str)] = &[
-            (
-                br#"{"model":"m","max_tokens":16}"#,
-                "invalid_request_body",
-                "missing field `messages`",
-            ),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":{}}"#,
-                "invalid_request_body",
-                "invalid type: map",
-            ),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":null}"#,
-                "invalid_request_body",
-                "invalid type: null",
-            ),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":"hello"}"#,
-                "invalid_request_body",
-                "invalid type: string",
-            ),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":[]"#,
-                "invalid_json_body",
-                "complete top-level object",
-            ),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":[]} trailing"#,
-                "invalid_json_body",
-                "complete top-level object",
-            ),
-            (br#"[]"#, "invalid_json_body", "complete top-level object"),
-            (
-                br#"{"model":"m","max_tokens":16,"messages":[]}"#,
-                "empty_messages",
-                "messages: at least one message is required",
-            ),
-        ];
-        for (index, (body, reason, message)) in fixtures.iter().enumerate() {
-            let raw = Bytes::copy_from_slice(body);
-            let error = parse_messages_payload(&raw, "req_parameter_error").unwrap_err();
-            assert_eq!(error.reason, *reason, "case {index}");
-            assert!(
-                error.message.contains(message),
-                "case {index}: {}",
-                error.message
-            );
-            assert_eq!(error.status, StatusCode::BAD_REQUEST);
-            let recorder = Arc::new(UsageRecorder::new(10));
-            let attribution = test_attribution(recorder.clone());
-            record_entry_request_error(
-                Some(&attribution),
-                "/v1/messages",
-                "req_parameter_error",
-                &error,
-                None,
-            );
-            let record = recorder
-                .query(UsageRecordQuery::default())
-                .records
-                .remove(0);
-            assert_eq!(
-                record.error_message.as_deref(),
-                Some(error.message.as_str())
-            );
-            assert_eq!(record.public_error_message, record.error_message);
-            assert_eq!(
-                record.public_error_type.as_deref(),
-                Some("invalid_request_error")
-            );
-            assert_eq!(record.public_error_status_code, Some(400));
-            assert_eq!(record.error_source.as_deref(), Some("request_rejection"));
-            assert_eq!(record.error_type.as_deref(), Some("request_rejection"));
-            assert!(record.credential_id.is_none());
-            assert!(record.credential_attempts.is_empty());
-            assert_eq!(record.estimated_cost_usd, 0.0);
-            assert_eq!(record.output_tokens, 0);
         }
     }
 

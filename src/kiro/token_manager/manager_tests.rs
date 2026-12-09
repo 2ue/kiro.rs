@@ -6895,6 +6895,45 @@ async fn test_supported_model_filter_aliases_local_scheduler_selection() {
     ctx.release_in_flight();
 }
 
+/// Forced model mapping dispatches under the target model: free accounts that list only the
+/// 4.5 models take the request, and the serving count reflects their lists.
+#[tokio::test]
+async fn forced_target_model_selects_free_accounts_listing_it() {
+    let mut config = Config::default();
+    config.load_balancing_mode = "priority".to_string();
+
+    let mut free = test_access_token_credential("free", "KIRO FREE");
+    free.priority = 0;
+    free.supported_models = vec![
+        "claude-haiku-4.5".to_string(),
+        "claude-sonnet-4.5".to_string(),
+    ];
+    let mut other = test_access_token_credential("opus-only", "Pro");
+    other.priority = 1;
+    other.supported_models = vec!["claude-opus-4.8".to_string()];
+
+    let manager = MultiTokenManager::new(config, vec![free, other], None, None, false).unwrap();
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-sonnet-4.5"),
+        1
+    );
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-sonnet-4-5"),
+        1
+    );
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-opus-5-5"),
+        0
+    );
+
+    let mut ctx = manager
+        .acquire_context_for_session(Some("claude-sonnet-4-5"), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert_eq!(ctx.id, 1);
+    ctx.release_in_flight();
+}
+
 #[tokio::test]
 async fn test_empty_supported_models_allows_future_model_when_restricted_credential_does_not() {
     let mut config = Config::default();
@@ -18074,3 +18113,95 @@ fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_tr
 
 #[path = "manager_cooldown_wait_tests.rs"]
 mod cooldown_wait_tests;
+
+#[test]
+fn forced_target_selection_respects_per_account_permissions_and_actual_model_cooldowns() {
+    use crate::model::forced_model_mapping::ForcedCredentialTarget;
+    let mut config = Config::default();
+    config.credential_warmup_requests = 0;
+    let accounts = vec![
+        KiroCredentials {
+            id: Some(1),
+            fast: 10,
+            access_token: Some("first-target-fixture".into()),
+            ..Default::default()
+        },
+        KiroCredentials {
+            id: Some(2),
+            access_token: Some("second-target-fixture".into()),
+            supported_models: vec!["claude-haiku-5-5".into()],
+            ..Default::default()
+        },
+    ];
+    let manager = MultiTokenManager::new(config, accounts, None, None, false).unwrap();
+    let mut targets: HashMap<_, _> = [
+        (
+            1,
+            ForcedCredentialTarget {
+                model: "qwen3-coder-next".into(),
+                rank: 0,
+                require_explicit_support: false,
+            },
+        ),
+        (
+            2,
+            ForcedCredentialTarget {
+                model: "claude-haiku-5-5".into(),
+                rank: 0,
+                require_explicit_support: true,
+            },
+        ),
+    ]
+    .into();
+    let chosen = manager
+        .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+        .unwrap();
+    assert_eq!(chosen.0, "qwen3-coder-next");
+    assert_eq!(chosen.1, HashSet::from([1]));
+    targets.get_mut(&1).unwrap().require_explicit_support = true;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    targets.get_mut(&1).unwrap().require_explicit_support = false;
+    targets.get_mut(&2).unwrap().rank = 0;
+    targets.get_mut(&1).unwrap().rank = 1;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    manager
+        .entries
+        .lock()
+        .iter_mut()
+        .find(|entry| entry.id == 2)
+        .unwrap()
+        .model_cooldowns
+        .insert(
+            "claude-haiku-5-5".into(),
+            CredentialModelCooldown {
+                model: "claude-haiku-5-5".into(),
+                until: Instant::now() + StdDuration::from_secs(30),
+                reason: Some("model_limit".into()),
+            },
+        );
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "qwen3-coder-next"
+    );
+    let failed = HashSet::from(["qwen3-coder-next".into(), "claude-haiku-5-5".into()]);
+    assert!(
+        manager
+            .select_forced_target(&targets, &failed, "/cc/v1/messages", None, false)
+            .is_none()
+    );
+}

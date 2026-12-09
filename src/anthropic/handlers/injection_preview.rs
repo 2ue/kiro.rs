@@ -246,7 +246,10 @@ pub(crate) fn preview_prompt_injection(
     let mut runtime_config = RequestRuntimeConfig::from_config(config);
     runtime_config.prompt_injection = config.prompt_injection.clone().normalized();
     runtime_config.route_features = config.route_features.clone().normalized();
-    runtime_config.thinking_policy = config.thinking_policy.clone();
+    runtime_config.thinking_policy = config
+        .thinking_policy
+        .clone()
+        .with_legacy_forced_defaults(&config.forced_model_mapping);
     let features = runtime_config.route_features_for(&endpoint);
     let preview_features = PreviewFeatures {
         thinking_model_name: features.thinking_model_name,

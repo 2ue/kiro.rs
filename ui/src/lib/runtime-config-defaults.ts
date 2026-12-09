@@ -1,3 +1,4 @@
+import { canonicalModelId } from './model-identity.js'
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import { defaultGlobalScreeningPolicy } from './request-screening-policy.ts'
 import type {
@@ -7,6 +8,13 @@ import type {
   CachePolicyConfig,
   CacheRoutePolicyPatch,
   BodyConversionConfig,
+  ForcedContextBackoffConfig,
+  ForcedKnowledgeEntry,
+  ForcedModelFamily,
+  ForcedModelMappingConfig,
+  ForcedModelRouteOverride,
+  ForcedModelRule,
+  ForcedTooLongResponse,
   ImageProcessingConfig,
   MissingMaxTokensConfig,
   LocalRequestCompatConfig,
@@ -524,6 +532,278 @@ export function normalizeModelMapping(config?: Partial<ModelMappingConfig> | nul
   }
 }
 
+// ─── 强制模型收敛（forcedModelMapping），与后端 ForcedModelMappingConfig::normalized 对齐 ─────
+
+export const FORCED_MODEL_FAMILIES: ForcedModelFamily[] = ['opus', 'fable', 'mythos', 'sonnet', 'haiku']
+export const DEFAULT_FORCED_SONNET_TARGET = 'claude-sonnet-4-5'
+export const DEFAULT_FORCED_HAIKU_TARGET = 'claude-haiku-4-5'
+
+export function normalizeForcedTarget(model: string): string {
+  const normalized = model.trim().toLowerCase()
+  return normalized.startsWith('claude-') ? normalized.replace(/\./g, '-') : normalized
+}
+
+export const FORCED_TARGET_PRESETS = [
+  { label: 'Haiku 4.5', model: DEFAULT_FORCED_HAIKU_TARGET },
+  { label: 'Sonnet 4.5', model: DEFAULT_FORCED_SONNET_TARGET },
+  { label: 'Haiku 5.5', model: 'claude-haiku-5-5' },
+  { label: 'Qwen3-Coder-Next', model: 'qwen3-coder-next' },
+  { label: 'DeepSeek 3.2', model: 'deepseek-3.2' },
+  { label: 'MiniMax M2.5', model: 'minimax-m2.5' },
+  { label: 'MiniMax M2.1', model: 'minimax-m2.1' },
+  { label: 'GLM-4', model: 'glm-4' },
+  { label: 'GLM-5', model: 'glm-5' },
+] as const
+
+export function forcedTargetPresetModel(model: string, catalog: ReadonlyArray<{ model: string }>): string | undefined {
+  const key = normalizeForcedTarget(model)
+  return catalog.find((item) => normalizeForcedTarget(item.model) === key)?.model
+}
+export const DEFAULT_FORCED_LISTED_MODELS = [
+  'claude-3-5-sonnet-20241022',
+  'claude-3-5-sonnet-20240620',
+  'claude-3-5-haiku-20241022',
+  'claude-3-7-sonnet-20250219',
+  'claude-sonnet-4-20250514',
+  'claude-opus-4-20250514',
+  'claude-opus-4-1-20250805',
+  'claude-sonnet-4-5-20250929',
+  'claude-haiku-4-5-20251001',
+  'claude-opus-4-5-20251101',
+  'claude-opus-4-6',
+  'claude-opus-4-7',
+  'claude-opus-4-8',
+  'claude-opus-5',
+  'claude-sonnet-4-6',
+  'claude-sonnet-5',
+  'claude-fable-5-1',
+  'claude-fable-5',
+  'claude-fable-5-2',
+  'claude-haiku-4-5',
+  'claude-haiku-5-5',
+  'claude-opus-4-5',
+  'claude-opus-5-5',
+  'claude-sonnet-4-5',
+  'claude-sonnet-5-5',
+]
+
+export function isForcedListedModel(model: string): boolean {
+  const id = model.trim().toLowerCase().replace(/\./g, '-')
+  if (!/^[a-z0-9\[\]-]{1,200}$/.test(id)) return false
+  const base = id.replace(/\[1m\](?=-thinking$|$)/i, '').replace(/-thinking$/, '')
+  return ['opus', 'sonnet', 'haiku', 'opusplan', 'auto'].includes(base)
+    || (base.startsWith('claude-') && base.slice(7).split('-').some((part) => ['opus', 'sonnet', 'haiku', 'fable', 'mythos'].includes(part)))
+}
+
+/** 后端对退避参数的取值范围（超出时后端会夹紧，前端保存前先按同样范围夹紧）。 */
+export const FORCED_CONTEXT_BACKOFF_LIMITS = {
+  safetyMarginRatio: { min: 0, max: 0.5 },
+  minReservedOutputTokens: { min: 1024, max: 64000 },
+  keepRecentToolResults: { min: 1, max: 64 },
+  stepTokens: { min: 1000, max: 500000 },
+  maxReservedOutputTokens: { min: 1024, max: 64000 },
+  summaryPrecompactRatio: { min: 0.3, max: 0.95 },
+  summaryTargetRatio: { min: 0.2, max: 0.85 },
+  summaryTimeoutSecs: { min: 5, max: 300 },
+  retryBudgetRatio: { min: 0.3, max: 0.95 },
+  toolBudgetRatio: { min: 0.05, max: 1 },
+} as const
+
+export const FORCED_TOO_LONG_RESPONSES: readonly ForcedTooLongResponse[] = ['prompt_too_long', 'overloaded']
+
+export function defaultForcedModelRules(): ForcedModelRule[] {
+  return []
+}
+
+export function defaultForcedContextBackoff(): ForcedContextBackoffConfig {
+  return {
+    safetyMarginRatio: 0.05,
+    minReservedOutputTokens: 8000,
+    keepRecentToolResults: 8,
+    stepTokens: 50000,
+    maxReservedOutputTokens: 32000,
+    summaryEnabled: true,
+    summaryPrecompactRatio: 0.75,
+    summaryTargetRatio: 0.45,
+    summaryTimeoutSecs: 120,
+    retryBudgetRatio: 0.65,
+    toolBudgetRatio: 0.3,
+    tooLongResponse: 'prompt_too_long',
+  }
+}
+
+export function defaultForcedModelMapping(): ForcedModelMappingConfig {
+  return {
+    enabled: false,
+    rules: defaultForcedModelRules(),
+    listedModels: [...DEFAULT_FORCED_LISTED_MODELS],
+    defaultTarget: DEFAULT_FORCED_HAIKU_TARGET,
+    pathOverrides: {},
+    modelOverrides: {},
+    imageRouting: { enabled: false, target: DEFAULT_FORCED_HAIKU_TARGET, onlyWhenUnsupported: true, candidates: [], textOnlyModels: [] },
+    contextBackoff: defaultForcedContextBackoff(),
+    interleavedTextAsThinking: true,
+    defaultThinkingEnabled: false,
+    defaultThinkingDisplay: 'model',
+    knowledge: [],
+  }
+}
+
+/** 路由前缀写法与后端一致：去首尾空白和末尾斜杠，补前导斜杠，空值视为 `/`。 */
+export function canonicalForcedRoutePrefix(prefix: string): string {
+  const trimmed = prefix.trim().replace(/\/+$/, '')
+  if (!trimmed) return '/'
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}
+
+/** 知识条目关键词：只按中英文逗号拆分，关键词本身可以带空格（例如 "claude models"）。 */
+export function parseForcedKnowledgeTopics(value: string): string[] {
+  const seen = new Set<string>()
+  const topics: string[] = []
+  for (const raw of value.split(/[,，]/)) {
+    const topic = raw.trim().toLowerCase()
+    if (!topic || seen.has(topic)) continue
+    seen.add(topic)
+    topics.push(topic)
+  }
+  return topics
+}
+
+function uniqueLowercase(values: string[] | undefined | null): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of values ?? []) {
+    const value = String(raw ?? '').trim().toLowerCase()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    out.push(value)
+  }
+  return out
+}
+
+function clampBackoffNumber(value: unknown, fallback: number, min: number, max: number, integer: boolean): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  const rounded = integer ? Math.round(parsed) : Number(parsed.toFixed(4))
+  return Math.min(max, Math.max(min, rounded))
+}
+
+export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingConfig> | null): ForcedModelMappingConfig {
+  const base = defaultForcedModelMapping()
+  const rules = (input?.rules ?? base.rules)
+    .map((rule) => ({
+      families: uniqueLowercase(rule?.families),
+      target: normalizeForcedTarget(String(rule?.target ?? '')),
+    }))
+    .filter((rule) => rule.families.length > 0 && rule.target)
+
+  const pathOverrides: Record<string, ForcedModelRouteOverride> = {}
+  const overrideEntries = Object.entries(input?.pathOverrides ?? {})
+    .map(([prefix, value]) => [canonicalForcedRoutePrefix(prefix), value] as const)
+    .filter(([, value]) => typeof value?.enabled === 'boolean')
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  for (const [prefix, value] of overrideEntries) pathOverrides[prefix] = { enabled: value!.enabled }
+
+  const modelOverrides: Record<string, string> = {}
+  for (const [model, target] of Object.entries(input?.modelOverrides ?? {})) {
+    const normalizedModel = model.trim().toLowerCase().replace(/\./g, '-')
+    const normalizedTarget = normalizeForcedTarget(String(target ?? ''))
+    if (normalizedModel && normalizedTarget) modelOverrides[normalizedModel] = normalizedTarget
+  }
+
+  const backoffInput: Partial<ForcedContextBackoffConfig> = input?.contextBackoff ?? {}
+  const backoffBase = base.contextBackoff
+  const limits = FORCED_CONTEXT_BACKOFF_LIMITS
+  const contextBackoff: ForcedContextBackoffConfig = {
+    safetyMarginRatio: clampBackoffNumber(backoffInput.safetyMarginRatio, backoffBase.safetyMarginRatio, limits.safetyMarginRatio.min, limits.safetyMarginRatio.max, false),
+    minReservedOutputTokens: clampBackoffNumber(backoffInput.minReservedOutputTokens, backoffBase.minReservedOutputTokens, limits.minReservedOutputTokens.min, limits.minReservedOutputTokens.max, true),
+    keepRecentToolResults: clampBackoffNumber(backoffInput.keepRecentToolResults, backoffBase.keepRecentToolResults, limits.keepRecentToolResults.min, limits.keepRecentToolResults.max, true),
+    stepTokens: clampBackoffNumber(backoffInput.stepTokens, backoffBase.stepTokens, limits.stepTokens.min, limits.stepTokens.max, true),
+    maxReservedOutputTokens: clampBackoffNumber(backoffInput.maxReservedOutputTokens, backoffBase.maxReservedOutputTokens, limits.maxReservedOutputTokens.min, limits.maxReservedOutputTokens.max, true),
+    summaryEnabled: typeof backoffInput.summaryEnabled === 'boolean' ? backoffInput.summaryEnabled : backoffBase.summaryEnabled,
+    summaryPrecompactRatio: clampBackoffNumber(backoffInput.summaryPrecompactRatio, backoffBase.summaryPrecompactRatio, limits.summaryPrecompactRatio.min, limits.summaryPrecompactRatio.max, false),
+    summaryTargetRatio: clampBackoffNumber(backoffInput.summaryTargetRatio, backoffBase.summaryTargetRatio, limits.summaryTargetRatio.min, limits.summaryTargetRatio.max, false),
+    summaryTimeoutSecs: clampBackoffNumber(backoffInput.summaryTimeoutSecs, backoffBase.summaryTimeoutSecs, limits.summaryTimeoutSecs.min, limits.summaryTimeoutSecs.max, true),
+    retryBudgetRatio: clampBackoffNumber(backoffInput.retryBudgetRatio, backoffBase.retryBudgetRatio, limits.retryBudgetRatio.min, limits.retryBudgetRatio.max, false),
+    toolBudgetRatio: clampBackoffNumber(backoffInput.toolBudgetRatio, backoffBase.toolBudgetRatio, limits.toolBudgetRatio.min, limits.toolBudgetRatio.max, false),
+    tooLongResponse: FORCED_TOO_LONG_RESPONSES.includes(backoffInput.tooLongResponse as ForcedTooLongResponse)
+      ? backoffInput.tooLongResponse as ForcedTooLongResponse
+      : backoffBase.tooLongResponse,
+  }
+
+  const knowledge: ForcedKnowledgeEntry[] = (input?.knowledge ?? [])
+    .map((entry) => {
+      const locale = String(entry?.locale ?? '').trim().toLowerCase()
+      const normalized: ForcedKnowledgeEntry = {
+        id: String(entry?.id ?? '').trim(),
+        enabled: entry?.enabled !== false,
+        topics: uniqueLowercase(entry?.topics),
+        fact: String(entry?.fact ?? '').trim(),
+      }
+      if (locale === 'en' || locale === 'zh') normalized.locale = locale
+      return normalized
+    })
+    .filter((entry) => entry.topics.length > 0 && entry.fact)
+
+  return {
+    enabled: input?.enabled === true,
+    listedModels: uniqueLowercase((input?.listedModels ?? base.listedModels).map((model) => model.replace(/\./g, '-'))),
+    rules,
+    defaultTarget: normalizeForcedTarget(String(input?.defaultTarget ?? '')) || base.defaultTarget,
+    pathOverrides,
+    modelOverrides,
+    imageRouting: {
+      enabled: input?.imageRouting?.enabled === true,
+      target: canonicalModelId(String(input?.imageRouting?.target ?? '')) || base.imageRouting.target,
+      onlyWhenUnsupported: input?.imageRouting?.onlyWhenUnsupported !== false,
+      candidates: (input?.imageRouting?.candidates ?? []).map((candidate) => ({ model: canonicalModelId(String(candidate.model ?? '')), requireExplicitSupport: candidate.requireExplicitSupport === true })).filter((candidate, index, list) => candidate.model && list.findIndex((other) => other.model === candidate.model) === index).slice(0, 16),
+      textOnlyModels: uniqueLowercase((input?.imageRouting?.textOnlyModels ?? []).map(canonicalModelId)),
+    },
+    contextBackoff,
+    interleavedTextAsThinking: input?.interleavedTextAsThinking ?? base.interleavedTextAsThinking,
+    defaultThinkingEnabled: input?.defaultThinkingEnabled ?? base.defaultThinkingEnabled,
+    defaultThinkingDisplay: input?.defaultThinkingDisplay === 'omitted' || input?.defaultThinkingDisplay === 'summarized'
+      ? input.defaultThinkingDisplay : 'model',
+    knowledge,
+  }
+}
+
+/** 保存前的校验：后端会静默丢弃不完整的规则，这里改为明确提示，避免用户以为规则已生效。 */
+export function forcedModelMappingError(config: ForcedModelMappingConfig): string | null {
+  for (const model of config.listedModels) {
+    if (!isForcedListedModel(model)) return `对外模型名称无法解析：${model || '空名称'}`
+  }
+  for (const [index, rule] of config.rules.entries()) {
+    if (rule.families.length === 0) return `强制模型收敛第 ${index + 1} 条规则没有选择模型族`
+    if (!rule.target.trim()) return `强制模型收敛第 ${index + 1} 条规则没有填写目标模型`
+  }
+  if (!config.defaultTarget.trim()) return '强制模型收敛的默认目标模型不能为空'
+  if (config.imageRouting.enabled && config.imageRouting.candidates.length === 0 && !config.imageRouting.target.trim()) return '图片路由目标模型不能为空'
+  if (config.imageRouting.enabled && config.imageRouting.candidates.some((candidate) => !candidate.model.trim())) return '视觉候选模型不能为空'
+  for (const [index, entry] of config.knowledge.entries()) {
+    if (entry.topics.length === 0 || !entry.fact.trim()) return `强制模型收敛第 ${index + 1} 个知识条目缺少关键词或内容`
+  }
+  return null
+}
+
+/** 同一个模型族出现在多条规则里时，只有第一条生效；返回被遮住的族及其所在规则序号（从 1 开始）。 */
+export function shadowedForcedFamilies(rules: ForcedModelRule[]): Array<{ family: string; winner: number; shadowed: number[] }> {
+  const positions = new Map<string, number[]>()
+  rules.forEach((rule, index) => {
+    for (const family of uniqueLowercase(rule.families)) {
+      positions.set(family, [...(positions.get(family) ?? []), index + 1])
+    }
+  })
+  return [...positions.entries()]
+    .filter(([, indexes]) => indexes.length > 1)
+    .map(([family, [winner, ...shadowed]]) => ({ family, winner: winner!, shadowed }))
+}
+
+/** 是否有任意路由实际开启了强制收敛（总开关或某条路由覆盖为开启），与后端 any_route_enabled 一致。 */
+export function forcedModelMappingAnyRouteEnabled(config: ForcedModelMappingConfig): boolean {
+  return config.enabled || Object.values(config.pathOverrides).some((route) => route.enabled === true)
+}
+
 export const emptyRuntimeConfig: RuntimeConfig = {
   proxyUrl: null,
   proxyUsername: null,
@@ -705,6 +985,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   kiroAgentModeStrategy: 'vibe',
   modelResolutionMode: 'compatible',
   modelMapping: defaultModelMappingConfig(),
+  forcedModelMapping: defaultForcedModelMapping(),
   extractThinking: true,
   forceHideThinking: false,
   reasoningExtractionGuard: { enabled: false, mode: 'explicit' },

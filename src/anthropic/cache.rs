@@ -140,26 +140,26 @@ impl CacheUsage {
         self,
         thinking_tokens: Option<i32>,
     ) -> serde_json::Value {
+        let breakdown = self.cache_creation_breakdown_json();
         let mut usage = json!({
             "input_tokens": self.input_tokens,
-            "output_tokens": self.output_tokens,
             "cache_creation_input_tokens": self.cache_creation_input_tokens,
             "cache_read_input_tokens": self.cache_read_input_tokens,
-            // Anthropic's MessageDeltaUsage schema keeps these optional payloads
-            // present as null when the request did not use thinking or server tools.
-            "output_tokens_details": null,
-            "server_tool_use": null
+            "output_tokens": self.output_tokens,
+            // The served usage always carries the thinking breakdown and the routing tier, even
+            // when nothing was thought and the tier is the default one.
+            "output_tokens_details": {
+                "thinking_tokens": thinking_tokens.unwrap_or(0).max(0),
+            },
+            "service_tier": "standard",
+            "inference_geo": "global",
+            "speed": "standard"
         });
-        if let Some(breakdown) = self.cache_creation_breakdown_json() {
+
+        // Anthropic omits the object entirely when nothing was written to the cache.
+        if let Some(breakdown) = breakdown {
             usage["cache_creation"] = breakdown;
         }
-
-        if let Some(thinking_tokens) = thinking_tokens.filter(|tokens| *tokens > 0) {
-            usage["output_tokens_details"] = json!({
-                "thinking_tokens": thinking_tokens,
-            });
-        }
-
         usage
     }
 
@@ -2421,7 +2421,7 @@ mod tests {
         assert_eq!(five["cache_creation_input_tokens"], 9_000);
         assert_eq!(five["cache_creation"]["ephemeral_5m_input_tokens"], 9_000);
         assert_eq!(five["cache_creation"]["ephemeral_1h_input_tokens"], 0);
-        assert_eq!(five["output_tokens_details"], json!(null));
+        assert_eq!(five["output_tokens_details"], json!({"thinking_tokens": 0}));
         assert_eq!(five["server_tool_use"], json!(null));
 
         let hour = usage
@@ -2433,6 +2433,8 @@ mod tests {
         // No write: no cache_creation object, as in Anthropic responses without writes.
         let no_write = CacheUsage {
             cache_creation_input_tokens: 0,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
             ..usage
         }
         .with_cache_creation_ttl(CacheWriteTtl::OneHour)

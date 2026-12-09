@@ -194,9 +194,11 @@ impl std::fmt::Debug for LocalRetryHandoffPolicy {
 
 #[derive(Debug)]
 pub(crate) struct InferenceAttemptBudget {
+    pub(crate) forced_dispatch: OnceLock<Arc<super::forced_dispatch::ForcedDispatchState>>,
+    pub(crate) usage_recorded: Arc<AtomicBool>,
     /// 请求级发送上限。
     ///
-    /// 常规路径构造后即固定在 `1..=10`；狂暴模式会通过
+    /// 常规路径构造后即固定在 `1..=32`；狂暴模式会通过
     /// [`raise_max_attempts_for_berserk`] 一次性抬高到 `账号×端点×轮数`，
     /// 因此这里必须是原子的。抬高只放宽计数上限，`reserve` 的
     /// 「下游已提交」「为 fallback 预留」两条语义完全不受影响。
@@ -268,6 +270,8 @@ impl InferenceAttemptBudget {
                 MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
                 MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
             )),
+            forced_dispatch: OnceLock::new(),
+            usage_recorded: Arc::new(AtomicBool::new(false)),
             state: AtomicU32::new(0),
             local_attempts: AtomicU32::new(0),
             external_attempts: AtomicU32::new(0),
@@ -451,6 +455,7 @@ impl InferenceAttemptBudget {
         });
         self.reschedule_started.store(true, Ordering::Release);
     }
+    #[allow(dead_code)]
     pub(crate) fn needs_pre_usage_terminal_projection(&self) -> bool {
         !self.has_final_usage()
             && self.reschedule_started.load(Ordering::Acquire)
@@ -463,6 +468,7 @@ impl InferenceAttemptBudget {
     }
     /// The actual proxy-generated early response owns status/type/message.
     /// This covers every pre-dispatch exit, even one without attributed usage.
+    #[allow(dead_code)]
     pub(crate) fn project_pre_usage_terminal(
         &self,
         status: u16,
@@ -586,6 +592,7 @@ impl InferenceAttemptBudget {
         }
         attempts
     }
+    #[allow(dead_code)]
     pub(crate) fn finish_deferred_usage(&self, stream_body_owns_result: bool) {
         if stream_body_owns_result && !self.has_final_usage() {
             return;
@@ -624,6 +631,7 @@ impl InferenceAttemptBudget {
             }
         }
     }
+    #[allow(dead_code)]
     pub(crate) fn begin_risk_handoff_usage(&self) {
         self.final_usage_recorded.store(false, Ordering::Release);
         if let Some(fee) = self.handling_fee() {
@@ -633,6 +641,7 @@ impl InferenceAttemptBudget {
     pub(crate) fn has_final_usage(&self) -> bool {
         self.final_usage_recorded.load(Ordering::Acquire)
     }
+    #[allow(dead_code)]
     pub(crate) fn freeze_provider_config(&self, config: Arc<crate::model::config::Config>) {
         let _ = self.frozen_provider_config.set(config);
     }
@@ -642,6 +651,7 @@ impl InferenceAttemptBudget {
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
     }
+    #[allow(dead_code)]
     pub(crate) fn set_pool_screening(
         &self,
         policy: Arc<super::pool_screening::RequestPoolScreening>,
