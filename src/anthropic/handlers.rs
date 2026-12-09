@@ -1992,7 +1992,17 @@ fn request_runtime_config(state: &AppState, provider: &KiroProvider) -> Arc<Requ
     };
     {
         let cache = REQUEST_RUNTIME_CONFIG_CACHE.lock();
-        if let Some((_, cached)) = cache.iter().find(|(cached_key, _)| *cached_key == key) {
+        // The key holds a provider address, and an address is reused once the previous
+        // provider is dropped. A cached entry only belongs to this provider when it was
+        // built from this very config snapshot, so a rebuilt provider never inherits the
+        // previous one's runtime config.
+        if let Some((_, cached)) = cache.iter().find(|(cached_key, cached)| {
+            *cached_key == key
+                && cached
+                    .provider_config
+                    .as_ref()
+                    .is_some_and(|cached_config| Arc::ptr_eq(cached_config, &config))
+        }) {
             return cached.clone();
         }
     }
