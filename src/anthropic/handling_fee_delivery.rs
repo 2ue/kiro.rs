@@ -1428,6 +1428,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn final_no_charge_survives_public_policy_projection_and_success_refusal_adapters() {
+        for status in [
+            StatusCode::FORBIDDEN,
+            StatusCode::BAD_REQUEST,
+            StatusCode::OK,
+        ] {
+            for requested_stream in [false, true] {
+                let fee = fee(true);
+                fee.finalize_without_charge("policy_abort_unconfirmed_terminal");
+                let mut source = if status.is_success() {
+                    Response::builder()
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({"type":"message","stop_reason":"refusal",
+                            "content":[],"usage":{"input_tokens":1000,"output_tokens":900}})
+                            .to_string(),
+                        ))
+                        .unwrap()
+                } else {
+                    blocked()
+                };
+                *source.status_mut() = status;
+                let response = deliver(
+                    source,
+                    fee.clone(),
+                    Arc::new(PricingCatalog::default()),
+                    "claude-sonnet-4-6".into(),
+                    requested_stream,
+                )
+                .await;
+                assert_eq!(response.status(), status);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let value: Value = serde_json::from_slice(&bytes).unwrap();
+                if status.is_success() {
+                    assert_eq!(value["usage"]["output_tokens"], 900);
+                } else {
+                    assert!(value.get("error").is_some());
+                    assert!(value.get("usage").is_none());
+                }
+                assert!(fee.finalized_charge().is_none());
+                assert_eq!(fee.assessment().unwrap()["finalDecision"], "no_charge");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn handling_fee_delivery_unmatched_and_normal_responses_are_preserved() {
         let response = deliver(
             blocked(),

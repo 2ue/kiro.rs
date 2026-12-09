@@ -21476,6 +21476,292 @@ fn handling_fee_e2e_config(config: &mut Config) {
     };
 }
 
+fn handling_fee_e2e_enabled_policy_config(config: &mut Config, stop: bool) {
+    use crate::model::request_screening::GlobalScreeningPolicy;
+    handling_fee_e2e_config(config);
+    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+        enabled: true,
+        local_pool_enabled: true,
+        external_pool_enabled: true,
+        risk_fallback_enabled: false,
+    });
+    let policy = &mut config.request_screening.session_protection;
+    policy.enabled = true;
+    policy.block_content_filtered_session = stop;
+    policy.block_cyber_session = stop;
+    policy.block_model_access_restricted_session = stop;
+    policy.block_matched_error_session = false;
+    policy.disable_selected_model_account = false;
+    policy.disable_model_access_restricted_account = false;
+}
+
+async fn call_handling_fee_protocol_fixture(
+    app: Router,
+    path: &str,
+    stream: bool,
+) -> (StatusCode, HeaderMap, String) {
+    let payload = if path.ends_with("responses") {
+        responses_request(stream)
+    } else if path.ends_with("chat/completions") {
+        chat_completions_request(stream)
+    } else {
+        json!({"model":"claude-sonnet-4-20250514","max_tokens":2048,"stream":stream,
+            "messages":[{"role":"user","content":"exercise the EventStream fixture"}]})
+    };
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, "Bearer b07-handler-key")
+                .header("x-kiro-session-id", uuid::Uuid::new_v4().to_string())
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::body::to_bytes(response.into_body(), 1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    (status, headers, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[test]
+fn handling_fee_e2e_enabled_policy_early_stop_seals_no_charge_all_protocols() {
+    run_handling_fee_e2e_fixture("fee-policy-stop-final-decision", || async {
+        let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+            .expect("isolated Postgres is required for terminal billing regression");
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let pricing = Arc::new(crate::anthropic::pricing::PricingCatalog::new());
+        pricing.upsert_manual_price(
+            "claude-sonnet-4-20250514",
+            crate::anthropic::pricing::ModelPricing {
+                input_cost_per_token: 0.000003,
+                output_cost_per_token: 0.00001,
+                cache_creation_input_token_cost: 0.00000375,
+                cache_creation_1h_input_token_cost: 0.000006,
+                cache_read_input_token_cost: 0.0000003,
+            },
+        );
+        for path in ["/cc/v1/messages", "/v1/chat/completions", "/v1/responses"] {
+            for stream in [false, true] {
+                for non_retryable in [false, true] {
+                    for charge in [false, true] {
+                        let upstream = HandlerEventStreamFaultUpstream::start(
+                            HandlerEventStreamFault::ZeroOutputRefusal,
+                        )
+                        .await;
+                        let (app, recorder, manager) =
+                            handler_eventstream_fault_router_with_store_and_pricing(
+                                &upstream.base_url,
+                                1,
+                                0,
+                                |config| {
+                                    handling_fee_e2e_enabled_policy_config(config, true);
+                                    let policy = &mut config.request_screening.session_protection;
+                                    policy.non_retryable_upstream_refusal = non_retryable;
+                                    policy.handling_fee.enabled = charge;
+                                },
+                                None,
+                                Some(store.clone()),
+                                Some(pricing.clone()),
+                            );
+                        let (status, headers, body) =
+                            call_handling_fee_protocol_fixture(app, path, stream).await;
+                        let label = format!(
+                            "path={path} stream={stream} non_retryable={non_retryable} charge={charge}: {body}"
+                        );
+                        assert_eq!(
+                            status,
+                            if non_retryable {
+                                StatusCode::BAD_REQUEST
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{label}"
+                        );
+                        let value: Value = serde_json::from_str(&body).unwrap();
+                        assert_eq!(value["error"]["code"], "upstream_cyber", "{label}");
+                        assert!(value.get("usage").is_none(), "{label}");
+                        let record = usage_record_for_request(
+                            &recorder,
+                            headers["request-id"].to_str().unwrap(),
+                        );
+                        assert_eq!(
+                            record.public_error_status_code,
+                            Some(status.as_u16()),
+                            "{label}: {record:?}"
+                        );
+                        assert_eq!(
+                            record.error_status_code,
+                            Some(200),
+                            "upstream status must remain the actual transport response: {record:?}"
+                        );
+                        assert_eq!(
+                            record.public_error_type.as_deref(),
+                            value["error"]["type"].as_str(),
+                            "{label}"
+                        );
+                        assert_eq!(
+                            record.public_error_type.as_deref(),
+                            Some("permission_error"),
+                            "{label}"
+                        );
+                        assert_eq!(
+                            record.public_error_message.as_deref(),
+                            value["error"]["message"].as_str(),
+                            "{label}"
+                        );
+                        assert_eq!(value["error"]["source"], "upstream", "{label}");
+                        assert_eq!(record.output_tokens, 0, "{label}: {record:?}");
+                        assert_eq!(record.compat_input_tokens, 0, "{label}");
+                        assert_eq!(record.cache_read_input_tokens, 0, "{label}");
+                        assert_eq!(record.cache_creation_input_tokens, 0, "{label}");
+                        assert_eq!(record.estimated_cost_usd, 0.0, "{label}");
+                        let raw = record.raw_usage.as_ref().unwrap();
+                        assert_eq!(
+                            (
+                                raw.input_tokens,
+                                raw.output_tokens,
+                                raw.cache_read_input_tokens,
+                                raw.cache_creation_input_tokens,
+                                raw.cache_creation_5m_input_tokens,
+                                raw.cache_creation_1h_input_tokens
+                            ),
+                            (1000, 900, 250, 500, 500, 0),
+                            "{label}"
+                        );
+                        let raw_cost = pricing.estimate(
+                            "claude-sonnet-4-20250514",
+                            crate::anthropic::cache::CacheUsage {
+                                total_input_tokens: raw.total_input_tokens,
+                                input_tokens: raw.input_tokens,
+                                output_tokens: raw.output_tokens,
+                                cache_read_input_tokens: raw.cache_read_input_tokens,
+                                cache_creation_input_tokens: raw.cache_creation_input_tokens,
+                                cache_creation_5m_input_tokens: raw.cache_creation_5m_input_tokens,
+                                cache_creation_1h_input_tokens: raw.cache_creation_1h_input_tokens,
+                            },
+                        );
+                        assert!(raw_cost.available, "{label}");
+                        assert!(
+                            (record.original_cost_usd - raw_cost.cost_usd).abs() < 1e-12,
+                            "{label}: {record:?}"
+                        );
+                        let metadata = record.error_metadata.as_ref().unwrap();
+                        assert!(metadata.get("upstreamTokenSurcharge").is_none(), "{label}");
+                        if charge {
+                            assert_eq!(
+                                metadata["handlingFeeAssessment"]["finalDecision"], "no_charge",
+                                "{label}"
+                            );
+                            assert_eq!(
+                                metadata["handlingFeeAssessment"]["noChargeReason"],
+                                "policy_abort_unconfirmed_terminal",
+                                "{label}"
+                            );
+                            assert_eq!(
+                                metadata["handlingFeeAssessment"]["applied"], false,
+                                "{label}"
+                            );
+                            assert_eq!(
+                                metadata["handlingFeeAssessment"]["chargeEligible"], false,
+                                "{label}"
+                            );
+                        }
+                        assert_eq!(upstream.hits(), 1, "{label}");
+                        assert!(
+                            manager
+                                .export_credentials()
+                                .iter()
+                                .all(|credential| !credential.disabled)
+                        );
+                        drop(manager);
+                    }
+                }
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_enabled_observe_policy_clean_terminal_shares_charge_all_protocols() {
+    run_handling_fee_e2e_fixture("fee-policy-observe-final-decision", || async {
+        let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+            .expect("isolated Postgres is required for terminal billing regression");
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for path in ["/cc/v1/messages", "/v1/chat/completions", "/v1/responses"] {
+            for stream in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ZeroOutputRefusal,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    1,
+                    0,
+                    |config| handling_fee_e2e_enabled_policy_config(config, false),
+                    None,
+                    Some(store.clone()),
+                );
+                let (status, headers, body) =
+                    call_handling_fee_protocol_fixture(app, path, stream).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "path={path} stream={stream}: {body}"
+                );
+                let record =
+                    usage_record_for_request(&recorder, headers["request-id"].to_str().unwrap());
+                assert_eq!(
+                    handling_fee_e2e_public_output(&body, path, stream),
+                    2134,
+                    "{body}"
+                );
+                assert_eq!(
+                    (
+                        record.compat_input_tokens,
+                        record.output_tokens,
+                        record.cache_read_input_tokens,
+                        record.cache_creation_input_tokens
+                    ),
+                    (1000, 2134, 250, 500),
+                    "{record:?}"
+                );
+                assert_eq!(record.raw_usage.as_ref().unwrap().output_tokens, 900);
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
+                    1234
+                );
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["handlingFeeAssessment"]["finalDecision"],
+                    "charge"
+                );
+                assert_eq!(upstream.hits(), 1);
+                drop(manager);
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
 fn handling_fee_e2e_public_output(body: &str, path: &str, stream: bool) -> i64 {
     let value = if stream {
         body.split("\n\n")
@@ -21759,6 +22045,10 @@ fn handling_fee_e2e_does_not_charge_a_refusal_candidate_after_later_upstream_fau
                         .and_then(Value::as_bool),
                     Some(true),
                     "technical terminal result must not settle an additive fee: {record:?}"
+                );
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["handlingFeeAssessment"]["finalDecision"],
+                    "no_charge"
                 );
                 assert_eq!(upstream.hits(), 1);
             }

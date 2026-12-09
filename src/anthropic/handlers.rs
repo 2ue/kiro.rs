@@ -6047,7 +6047,27 @@ impl CredentialUsageContext {
     ) {
         let error_type = error_type.into();
         let error_message = error_message.into();
-        let public_error = if error_type == "client_dropped" {
+        let budget = &self.request.latency.inference_attempt_budget;
+        let public_error = if error_type == "permission_error" && budget.policy_interrupted() {
+            budget
+                .pool_control()
+                .map(|control| UsagePublicError {
+                    status_code: control.public_status().as_u16(),
+                    error_type: control.public_type().into(),
+                    message: control.public_risk().message,
+                })
+                .or_else(|| {
+                    budget.risk_error().map(|risk| UsagePublicError {
+                        status_code: if risk.is_non_retryable_request() {
+                            400
+                        } else {
+                            403
+                        },
+                        error_type: "permission_error".into(),
+                        message: risk.message.clone(),
+                    })
+                })
+        } else if error_type == "client_dropped" {
             None
         } else if self.request.display_identity.is_some()
             && (is_upstream_payload_too_long_error(&error_message)
@@ -6342,7 +6362,12 @@ impl CredentialUsageContext {
                 // ordinary successful completion.
                 fee.clear_current_charge_eligibility();
             }
-            if fee.matched() {
+            // Failure billing can be zero while the upstream consumed real
+            // input/cache/output. Never replace authoritative refusal evidence
+            // with that delivery projection before the outer adapter runs.
+            if fee.matched()
+                && (status == UsageRecordStatus::Success || fee.observed_upstream_usage().is_none())
+            {
                 fee.set_observed_upstream_usage(standard_usage);
             }
             if terminal_content_refusal
@@ -6367,6 +6392,10 @@ impl CredentialUsageContext {
                 && let Some(charge) = fee.finalized_charge()
             {
                 standard_usage.output_tokens = charge.billable_output_tokens;
+            }
+            if let Some(assessment) = fee.assessment() {
+                self.request
+                    .merge_error_metadata(Some(json!({"handlingFeeAssessment": assessment})));
             }
         }
         let pricing_model = self.request.pricing_model();
@@ -6428,7 +6457,7 @@ impl CredentialUsageContext {
                 self.error_metadata.clone(),
                 self.request.error_metadata.lock().clone(),
             ));
-        let record = UsageRecord {
+        let mut record = UsageRecord {
             id: self.request.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
             endpoint: self.request.endpoint.to_string(),
@@ -6533,6 +6562,31 @@ impl CredentialUsageContext {
             .claim_final_usage()
         {
             return;
+        }
+        if let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee() {
+            // An early policy abort proves a risk observation, not a clean
+            // upstream terminal. It and every other final non-billable result
+            // must seal NoCharge before a public adapter sees the response.
+            let reason = if self
+                .request
+                .latency
+                .inference_attempt_budget
+                .policy_interrupted()
+                && status != UsageRecordStatus::Success
+            {
+                "policy_abort_unconfirmed_terminal"
+            } else if status == UsageRecordStatus::Success {
+                "success_without_billable_refusal"
+            } else {
+                "technical_or_non_billable_terminal"
+            };
+            fee.finalize_without_charge(reason);
+            if let Some(assessment) = fee.assessment() {
+                record.error_metadata = merge_error_metadata_values(
+                    record.error_metadata,
+                    Some(json!({"handlingFeeAssessment": assessment})),
+                );
+            }
         }
         self.request.recorded.store(true, Ordering::Release);
         self.request.recorder.record(record);

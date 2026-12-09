@@ -599,9 +599,19 @@ impl InferenceAttemptBudget {
         }
         let pending = self.deferred_usage.lock().take();
         if !self.has_final_usage()
-            && let Some(pending) = pending
+            && let Some(mut pending) = pending
             && self.claim_final_usage()
         {
+            if let Some(fee) = self.handling_fee() {
+                fee.finalize_without_charge("deferred_non_billable_terminal");
+                if let Some(assessment) = fee.assessment() {
+                    pending
+                        .record
+                        .error_metadata
+                        .get_or_insert_with(|| serde_json::json!({}))["handlingFeeAssessment"] =
+                        assessment;
+                }
+            }
             pending.recorder.record(*pending.record);
         }
     }
