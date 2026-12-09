@@ -7210,13 +7210,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .map(|plan| plan.cache_jitter_seed())
         .unwrap_or(0);
-    let request_id = inference_attempt_budget
-        .forced_dispatch
-        .get()
-        .map_or_else(
-            || inference_attempt_budget.request_id().to_string(),
-            |plan| plan.request_id.get_or_init(envelope::request_id).clone(),
-        );
+    let request_id = inference_attempt_budget.forced_dispatch.get().map_or_else(
+        || inference_attempt_budget.request_id().to_string(),
+        |plan| plan.request_id.get_or_init(envelope::request_id).clone(),
+    );
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
