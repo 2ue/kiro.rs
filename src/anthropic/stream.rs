@@ -6997,7 +6997,11 @@ mod tests {
                 event.event == "content_block_delta"
                     && event.data["delta"]["type"] == "signature_delta"
             })
-            .map(|event| event.data["delta"]["signature"].as_str().unwrap_or_default())
+            .map(|event| {
+                event.data["delta"]["signature"]
+                    .as_str()
+                    .unwrap_or_default()
+            })
             .expect("signature delta should be emitted");
         assert_ne!(signature, relayed);
         assert!(
