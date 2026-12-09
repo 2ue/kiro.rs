@@ -7213,9 +7213,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
     let request_id = inference_attempt_budget
         .forced_dispatch
         .get()
-        .map_or_else(envelope::request_id, |plan| {
-            plan.request_id.get_or_init(envelope::request_id).clone()
-        });
+        .map_or_else(
+            || inference_attempt_budget.request_id().to_string(),
+            |plan| plan.request_id.get_or_init(envelope::request_id).clone(),
+        );
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
