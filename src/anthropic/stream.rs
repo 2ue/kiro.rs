@@ -2233,7 +2233,9 @@ impl StreamContext {
     }
 
     pub(crate) fn pending_initial_tool_input_deadline(&self) -> Option<tokio::time::Instant> {
-        (self.initial_tool_input.is_some()
+        ((self.initial_tool_input.is_some()
+            || !self.pending_refusal_sensitive_tool_events.is_empty())
+            && !self.refusal_sensitive_tool_deadline_expired
             && !self.has_stream_error()
             && self.upstream_content_filter_refusal.is_none())
         .then_some(self.initial_tool_input_deadline)
@@ -2242,7 +2244,9 @@ impl StreamContext {
     /// A slow tool is still streamed normally once its bounded validation window ends.
     /// Called by the SSE loop, including keepalive ticks when no new upstream fragment arrives.
     pub(crate) fn flush_initial_tool_input_deadline(&mut self) -> Vec<SseEvent> {
-        if self.initial_tool_input.is_none()
+        if (self.initial_tool_input.is_none()
+            && self.pending_refusal_sensitive_tool_events.is_empty())
+            || self.refusal_sensitive_tool_deadline_expired
             || tokio::time::Instant::now() < self.initial_tool_input_deadline
         {
             return Vec::new();
@@ -2250,11 +2254,17 @@ impl StreamContext {
         if self.has_stream_error() || self.upstream_content_filter_refusal.is_some() {
             self.initial_tool_input = None;
             self.initial_tool_input_released = true;
+            self.pending_refusal_sensitive_tool_events.clear();
+            self.pending_refusal_sensitive_tool_indices.clear();
             return Vec::new();
         }
         self.refusal_sensitive_tool_deadline_expired = true;
-        let events = self.release_initial_tool_input(false);
-        self.apply_output_filters(events)
+        // These events have already passed output filters. Drain their prefix before
+        // the unfiltered initial-input release, without filtering or observing twice.
+        let mut events = self.release_refusal_sensitive_tool_events();
+        let initial = self.release_initial_tool_input(false);
+        events.extend(self.apply_output_filters(initial));
+        events
     }
 
     pub fn set_code_execution(
@@ -3016,7 +3026,11 @@ impl StreamContext {
             return self.apply_output_filters(unfiltered);
         }
         if self.refusal_sensitive_tool_deadline_expired {
-            return self.apply_output_filters(unfiltered);
+            // The current fragment may have crossed the deadline in
+            // hold_initial_tool_input. Its held start/prefix must lead this tail.
+            let mut events = self.release_refusal_sensitive_tool_events();
+            events.extend(self.apply_output_filters(unfiltered));
+            return events;
         }
         let filtered = self.filter_output_events(unfiltered);
         let mut visible = Vec::new();
@@ -4198,6 +4212,11 @@ impl StreamContext {
             return None;
         }
         let (index, block_type) = self.state_manager.active_open_block_for_keepalive()?;
+        // The internal state can be open while its start is withheld for refusal
+        // review. A delta would address an unknown downstream index; use a ping.
+        if self.pending_refusal_sensitive_tool_indices.contains(&index) {
+            return None;
+        }
         let delta = match block_type.as_str() {
             "text" => json!({
                 "type": "text_delta",
@@ -11621,6 +11640,216 @@ mod initial_tool_guard_tests {
         ));
         assert!(ctx.initial_tool_input.is_none());
         assert_eq!(ctx.take_pending_code_executions().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod refusal_tool_order_regressions {
+    use super::*;
+
+    fn context() -> StreamContext {
+        let mut ctx = StreamContext::new_with_thinking("public-model", 100, true, HashMap::new());
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_buffer_initial_tool_input(false);
+        ctx.set_response_tool_policy(&policy);
+        let _ = ctx.generate_initial_events();
+        ctx
+    }
+
+    fn tool(id: &str, input: &str, stop: bool) -> Event {
+        Event::ToolUse(crate::kiro::model::events::ToolUseEvent {
+            name: "Write".into(),
+            tool_use_id: id.into(),
+            input: input.into(),
+            stop,
+        })
+    }
+
+    fn expire(ctx: &mut StreamContext) {
+        ctx.initial_tool_input_deadline = tokio::time::Instant::now();
+    }
+
+    fn assert_complete_tools(events: &[SseEvent], expected: usize) {
+        let mut open = HashMap::<i64, String>::new();
+        let mut complete = 0;
+        for e in events {
+            let index = e.data["index"].as_i64().unwrap_or(-1);
+            match e.event.as_str() {
+                "content_block_start" if e.data["content_block"]["type"] == "tool_use" => {
+                    assert!(
+                        e.data["content_block"]["id"]
+                            .as_str()
+                            .is_some_and(|v| !v.is_empty())
+                    );
+                    assert_eq!(e.data["content_block"]["name"], "Write");
+                    assert!(
+                        open.insert(index, String::new()).is_none(),
+                        "duplicate start"
+                    );
+                }
+                "content_block_delta" if e.data["delta"]["type"] == "input_json_delta" => {
+                    open.get_mut(&index)
+                        .expect("tool delta before start")
+                        .push_str(e.data["delta"]["partial_json"].as_str().unwrap());
+                }
+                "content_block_stop" if open.contains_key(&index) => {
+                    let input = open.remove(&index).unwrap();
+                    assert!(serde_json::from_str::<Value>(&input).unwrap().is_object());
+                    complete += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(open.is_empty(), "tool left open");
+        assert_eq!(complete, expected);
+    }
+
+    #[test]
+    fn deadline_same_fragment_releases_held_start_before_current_tail() {
+        let mut ctx = context();
+        let mut events = ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_slow", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn hidden_tool_keepalive_uses_ping_until_start_is_released() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false))
+                .is_empty()
+        );
+        assert!(ctx.claude_code_noop_delta_keepalive_event().is_none());
+        assert!(ctx.pending_initial_tool_input_deadline().is_some());
+    }
+
+    #[test]
+    fn timer_releases_pending_prefix_without_initial_input_or_new_fragment() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false))
+                .is_empty()
+        );
+        assert!(ctx.initial_tool_input.is_none());
+        expire(&mut ctx);
+        let mut events = ctx.flush_initial_tool_input_deadline();
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
+        assert!(ctx.flush_initial_tool_input_deadline().is_empty());
+        events.extend(ctx.process_kiro_event(&tool("toolu_slow", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn eof_before_deadline_releases_tool_once_without_regression() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_fast", r#"{"content":"done"}"#, true))
+                .is_empty()
+        );
+        assert!(!ctx.has_delivered_answer());
+        let events = ctx.generate_final_events();
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn refusal_and_error_discard_held_tool_and_preserve_raw_metering() {
+        for refusal in [false, true] {
+            let mut ctx = context();
+            let _ = ctx.process_kiro_event(&tool("toolu_held", r#"{"content":"done"}"#, true));
+            let _ = ctx.process_kiro_event(&Event::Metering(
+                serde_json::from_value(json!({"usage":0.125})).unwrap(),
+            ));
+            let mut events = if refusal {
+                ctx.process_kiro_event(&Event::Metadata(serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}})).unwrap()))
+            } else {
+                ctx.process_kiro_event(&Event::Error {
+                    error_code: "upstream".into(),
+                    error_message: "failed".into(),
+                })
+            };
+            expire(&mut ctx);
+            events.extend(ctx.flush_initial_tool_input_deadline());
+            events.extend(ctx.generate_final_events());
+            assert!(
+                events
+                    .iter()
+                    .all(|e| e.data["content_block"]["type"] != "tool_use")
+            );
+            assert!(!ctx.has_delivered_answer());
+            assert_eq!(ctx.kiro_metering_usage(), Some(0.125));
+            assert!(ctx.pending_refusal_sensitive_tool_events.is_empty());
+        }
+    }
+
+    #[test]
+    fn two_tools_straddling_deadline_preserve_each_block_order() {
+        let mut ctx = context();
+        let mut events =
+            ctx.process_kiro_event(&tool("toolu_first", r#"{"content":"first"}"#, true));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool(
+            "toolu_second",
+            r#"{"content":"second"}"#,
+            true,
+        )));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 2);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn interleaved_tools_crossing_deadline_keep_independent_inputs() {
+        let mut ctx = context();
+        let mut events = ctx.process_kiro_event(&tool("toolu_first", r#"{"content":"#, false));
+        events.extend(ctx.process_kiro_event(&tool("toolu_second", r#"{"content":"#, false)));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_first", r#""first"}"#, true)));
+        events.extend(ctx.process_kiro_event(&tool("toolu_second", r#""second"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 2);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn thinking_then_slow_tool_preserves_visible_protocol_and_delivery() {
+        let mut ctx = context();
+        ctx.set_omit_thinking_display(true, false);
+        let mut events = ctx.process_kiro_event(&Event::ReasoningContent(
+            serde_json::from_value(json!({"text":"private reasoning"})).unwrap(),
+        ));
+        events.extend(ctx.process_kiro_event(&tool("toolu_after", r#"{"content":"#, false)));
+        assert!(ctx.claude_code_noop_delta_keepalive_event().is_none());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_after", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+        assert!(!events.iter().any(|e| {
+            e.data["delta"]["thinking"]
+                .as_str()
+                .is_some_and(|v| v.contains("private reasoning"))
+        }));
+    }
+
+    #[test]
+    fn already_expired_tool_path_keeps_regular_streaming() {
+        let mut ctx = context();
+        expire(&mut ctx);
+        let mut events = ctx.process_kiro_event(&tool("toolu_late", r#"{"content":"#, false));
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
+        events.extend(ctx.process_kiro_event(&tool("toolu_late", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
     }
 }
 
