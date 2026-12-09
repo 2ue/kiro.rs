@@ -24504,7 +24504,20 @@ async fn run_external_authoritative_fee_raw_base_regression(
         );
     } else {
         assert!(body.contains("event: error"));
-        assert!(fee.audit().is_none());
+        if fee_enabled {
+            let audit = fee
+                .audit()
+                .expect("final technical outcome is sealed NoCharge");
+            assert_eq!(audit["finalDecision"], "no_charge");
+            assert_eq!(
+                audit["noChargeReason"],
+                "technical_or_non_billable_terminal"
+            );
+            assert_eq!(audit["applied"], false);
+            assert_eq!(audit["chargeEligible"], false);
+        } else {
+            assert!(fee.audit().is_none());
+        }
         assert!(
             record
                 .error_metadata
@@ -25036,7 +25049,12 @@ async fn check_external_stream_read_error_ends_with_sse_503(with_partial: bool) 
         assert_eq!(hits.load(Ordering::Acquire), 1);
         assert_eq!(unused.snapshot(), 0);
         assert_eq!(budget.snapshot().external_attempts, 1);
-        assert!(fee.audit().is_none());
+        assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+        assert_eq!(
+            fee.audit().unwrap()["noChargeReason"],
+            "technical_or_non_billable_terminal"
+        );
+        assert_eq!(fee.audit().unwrap()["applied"], false);
         assert!(fee.public_refusal().is_none());
 
         let record = wait_for_usage_record(&recorder, request_id).await;
@@ -25233,7 +25251,16 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
             );
         } else {
             assert!(metadata.get("upstreamTokenSurcharge").is_none());
-            assert!(fee.audit().is_none());
+            if fee_enabled {
+                assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+                assert_eq!(
+                    fee.audit().unwrap()["noChargeReason"],
+                    "technical_or_non_billable_terminal"
+                );
+                assert_eq!(fee.audit().unwrap()["applied"], false);
+            } else {
+                assert!(fee.audit().is_none());
+            }
         }
         server.await.unwrap();
         drop(manager);
@@ -25346,7 +25373,12 @@ async fn external_pool_transport_read_error_message_start_only_exhausts_original
         assert_eq!(record.external_attempts.len(), 2);
         assert_eq!(budget.snapshot().external_attempts, 2);
         assert_eq!(record.output_tokens, 0);
-        assert!(fee.audit().is_none());
+        assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+        assert_eq!(
+            fee.audit().unwrap()["noChargeReason"],
+            "technical_or_non_billable_terminal"
+        );
+        assert_eq!(fee.audit().unwrap()["applied"], false);
         assert!(fee.public_refusal().is_none());
         for attempt in &record.external_attempts {
             assert_eq!(
@@ -26260,8 +26292,13 @@ async fn authoritative_session_refusal_quoted_assistant_output_stays_normal_and_
     assert_eq!(texts, quoted);
     assert!(!budget.policy_stopped());
     assert!(budget.risk_error().is_none());
-    assert!(fee.audit().is_none());
     let record = wait_for_usage_record(&recorder, "req_quoted_refusal").await;
+    assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+    assert_eq!(
+        fee.audit().unwrap()["noChargeReason"],
+        "success_without_billable_refusal"
+    );
+    assert_eq!(fee.audit().unwrap()["applied"], false);
     assert_eq!(record.status, UsageRecordStatus::Success);
     assert!(record.public_error_status_code.is_none());
     assert!(record.raw_upstream_error.is_none());

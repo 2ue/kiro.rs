@@ -11327,7 +11327,11 @@ impl ExternalPoolManager {
         let mut error_metadata = error_diagnostics.metadata;
         let mut handling_fee_cost_applied = false;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
-            if fee.matched() {
+            if fee.matched()
+                && (status == UsageRecordStatus::Success
+                    || final_http_refusal
+                    || fee.observed_upstream_usage().is_none())
+            {
                 fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
             }
             if fee.chargeable()
@@ -11378,7 +11382,7 @@ impl ExternalPoolManager {
                 .inference_attempt_budget
                 .snapshot()
                 .downstream_committed;
-        let record = UsageRecord {
+        let mut record = UsageRecord {
             id: route.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
             endpoint: route.endpoint.to_string(),
@@ -11476,6 +11480,23 @@ impl ExternalPoolManager {
                 .inference_attempt_budget
                 .defer_usage(route.recorder.clone(), record);
         } else if route.inference_attempt_budget.claim_final_usage() {
+            if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+                fee.finalize_without_charge(
+                    if route.inference_attempt_budget.policy_interrupted()
+                        && status != UsageRecordStatus::Success
+                    {
+                        "policy_abort_unconfirmed_terminal"
+                    } else if status == UsageRecordStatus::Success {
+                        "success_without_billable_refusal"
+                    } else {
+                        "technical_or_non_billable_terminal"
+                    },
+                );
+                if let Some(assessment) = fee.assessment() {
+                    record.error_metadata.get_or_insert_with(|| json!({}))["handlingFeeAssessment"] =
+                        assessment;
+                }
+            }
             route.recorder.record(record);
         }
     }

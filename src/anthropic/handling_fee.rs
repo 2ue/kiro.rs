@@ -149,6 +149,9 @@ struct FeeObservation {
     public_refusal: Option<super::risk_error::RiskError>,
     terminal_public_refusal: Option<super::risk_error::RiskError>,
     charge: Option<HandlingFeeCharge>,
+    /// An explicit final non-chargeable outcome cannot be reopened by an
+    /// adapter parsing this same attempt's public error projection.
+    finalized_no_charge: Option<&'static str>,
     error: Option<HandlingFeeError>,
 }
 
@@ -252,6 +255,7 @@ impl HandlingFeeState {
         state.public_refusal = None;
         state.upstream_usage = None;
         state.charge = None;
+        state.finalized_no_charge = None;
         state.error = None;
     }
     /// A replacement attempt is an explicit final-owner handoff. Intermediate
@@ -268,6 +272,7 @@ impl HandlingFeeState {
         state.public_refusal = None;
         state.upstream_usage = None;
         state.charge = None;
+        state.finalized_no_charge = None;
         state.error = None;
     }
     pub(crate) fn terminal_public_refusal(&self) -> Option<super::risk_error::RiskError> {
@@ -421,6 +426,7 @@ impl HandlingFeeState {
     pub(crate) fn chargeable(&self) -> bool {
         let state = self.inner.lock();
         self.config.configured_positive()
+            && state.finalized_no_charge.is_none()
             && state.observed_upstream_refusal
             && state.terminal_public_refusal.is_some()
             && state
@@ -440,9 +446,23 @@ impl HandlingFeeState {
     pub(crate) fn finalized_charge(&self) -> Option<HandlingFeeCharge> {
         self.inner.lock().charge.clone()
     }
+    /// Only a final usage owner may seal this outcome. New physical attempts
+    /// and risk handoffs reset it; ordinary evidence updates do not.
+    pub(crate) fn finalize_without_charge(&self, reason: &'static str) {
+        if !self.config.configured_positive() {
+            return;
+        }
+        let mut state = self.inner.lock();
+        if state.charge.is_none() {
+            state.finalized_no_charge.get_or_insert(reason);
+        }
+    }
     pub(crate) fn assessment(&self) -> Option<Value> {
         let state = self.inner.lock();
-        if state.historical_markers.is_empty() && !state.observed_upstream_refusal {
+        if state.historical_markers.is_empty()
+            && !state.observed_upstream_refusal
+            && state.finalized_no_charge.is_none()
+        {
             return None;
         }
         Some(
@@ -453,7 +473,9 @@ impl HandlingFeeState {
             "chargeableReasons":self.config.chargeable_reasons,
             "chargeableReason":state.chargeable_reason,
             "observedUpstreamRefusal":state.observed_upstream_refusal,
-            "chargeEligible":state.terminal_public_refusal.is_some() && state.chargeable_reason.is_some_and(|reason| self.config.chargeable_reasons.contains(&reason)),
+            "chargeEligible":state.finalized_no_charge.is_none() && state.terminal_public_refusal.is_some() && state.chargeable_reason.is_some_and(|reason| self.config.chargeable_reasons.contains(&reason)),
+            "finalDecision":if state.charge.is_some(){"charge"}else if state.finalized_no_charge.is_some(){"no_charge"}else{"pending"},
+            "noChargeReason":state.finalized_no_charge,
             "matchedMarkers":state.historical_markers,
             "currentAttemptMatchedMarkers":state.matched_markers,
             "reasonCode":state.reason_code,"rawTokenUsageUnchanged":true,"oncePerRequest":true,
@@ -475,7 +497,8 @@ impl HandlingFeeState {
             return Ok(None);
         }
         let mut state = self.inner.lock();
-        if !state.observed_upstream_refusal
+        if state.finalized_no_charge.is_some()
+            || !state.observed_upstream_refusal
             || state.terminal_public_refusal.is_none()
             || !state
                 .chargeable_reason
@@ -1251,6 +1274,62 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn final_no_charge_cannot_reopen_from_later_evidence_or_projection() {
+        let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        assert!(fee.observe_trusted(&metadata()));
+        let raw = fee.observed_upstream_usage();
+        fee.finalize_without_charge("policy_abort_unconfirmed_terminal");
+        assert!(!fee.chargeable());
+        assert!(
+            fee.charge(&PricingCatalog::default(), "claude-sonnet-5", 900)
+                .unwrap()
+                .is_none()
+        );
+        for _ in 0..3 {
+            fee.clear_current_charge_eligibility();
+            assert!(fee.observe_trusted(&metadata()));
+            assert!(!fee.chargeable());
+            assert!(
+                fee.charge(&PricingCatalog::default(), "claude-sonnet-5", 0)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        fee.finalize_without_charge("later_reason_must_not_replace_first");
+        assert_eq!(fee.observed_upstream_usage(), raw);
+        let audit = fee.assessment().unwrap();
+        assert_eq!(audit["finalDecision"], "no_charge");
+        assert_eq!(audit["noChargeReason"], "policy_abort_unconfirmed_terminal");
+        assert_eq!(audit["applied"], false);
+        assert_eq!(audit["chargeEligible"], false);
+    }
+
+    #[test]
+    fn only_new_attempt_or_handoff_resets_final_no_charge() {
+        for handoff in [false, true] {
+            let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+            assert!(fee.observe_trusted(&metadata()));
+            fee.finalize_without_charge("technical_or_non_billable_terminal");
+            if handoff {
+                fee.begin_risk_handoff();
+            } else {
+                fee.begin_new_attempt();
+            }
+            assert!(!fee.chargeable());
+            assert!(fee.observe_trusted(&metadata()));
+            assert!(fee.chargeable());
+            let charge = fee
+                .charge(&PricingCatalog::default(), "claude-sonnet-5", 900)
+                .unwrap()
+                .unwrap();
+            assert_eq!(charge.raw_output_tokens, 900);
+            fee.finalize_without_charge("cannot_replace_existing_charge");
+            assert_eq!(fee.finalized_charge(), Some(charge));
+            assert_eq!(fee.assessment().unwrap()["finalDecision"], "charge");
+        }
     }
 
     #[test]
