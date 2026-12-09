@@ -22,6 +22,39 @@ pub(super) async fn handle_messages_endpoint(
         .as_ref()
         .map(|provider| request_runtime_config(&state, provider))
         .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
+    FROZEN_REQUEST_RUNTIME
+        .scope(
+            runtime,
+            Box::pin(handle_messages_endpoint_scoped(
+                state,
+                headers,
+                raw_body,
+                endpoint,
+                request_api_key_id,
+                ingress_id,
+                attribution,
+                original_body,
+            )),
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_messages_endpoint_scoped(
+    state: AppState,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
+) -> Response {
+    let runtime = state
+        .kiro_provider
+        .as_ref()
+        .map(|provider| request_runtime_config(&state, provider))
+        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
     let policy = &runtime.request_screening.session_protection;
     let trusted_internal_probe = request_api_key_id.as_deref().is_some_and(|request_key_id| {
         runtime.provider_config.as_ref().is_some_and(|config| {
@@ -49,18 +82,134 @@ pub(super) async fn handle_messages_endpoint(
         .and_then(|probe| probe.stream)
         .unwrap_or(false);
     let pricing = state.pricing_catalog.clone();
-    let response = handle_messages_endpoint_inner(
-        state,
-        headers,
-        raw_body,
-        endpoint,
-        request_api_key_id,
-        ingress_id,
-        attribution,
-        original_body,
-        fee.clone(),
-    )
-    .await;
+    let budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
+        runtime.inference_upstream_max_attempts,
+        runtime.auxiliary_upstream_max_attempts,
+    ));
+    if let Some(config) = runtime.provider_config.clone() {
+        budget.freeze_provider_config(config);
+    }
+    let attribution = attribution.map(|attribution| attribution.with_inference_budget(&budget));
+    let mut transferred = false;
+    let response = loop {
+        let response = Box::pin(handle_messages_endpoint_inner(
+            state.clone(),
+            headers.clone(),
+            raw_body.clone(),
+            endpoint.clone(),
+            request_api_key_id.clone(),
+            ingress_id.clone(),
+            attribution.clone(),
+            original_body.clone(),
+            fee.clone(),
+            budget.clone(),
+            runtime.clone(),
+        ))
+        .await;
+        let control = response
+            .extensions()
+            .get::<super::super::pool_screening::PoolScreeningControl>()
+            .cloned()
+            .or_else(|| budget.pool_control());
+        if let Some(control) = control
+            && let Some(policy) = budget.pool_screening()
+        {
+            if !policy
+                .public_committed
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                drop(response);
+                if !transferred && control.to.is_some() {
+                    // Drop the old body/lease before entering the target queue.
+                    policy.mark_handoff_handled();
+                    budget.begin_risk_handoff_usage();
+                    transferred = true;
+                    continue;
+                }
+                if !budget.has_final_usage()
+                    && let Ok(payload) = serde_json::from_slice::<MessagesRequest>(&raw_body)
+                {
+                    let input = token::count_all_tokens(
+                        &payload.model,
+                        payload.system.as_deref(),
+                        &payload.messages,
+                        payload.tools.as_deref(),
+                    ) as i32;
+                    let context = prepare_usage_context_with_inference_attempt_budget(
+                        &state,
+                        runtime.cache_policy_for_path(&endpoint),
+                        &endpoint,
+                        payload.stream,
+                        &payload,
+                        None,
+                        None,
+                        None,
+                        input,
+                        budget.clone(),
+                        request_api_key_id.clone(),
+                        None,
+                        false,
+                        false,
+                    );
+                    context
+                        .attach_credential(None, None, false, false, Vec::new())
+                        .record_failure_with_public_error(
+                            UsageRecordStatus::Error,
+                            control.public_type(),
+                            control.public_risk().detail(),
+                            Some(UsagePublicError {
+                                status_code: control.public_status().as_u16(),
+                                error_type: control.public_type().into(),
+                                message: control.public_risk().message,
+                            }),
+                        );
+                }
+                break control.response(budget.request_id());
+            }
+        }
+        break response;
+    };
+    let response = if !response.status().is_success()
+        && budget.needs_pre_usage_terminal_projection()
+    {
+        let (mut parts, body) = response.into_parts();
+        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                parts.status = StatusCode::BAD_GATEWAY;
+                Bytes::from(serde_json::to_vec(&json!({"type":"error", "request_id":budget.request_id(), "error":{"type":"api_error", "message":envelope::PUBLIC_PROCESSING_FAILED_MESSAGE}})).unwrap())
+            }
+        };
+        let mut value = serde_json::from_slice::<Value>(&bytes).ok();
+        budget.project_pre_usage_terminal(
+            parts.status.as_u16(),
+            value.as_ref().and_then(|v| v["error"]["type"].as_str()),
+            value.as_ref().and_then(|v| v["error"]["message"].as_str()),
+            &pricing,
+        );
+        parts.headers.remove("request-id");
+        parts.headers.remove("anthropic-request-id");
+        envelope::insert_request_id_headers(&mut parts.headers, budget.request_id());
+        let bytes = if let Some(value) = value.as_mut() {
+            if value.get("request_id").is_some() {
+                value["request_id"] = json!(budget.request_id());
+            }
+            Bytes::from(serde_json::to_vec(value).unwrap_or_else(|_| bytes.to_vec()))
+        } else {
+            bytes
+        };
+        parts.headers.remove(header::CONTENT_LENGTH);
+        Response::from_parts(parts, Body::from(bytes))
+    } else {
+        response
+    };
+    let stream_body_owns_result = response.status().is_success()
+        && response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+    budget.finish_deferred_usage(stream_body_owns_result);
     match fee {
         Some(fee) => {
             super::super::handling_fee_delivery::deliver(
@@ -87,17 +236,10 @@ async fn handle_messages_endpoint_inner(
     attribution: Option<RequestRejectionAttribution>,
     original_body: Option<Bytes>,
     handling_fee: Option<Arc<super::super::handling_fee::HandlingFeeState>>,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    runtime_config: Arc<RequestRuntimeConfig>,
 ) -> Response {
     let original_body = original_body.unwrap_or_else(|| raw_body.clone());
-    let runtime_config = state
-        .kiro_provider
-        .as_ref()
-        .map(|provider| request_runtime_config(&state, provider))
-        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
-    let inference_attempt_budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
-        runtime_config.inference_upstream_max_attempts,
-        runtime_config.auxiliary_upstream_max_attempts,
-    ));
     inference_attempt_budget.set_dispatch_route(&endpoint);
     inference_attempt_budget
         .set_first_output_deadline_after(runtime_config.inference_first_output_timeout_secs);
