@@ -149,4 +149,3 @@
 | T26.2 泄漏扫描 | 评测 69 题和真实 CLI 全部回复中，Kiro、AWS、Amazon、system-reminder、assistant_identity、"根据提供的上下文"出现 0 次。4.5 只出现在阵容和退役问题的回答里（旧版模型列表、Sonnet 4.5 退役日期），属于正确内容，没有一处是自述 |
 | T26.2 中途 system | 语言指令遵从 47/48（含工具结果之后） |
 | T26.3 真实 Claude Code | 临时 `CLAUDE_CONFIG_DIR` 注入，不读也不改本机配置。身份（opus）、阵容（sonnet）、编码（haiku：Read / Edit / Write / Bash 共 10 次调用，5 个测试通过）、子代理（opus：Agent + 后台任务，结果正确）、MCP（opus：调用 `mcp__orders__lookup_order`）、tool search（`ENABLE_TOOL_SEARCH=true`：ToolSearch 后再调用 MCP 工具）、7 轮会话加 `/compact`（压缩后仍记得代号和 `kx:` 约束）全部成功，`api_errors` 为 0 |
-

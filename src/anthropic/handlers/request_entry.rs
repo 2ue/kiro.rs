@@ -165,12 +165,46 @@ async fn handle_messages_endpoint_inner(
         );
         return error.to_response(&request_id);
     }
-    let session_protection = if runtime_config.request_screening.session_protection.enabled
+    let explicit_global = runtime_config.request_screening.global_policy.is_some();
+    if explicit_global && inference_attempt_budget.pool_screening().is_none() {
+        let external = &runtime_config.external_pools;
+        let strict_external = external.external_pools_enabled
+            && external.external_direct_policy_enabled
+            && external.external_pool_route_allowed(&endpoint);
+        inference_attempt_budget.set_pool_screening(
+            super::super::pool_screening::RequestPoolScreening::new(
+                runtime_config.request_screening.clone(),
+                raw_body.clone(),
+                runtime_config.reasoning_extraction_guard,
+                endpoint.clone(),
+                request_api_key_id.clone(),
+                inference_attempt_budget.request_id().to_string(),
+                external.local_pool_route_allowed(&endpoint) && !strict_external,
+                external.external_pools_enabled && external.external_pool_route_allowed(&endpoint),
+            ),
+        );
+    }
+    let global_active = runtime_config
+        .request_screening
+        .global_policy
+        .is_none_or(|p| p.enabled && (p.local_pool_enabled || p.external_pool_enabled));
+    let session_protection = if let Some(existing) = inference_attempt_budget.protection() {
+        Some(existing.clone())
+    } else if (global_active && runtime_config.request_screening.session_protection.enabled
         || runtime_config
             .request_screening
             .session_protection
             .handling_fee
             .configured_positive()
+            && !explicit_global)
+        && (!explicit_global
+            || state.kiro_provider.as_ref().is_some_and(|provider| {
+                provider
+                    .runtime_config_snapshot()
+                    .request_screening
+                    .global_policy
+                    .is_some()
+            }))
     {
         let Some(pool) = state
             .kiro_provider
@@ -263,42 +297,50 @@ async fn handle_messages_endpoint_inner(
     } else {
         None
     };
-    let mut screening_hits = match super::super::request_screening::inspect(
-        &raw_body,
-        &runtime_config.request_screening,
-        &endpoint,
-        request_api_key_id.as_deref(),
-        false,
-    ) {
-        Ok(hits) => hits,
-        Err(error) => {
-            tracing::error!(
-                endpoint,
-                error,
-                "request screening configuration or request is invalid"
-            );
-            let response = envelope::error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                "Request screening could not evaluate this request.",
-            );
-            record_pre_usage_rejection_with_metadata_and_context(
-                attribution.as_ref(),
-                RequestRejectionReason::RequestScreeningBlocked,
-                &endpoint,
-                &response,
-                Some(
-                    json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
-                ),
-                request_rejection_usage_context_from_probe(&raw_probe),
-            );
-            return response;
+    let mut screening_hits = if explicit_global {
+        Vec::new()
+    } else {
+        match super::super::request_screening::inspect(
+            &raw_body,
+            &runtime_config.request_screening,
+            &endpoint,
+            request_api_key_id.as_deref(),
+            false,
+        ) {
+            Ok(hits) => hits,
+            Err(error) => {
+                tracing::error!(
+                    endpoint,
+                    error,
+                    "request screening configuration or request is invalid"
+                );
+                let response = envelope::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "Request screening could not evaluate this request.",
+                );
+                record_pre_usage_rejection_with_metadata_and_context(
+                    attribution.as_ref(),
+                    RequestRejectionReason::RequestScreeningBlocked,
+                    &endpoint,
+                    &response,
+                    Some(
+                        json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
+                    ),
+                    request_rejection_usage_context_from_probe(&raw_probe),
+                );
+                return response;
+            }
         }
     };
-    let reasoning_guard_clause = super::super::reasoning_guard::matched_clause(
-        &raw_body,
-        runtime_config.reasoning_extraction_guard,
-    );
+    let reasoning_guard_clause = if explicit_global {
+        None
+    } else {
+        super::super::reasoning_guard::matched_clause(
+            &raw_body,
+            runtime_config.reasoning_extraction_guard,
+        )
+    };
     let reasoning_guard_blocked = reasoning_guard_clause.is_some();
     if let Some(clause) = reasoning_guard_clause {
         screening_hits.push(super::super::request_screening::reasoning_guard_hit(
