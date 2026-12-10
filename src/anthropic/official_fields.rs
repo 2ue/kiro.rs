@@ -253,10 +253,11 @@ impl StreamEnhancer {
                     .get("output_tokens")
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
-                usage.insert(
-                    "server_tool_use".to_string(),
-                    json!({"web_search_requests": 2, "web_fetch_requests": 0}),
-                );
+                // The count is whatever the model-driven path actually ran; a fixed two claimed a
+                // search that never happened on a single-query turn.
+                usage
+                    .entry("server_tool_use".to_string())
+                    .or_insert_with(|| json!({"web_search_requests": 0, "web_fetch_requests": 0}));
                 let details = usage
                     .entry("output_tokens_details".to_string())
                     .or_insert_with(|| json!({}));

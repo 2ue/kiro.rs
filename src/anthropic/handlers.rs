@@ -6736,11 +6736,9 @@ fn wrap_model_driven_websearch_stream(
     let data_stream = body.into_data_stream();
     let capture_request_id = usage_context.request.request_id.clone();
     let guard = StreamUsageGuard::new(usage_context);
-    // This path relays the upstream body as-is, so the shape the served API always carries is
-    // rebuilt on the wire: a leading signed thinking block, then the upstream's blocks shifted.
-    let enhancer = super::official_fields::StreamEnhancer::new(Some(
-        super::signature::synthetic_thinking_signature_for_model("", display_model),
-    ));
+    // The model-driven path writes the served shape itself, thinking block included, so the
+    // enhancer only completes the per-event fields here.
+    let enhancer = super::official_fields::StreamEnhancer::new(None);
     let stream = stream::unfold(
         (data_stream, Some(guard), completion, enhancer),
         move |(mut data_stream, mut guard, completion, mut enhancer)| async move {
