@@ -12135,13 +12135,13 @@ async fn handle_stream_request(
         // official timeline applies; every other route keeps the zero-until-settled contract.
         stream_start_usage_estimate: credential_usage.request.client_input_tokens.is_some(),
         strip_antml_namespace: credential_usage.request.client_input_tokens.is_some(),
-        proactive_thinking_block: if official_thinking_timeline {
-            thinking_enabled || request_body.contains("\"thinking\"")
-        } else {
-            credential_usage.request.client_input_tokens.is_some()
-                && thinking_enabled
-                && request_body.contains("\"thinking\"")
-        },
+        // A request that asks for no thinking gets no thinking block: opening one anyway is
+        // exactly the timeline only some models answer on, and the others read as a shape
+        // their own endpoint never produces.
+        proactive_thinking_block: request_body.contains("\"thinking\"")
+            && (official_thinking_timeline
+                || credential_usage.request.client_input_tokens.is_some())
+            && thinking_enabled,
         tool_name_map,
         tool_schema_key_map,
         known_tool_names,

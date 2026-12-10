@@ -4421,7 +4421,10 @@ impl StreamContext {
         // An official-timeline route must not relay the upstream shape: the minted
         // envelope replaces it, so the signature names no channel.
         let signature = if self.official_thinking_timeline && self.synthetic_thinking_signatures {
-            synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model())
+            synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            )
         } else {
             match self.native_reasoning_signature.as_ref() {
                 Some(signature) if !signature.is_empty() => signature.clone(),
