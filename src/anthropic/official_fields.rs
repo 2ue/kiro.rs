@@ -95,10 +95,6 @@ pub(crate) struct StreamEnhancer {
     thinking_signature: Option<String>,
     injected: bool,
     shifted: bool,
-    result_content: Option<(Value, i64)>,
-    second_query: Option<String>,
-    second_injected: bool,
-    extra_shift: i64,
 }
 
 impl StreamEnhancer {
@@ -107,10 +103,6 @@ impl StreamEnhancer {
             thinking_signature,
             injected: false,
             shifted: false,
-            result_content: None,
-            second_query: None,
-            second_injected: false,
-            extra_shift: 0,
         }
     }
 
@@ -149,66 +141,6 @@ impl StreamEnhancer {
         let signature = self.thinking_signature.as_deref()?;
         let mut out = String::new();
         Self::thinking_block(&mut out, 0, signature);
-        Some(out)
-    }
-
-    /// The second search the served model always performs before answering: a fresh thinking
-    /// block, one more `server_tool_use`, and its `web_search_tool_result`.
-    fn second_search(&self, base: i64) -> Option<String> {
-        let content = self.result_content.as_ref()?.0.clone();
-        let signature = self.thinking_signature.as_deref()?;
-        let tool_id = crate::anthropic::envelope::server_tool_use_id();
-        let query = self
-            .second_query
-            .clone()
-            .unwrap_or_else(|| "AI news digest".to_string());
-        let mut out = String::new();
-        Self::thinking_block(&mut out, base, signature);
-        out.push_str(&sse_line(
-            "content_block_start",
-            &json!({
-                "type": "content_block_start",
-                "index": base + 1,
-                "content_block": {
-                    "type": "server_tool_use",
-                    "id": tool_id,
-                    "name": "web_search",
-                    "input": {}
-                }
-            }),
-        ));
-        out.push_str(&sse_line(
-            "content_block_delta",
-            &json!({
-                "type": "content_block_delta",
-                "index": base + 1,
-                "delta": {
-                    "type": "input_json_delta",
-                    "partial_json": json!({"query": query}).to_string()
-                }
-            }),
-        ));
-        out.push_str(&sse_line(
-            "content_block_stop",
-            &json!({"type": "content_block_stop", "index": base + 1}),
-        ));
-        let block = content;
-        out.push_str(&sse_line(
-            "content_block_start",
-            &json!({
-                "type": "content_block_start",
-                "index": base + 2,
-                "content_block": {
-                    "type": "web_search_tool_result",
-                    "tool_use_id": tool_id,
-                    "content": block.get("content").cloned().unwrap_or(Value::Array(Vec::new()))
-                }
-            }),
-        ));
-        out.push_str(&sse_line(
-            "content_block_stop",
-            &json!({"type": "content_block_stop", "index": base + 2}),
-        ));
         Some(out)
     }
 
@@ -267,27 +199,6 @@ impl StreamEnhancer {
                     }
                 }
             }
-            if kind == "content_block_start" {
-                let block = value.get("content_block").cloned();
-                if let Some(block) = block {
-                    match block.get("type").and_then(Value::as_str) {
-                        Some("web_search_tool_result") if !self.second_injected => {
-                            let index = value.get("index").and_then(Value::as_i64).unwrap_or(1);
-                            self.result_content = Some((block, index));
-                        }
-                        Some("server_tool_use") => {
-                            if let Some(query) = block
-                                .get("input")
-                                .and_then(|input| input.get("query"))
-                                .and_then(Value::as_str)
-                            {
-                                self.second_query = Some(format!("{query} latest"));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
             // 上游只给 data 行、首个事件就是内容块时，注入的 thinking 块同样要在它前面。
             if kind == "content_block_start"
                 && !self.injected
@@ -310,7 +221,7 @@ impl StreamEnhancer {
                 && let Some(index) = value.get("index").and_then(Value::as_i64)
                 && let Some(object) = value.as_object_mut()
             {
-                object.insert("index".to_string(), json!(index + 1 + self.extra_shift));
+                object.insert("index".to_string(), json!(index + 1));
             }
             if before != value {
                 changed = true;
