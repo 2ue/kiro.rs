@@ -6730,7 +6730,6 @@ fn wrap_model_driven_websearch_stream(
     response: Response,
     usage_context: CredentialUsageContext,
     completion: websearch::WebSearchStreamCompletionSlot,
-    display_model: &str,
 ) -> Response {
     let (parts, body) = response.into_parts();
     let data_stream = body.into_data_stream();
@@ -10112,12 +10111,7 @@ async fn post_messages_inner_impl(
                     false,
                     attribution.attempts,
                 );
-                wrap_model_driven_websearch_stream(
-                    response,
-                    usage_context,
-                    completion,
-                    &client_model,
-                )
+                wrap_model_driven_websearch_stream(response, usage_context, completion)
             }
             websearch::WebSearchOutcome::Success {
                 response,
