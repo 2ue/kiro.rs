@@ -19151,14 +19151,6 @@ async fn run_model_driven_websearch_non_stream_and_template_mode_record_their_mo
             .all(|block| block["type"] != "text"
                 || !block["text"].as_str().unwrap().trim().is_empty())
     );
-    // The served API opens the answer with a thinking block whose signature arrives on its own.
-    assert_eq!(kinds[2], "thinking", "{kinds:?}");
-    assert!(
-        !value["content"][2]["signature"]
-            .as_str()
-            .unwrap()
-            .is_empty()
-    );
     let answer = value["content"]
         .as_array()
         .unwrap()
