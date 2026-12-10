@@ -2792,16 +2792,35 @@ mod tests {
                 .expect("stream decision text");
             assert_eq!(content[0]["text"], decision_text);
 
-            for (content_index, stream_index) in [(1, 1), (2, 2)] {
-                let streamed_block = events
-                    .iter()
-                    .find(|event| {
-                        event.event == "content_block_start" && event.data["index"] == stream_index
-                    })
-                    .map(|event| &event.data["content_block"])
-                    .expect("stream content block");
-                assert_eq!(&content[content_index], streamed_block);
-            }
+            // `server_tool_use` is the one block whose two shapes legitimately differ: the
+            // non-streaming body carries the finished arguments, while the stream opens with an
+            // empty `input` and streams them through `input_json_delta`.
+            let streamed_decision_start = events
+                .iter()
+                .find(|event| event.event == "content_block_start" && event.data["index"] == 1)
+                .map(|event| &event.data["content_block"])
+                .expect("stream server_tool_use block");
+            assert_eq!(streamed_decision_start["input"], json!({}));
+            let streamed_input = events
+                .iter()
+                .filter(|event| event.event == "content_block_delta" && event.data["index"] == 1)
+                .filter_map(|event| event.data["delta"]["partial_json"].as_str())
+                .collect::<String>();
+            let mut expected = content[1].clone();
+            let expected_input = expected["input"].clone();
+            expected["input"] = json!({});
+            assert_eq!(&expected, streamed_decision_start);
+            assert_eq!(
+                serde_json::from_str::<Value>(&streamed_input).expect("streamed input json"),
+                expected_input
+            );
+
+            let streamed_result_block = events
+                .iter()
+                .find(|event| event.event == "content_block_start" && event.data["index"] == 2)
+                .map(|event| &event.data["content_block"])
+                .expect("stream content block");
+            assert_eq!(&content[2], streamed_result_block);
 
             let streamed_summary = events
                 .iter()

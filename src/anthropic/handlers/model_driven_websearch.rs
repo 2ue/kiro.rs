@@ -1906,8 +1906,8 @@ mod tests {
                 "content_block_start",
                 "content_block_stop",
                 "content_block_start",
-                "content_block_delta:citations_delta",
                 "content_block_delta:text_delta",
+                "content_block_delta:citations_delta",
                 "content_block_stop",
                 "message_delta",
                 "message_stop"
