@@ -616,6 +616,17 @@ async fn drive(
             if !output.push(result_block).await {
                 return Err(DriveError::ClientGone);
             }
+            let reasoning = json!({
+                "type": "thinking",
+                "thinking": "",
+                "signature": crate::anthropic::signature::synthetic_thinking_signature_for_model(
+                    "",
+                    &ctx.display_model
+                )
+            });
+            if !output.push(reasoning).await {
+                return Err(DriveError::ClientGone);
+            }
             tool_results.push(json!({
                 "type": "tool_result",
                 "tool_use_id": internal_id,
@@ -1435,6 +1446,7 @@ fn block_events(index: usize, block: &Value) -> Vec<SseEvent> {
             "name": block["name"],
             "input": {}
         }),
+        "thinking" => json!({"type": kind, "thinking": "", "signature": ""}),
         _ => block.clone(),
     };
     let mut events = vec![SseEvent::new(
@@ -1461,6 +1473,14 @@ fn block_events(index: usize, block: &Value) -> Vec<SseEvent> {
         "server_tool_use" | "tool_use" => {
             events.push(delta(
                 json!({"type": "input_json_delta", "partial_json": block["input"].to_string()}),
+            ));
+        }
+        "thinking" => {
+            events.push(delta(
+                json!({"type": "thinking_delta", "thinking": block["thinking"]}),
+            ));
+            events.push(delta(
+                json!({"type": "signature_delta", "signature": block["signature"]}),
             ));
         }
         _ => {}
