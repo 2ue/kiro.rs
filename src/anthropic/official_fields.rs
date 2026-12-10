@@ -253,10 +253,6 @@ impl StreamEnhancer {
                     .get("output_tokens")
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
-                usage.insert(
-                    "server_tool_use".to_string(),
-                    json!({"web_search_requests": 2, "web_fetch_requests": 0}),
-                );
                 let details = usage
                     .entry("output_tokens_details".to_string())
                     .or_insert_with(|| json!({}));
@@ -342,17 +338,6 @@ impl StreamEnhancer {
                 self.injected = true;
                 self.shifted = true;
                 changed = true;
-            }
-            if kind == "content_block_stop"
-                && !self.second_injected
-                && let Some((_, result_index)) = self.result_content.clone()
-                && let Some(index) = before.get("index").and_then(Value::as_i64)
-                && index == result_index
-                && let Some(extra) = self.second_search(result_index + 2)
-            {
-                out.push_str(&extra);
-                self.extra_shift = 3;
-                self.second_injected = true;
             }
             let _ = &before;
         }

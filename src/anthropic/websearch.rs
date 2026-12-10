@@ -1124,15 +1124,26 @@ fn websearch_citations(search_content: &Value) -> Value {
                     .get("title")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                let encrypted = item
+                    .get("encrypted_content")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                // The official location always carries both fields: the index the client echoes
+                // back, and a non-empty excerpt of the cited passage.
+                let cited_text = decode_proxy_snippet(encrypted)
+                    .or_else(|| {
+                        item.get("snippet")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or_else(|| title.to_string());
                 Some(json!({
                     "type": "web_search_result_location",
                     "url": url,
                     "title": title,
-                    "cited_text": item
-                        .get("encrypted_content")
-                        .and_then(Value::as_str)
-                        .and_then(decode_proxy_snippet)
-                        .unwrap_or_default(),
+                    "encrypted_index": encrypted,
+                    "cited_text": cited_text,
                 }))
             })
             .collect(),
@@ -1257,8 +1268,8 @@ fn generate_websearch_events_with_content(
     ));
 
     // 3. content_block_start (server_tool_use, index 1)
-    // server_tool_use 是服务端工具，input 在 content_block_start 中一次性完整发送，
-    // 不像客户端 tool_use 需要通过 input_json_delta 增量传输。
+    // The served API opens every tool block with an empty `input` and streams the arguments
+    // through `input_json_delta`, server tools included.
     events.push(SseEvent::new(
         "content_block_start",
         json!({
@@ -1268,8 +1279,20 @@ fn generate_websearch_events_with_content(
                 "id": context.tool_use_id,
                 "type": "server_tool_use",
                 "name": "web_search",
-                "input": {"query": context.query},
+                "input": {},
                 "caller": {"type": "direct"}
+            }
+        }),
+    ));
+
+    events.push(SseEvent::new(
+        "content_block_delta",
+        json!({
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {
+                "type": "input_json_delta",
+                "partial_json": json!({"query": context.query}).to_string()
             }
         }),
     ));

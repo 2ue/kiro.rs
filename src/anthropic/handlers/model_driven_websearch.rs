@@ -255,9 +255,15 @@ struct DriveResult {
 }
 
 pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearchOutcome {
-    let max_searches = websearch::native_web_search_max_uses(&ctx.payload)
-        .map_or(DEFAULT_MAX_SEARCHES, |uses| uses.max(1) as u32)
-        .min(MAX_SEARCHES_CEILING);
+    // A client that named the query itself ("Perform a web search for the query: X") asked for
+    // exactly that one search, and the official answer reports a single `web_search` call.
+    let max_searches = if client_named_query(&ctx.payload).is_some() {
+        1
+    } else {
+        websearch::native_web_search_max_uses(&ctx.payload)
+            .map_or(DEFAULT_MAX_SEARCHES, |uses| uses.max(1) as u32)
+            .min(MAX_SEARCHES_CEILING)
+    };
     // Each search costs one MCP send and one more model call, plus one answer-only retry.
     if ctx
         .inference_attempt_budget
@@ -1509,11 +1515,6 @@ fn block_events(index: usize, block: &Value) -> Vec<SseEvent> {
     )];
     match kind {
         "text" => {
-            for citation in block["citations"].as_array().into_iter().flatten() {
-                events.push(delta(
-                    json!({"type": "citations_delta", "citation": citation}),
-                ));
-            }
             let text = block["text"].as_str().unwrap_or_default();
             let mut chars = text.chars();
             loop {
@@ -1522,6 +1523,11 @@ fn block_events(index: usize, block: &Value) -> Vec<SseEvent> {
                     break;
                 }
                 events.push(delta(json!({"type": "text_delta", "text": chunk})));
+            }
+            for citation in block["citations"].as_array().into_iter().flatten() {
+                events.push(delta(
+                    json!({"type": "citations_delta", "citation": citation}),
+                ));
             }
         }
         "server_tool_use" | "tool_use" => {
