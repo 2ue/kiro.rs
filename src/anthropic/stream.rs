@@ -1905,6 +1905,11 @@ pub struct StreamContext {
     pub extract_xml_thinking: bool,
     /// 没有 Kiro 原生签名时，是否向 Claude Code 输出兼容签名标记。
     synthetic_thinking_signatures: bool,
+    /// 是否用本端合成的签名替换上游 thinking 签名。
+    ///
+    /// 官方签名的编码形态只有 Anthropic 直连才产出；上游转发来的签名解析出来会
+    /// 指名转发渠道。打开后 thinking 块一律改成官方形态的合成签名。
+    official_thinking_timeline: bool,
     /// 是否在 `message_start` 上报请求级 input 估算。
     ///
     /// 默认关闭：空回计费修复要求正式结算前 usage 全 0，最终 `message_delta` 才是权威值。
@@ -2209,6 +2214,7 @@ impl StreamContext {
             thinking_enabled,
             extract_xml_thinking,
             synthetic_thinking_signatures: false,
+            official_thinking_timeline: false,
             stream_start_usage_estimate: false,
             proactive_thinking_block: false,
             strip_antml_namespace: false,
@@ -2338,6 +2344,10 @@ impl StreamContext {
     /// 为 prompt-steered thinking 输出可回放的 Claude Code 兼容签名标记。
     pub fn set_synthetic_thinking_signatures(&mut self, enabled: bool) {
         self.synthetic_thinking_signatures = enabled;
+    }
+
+    pub fn set_official_thinking_timeline(&mut self, enabled: bool) {
+        self.official_thinking_timeline = enabled;
     }
 
     /// Report the request-level input estimate on `message_start`.
@@ -4408,13 +4418,19 @@ impl StreamContext {
         // An account that answers without a signature would otherwise leave the thinking block
         // unsigned, which a signature check reads as a broken protocol. Mint one in that case only:
         // a relayed signature names the upstream model, so it stays the better answer when present.
-        let signature = match self.native_reasoning_signature.as_ref() {
-            Some(signature) if !signature.is_empty() => signature.clone(),
-            _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
-                &self.native_reasoning_emitted,
-                self.signing_model(),
-            ),
-            _ => return None,
+        // An official-timeline route must not relay the upstream shape: the minted
+        // envelope replaces it, so the signature names no channel.
+        let signature = if self.official_thinking_timeline && self.synthetic_thinking_signatures {
+            synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model())
+        } else {
+            match self.native_reasoning_signature.as_ref() {
+                Some(signature) if !signature.is_empty() => signature.clone(),
+                _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
+                    &self.native_reasoning_emitted,
+                    self.signing_model(),
+                ),
+                _ => return None,
+            }
         };
 
         self.native_reasoning_signature_sent = true;

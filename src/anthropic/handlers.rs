@@ -10435,6 +10435,7 @@ async fn post_messages_inner_impl(
             extract_xml_thinking || usage_context.force_hide_thinking,
             runtime_config.body_conversion.synthetic_thinking_signatures
                 && runtime_config.compat_profile.allows_unsigned_thinking(),
+            runtime_config.body_conversion.official_thinking_timeline,
             tool_name_map,
             tool_schema_key_map,
             known_tool_names,
@@ -11156,6 +11157,7 @@ struct StreamContextTemplate {
     thinking_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
+    official_thinking_timeline: bool,
     stream_start_usage_estimate: bool,
     strip_antml_namespace: bool,
     proactive_thinking_block: bool,
@@ -11184,6 +11186,7 @@ impl StreamContextTemplate {
         ctx.set_initial_tool_input_request_start(credential_usage.request.started_at);
         ctx.set_code_execution(self.code_execution.clone());
         ctx.set_synthetic_thinking_signatures(self.synthetic_thinking_signatures);
+        ctx.set_official_thinking_timeline(self.official_thinking_timeline);
         ctx.set_stream_start_usage_estimate(self.stream_start_usage_estimate);
         ctx.set_strip_antml_namespace(self.strip_antml_namespace);
         ctx.set_proactive_thinking_block(self.proactive_thinking_block);
@@ -11480,6 +11483,7 @@ async fn handle_stream_request(
     thinking_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
+    official_thinking_timeline: bool,
     tool_name_map: HashMap<String, String>,
     tool_schema_key_map: ToolSchemaKeyMap,
     known_tool_names: HashSet<String>,
@@ -12126,13 +12130,18 @@ async fn handle_stream_request(
         thinking_enabled,
         extract_xml_thinking,
         synthetic_thinking_signatures,
+        official_thinking_timeline,
         // A forced mapping already reports the client's input on message_start, so the
         // official timeline applies; every other route keeps the zero-until-settled contract.
         stream_start_usage_estimate: credential_usage.request.client_input_tokens.is_some(),
         strip_antml_namespace: credential_usage.request.client_input_tokens.is_some(),
-        proactive_thinking_block: credential_usage.request.client_input_tokens.is_some()
-            && thinking_enabled
-            && request_body.contains("\"thinking\""),
+        proactive_thinking_block: if official_thinking_timeline {
+            thinking_enabled || request_body.contains("\"thinking\"")
+        } else {
+            credential_usage.request.client_input_tokens.is_some()
+                && thinking_enabled
+                && request_body.contains("\"thinking\"")
+        },
         tool_name_map,
         tool_schema_key_map,
         known_tool_names,
