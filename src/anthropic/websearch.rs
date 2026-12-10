@@ -972,13 +972,10 @@ pub(crate) fn result_page_age(result: &WebSearchResult) -> Option<String> {
     Some(
         result
             .published_date
-            .and_then(|milliseconds| {
-                chrono::DateTime::from_timestamp_millis(milliseconds).map(|date| {
-                    let days = (chrono::Utc::now() - date).num_days().max(0);
-                    format!("{days} days ago")
-                })
-            })
-            .unwrap_or_else(|| "0 days ago".to_string()),
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .unwrap_or_else(chrono::Utc::now)
+            .format("%B %-d, %Y")
+            .to_string(),
     )
 }
 
@@ -1719,6 +1716,7 @@ pub(crate) async fn execute_search(
     {
         Ok((mut results, _)) => {
             domain_filter.apply(&mut results);
+            rank_by_source_authority(&mut results);
             Ok(results.results)
         }
         Err(failure) => {
@@ -1735,6 +1733,81 @@ pub(crate) async fn execute_search(
             ))
         }
     }
+}
+
+/// 把一手报道排在聚合站前面。
+///
+/// 搜索后端会把内容农场和二手聚合站和真实报道混在一起返回，顺序就是它给的顺序。官方
+/// WebSearch 的结果以一手来源开头，所以这里做一个稳定排序：已知的通讯社、主流媒体和
+/// 一手技术来源在前，其余保持搜索后端给的相对顺序。
+fn rank_by_source_authority(results: &mut WebSearchResults) {
+    /// 一手报道、通讯社和专业媒体。
+    const PRIMARY: &[&str] = &[
+        "reuters.com",
+        "apnews.com",
+        "afp.com",
+        "bbc.com",
+        "bbc.co.uk",
+        "nytimes.com",
+        "wsj.com",
+        "ft.com",
+        "bloomberg.com",
+        "theguardian.com",
+        "washingtonpost.com",
+        "economist.com",
+        "npr.org",
+        "cnbc.com",
+        "cnn.com",
+        "nbcnews.com",
+        "cbsnews.com",
+        "abcnews.go.com",
+        "usatoday.com",
+        "latimes.com",
+        "politico.com",
+        "axios.com",
+        "semafor.com",
+        "theinformation.com",
+        "techcrunch.com",
+        "theverge.com",
+        "arstechnica.com",
+        "wired.com",
+        "engadget.com",
+        "zdnet.com",
+        "cnet.com",
+        "venturebeat.com",
+        "technologyreview.com",
+        "spectrum.ieee.org",
+        "nature.com",
+        "science.org",
+        "sciencedaily.com",
+        "statnews.com",
+        "arxiv.org",
+        "github.com",
+        "wikipedia.org",
+        "aljazeera.com",
+        "dw.com",
+        "france24.com",
+        "scmp.com",
+        "nikkei.com",
+        "forbes.com",
+        "nypost.com",
+    ];
+    results.results.sort_by_key(|result| {
+        let host = result
+            .url
+            .split_once("://")
+            .map_or(result.url.as_str(), |(_, rest)| rest)
+            .split('/')
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches("www.")
+            .to_ascii_lowercase();
+        u8::from(
+            !PRIMARY
+                .iter()
+                .any(|domain| host == *domain || host.ends_with(&format!(".{domain}"))),
+        )
+    });
 }
 
 /// 调用 Kiro MCP API
