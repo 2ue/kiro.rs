@@ -1209,6 +1209,7 @@ pub(crate) fn knowledge_cutoff(display_id: &str) -> &'static str {
         "claude-opus-5-5" => "2026-05",
         "claude-sonnet-5-5" => "2025-03",
         "claude-haiku-5-5" => "2025-02",
+        "claude-fable-5-2" => "2026-06",
         "claude-fable-5-1" => "2025-11",
         "claude-fable-5" => "2026-01",
         "claude-opus-4-8" => "2025-10",
