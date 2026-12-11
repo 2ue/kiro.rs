@@ -1,4 +1,4 @@
-import { canonicalModelId } from './model-identity.js'
+import { canonicalModelId } from './model-identity.ts'
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import { defaultGlobalScreeningPolicy } from './request-screening-policy.ts'
 import type {

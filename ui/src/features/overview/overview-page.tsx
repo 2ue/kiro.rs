@@ -63,7 +63,7 @@ import {
 import {
   Badge,
   Button,
-  Input,
+  DateTimeRangePicker,
   Table,
   TableBody,
   TableCell,
@@ -1029,9 +1029,9 @@ export function OverviewPage() {
     setCustomError('')
   }
 
-  const applyCustom = () => {
-    const from = localDateTimeToIso(customFrom)
-    const to = localDateTimeToIso(customTo)
+  const applyCustom = (fromLocal: string = customFrom, toLocal: string = customTo) => {
+    const from = localDateTimeToIso(fromLocal)
+    const to = localDateTimeToIso(toLocal)
     if (!from || !to || new Date(from) >= new Date(to)) {
       setCustomError('请输入有效的起止时间，且起点必须早于终点。')
       return
@@ -1135,13 +1135,24 @@ export function OverviewPage() {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span>自定义</span>
-          <Input type="datetime-local" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} className="h-8 w-[172px] text-xs" />
-          <span>至</span>
-          <Input type="datetime-local" value={customTo} onChange={(event) => setCustomTo(event.target.value)} className="h-8 w-[172px] text-xs" />
-          <Button size="sm" variant="outline" onClick={applyCustom}>应用</Button>
-        </label>
+        <DateTimeRangePicker
+          from={customFrom}
+          to={customTo}
+          size="sm"
+          requireBoth
+          clearable={false}
+          align="end"
+          active={Boolean(fromParam)}
+          aria-label="自定义时间范围"
+          placeholder="自定义时间范围"
+          fallback={summaryData ? { from: localDateTimeValue(summaryData.range.from), to: localDateTimeValue(summaryData.range.to) } : undefined}
+          onChange={(next) => {
+            setCustomFrom(next.from)
+            setCustomTo(next.to)
+            applyCustom(next.from, next.to)
+          }}
+          className="w-[300px]"
+        />
         <Button size="icon-sm" variant="ghost" title="刷新总览" onClick={() => {
           void summary.refetch()
           void series.refetch()

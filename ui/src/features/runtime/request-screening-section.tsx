@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
+import { Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea } from '@/components/ui'
 import { api } from '@/api/http'
 import { ScreeningIncidents } from './screening-incidents'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
@@ -14,7 +14,7 @@ function fullRule(rule: Partial<ScreeningRule>): ScreeningRule {
 function Field({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint?: string }) {
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
-  return <label className="block min-w-0 space-y-1.5"><span className="text-sm font-medium">{label}</span><textarea aria-label={label} className="min-h-24 w-full rounded-md border bg-background p-2 font-mono text-xs" value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onChange(draft)} />{hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}</label>
+  return <label className="block min-w-0 space-y-1.5"><span className="text-sm font-medium">{label}</span><Textarea aria-label={label} className="min-h-24 font-mono text-xs" value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onChange(draft)} />{hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}</label>
 }
 export function RequestScreeningSection({ value, onChange }: { value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
   const rules = (value?.rules ?? emptyRuntimeConfig.requestScreening.rules).map(fullRule)
@@ -79,7 +79,7 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
   const exportRules = () => { const blob = new Blob([JSON.stringify({ ...value, rules }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
   const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: { ...value, rules }, body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
   return <div className="min-w-0 space-y-5">
-    <section className="space-y-3 rounded-lg border p-3" aria-label="本机内容审查全局范围">
+    <section className="space-y-3" aria-label="本机内容审查全局范围">
       <h3 className="font-semibold">本机内容审查与会话风险处置</h3>
       <p className="text-sm font-medium" role="status">{modeLabels[mode]}</p>
       {!global ? <div className="space-y-3 text-sm">
@@ -100,9 +100,9 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
       </>}
     </section>
     <p className="text-sm leading-6 text-muted-foreground">规则可新增、编辑和删除，点击页面底部“保存配置”后对新请求生效。默认模板均关闭。仅记录不拒绝、不触发风险转池或会话封控；拦截按全局范围和 fallback 配置处理。命中记录沿用usage保留周期，保存有限关键词与上下文。命中表示内容或行为特征，不证明蒸馏或上游处罚原因。</p>
-    <section className="space-y-3 rounded-lg border p-3">
+    <section className="space-y-3 border-t border-border/70 pt-5">
       <h3 className="font-semibold">上游封控与会话保护</h3>
-      <div className="space-y-3 rounded-md border p-3">
+      <div className="space-y-3">
         <label className="flex items-center justify-between gap-3 text-sm"><span>上游标识命中：附加计费输出 Token</span><Switch checked={protection.handlingFee.enabled} onCheckedChange={enabled => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, enabled } } })} /></label>
         <div className="space-y-1 text-sm"><span>附加用量计算方式</span><Select value={protection.handlingFee.mode ?? 'usd'} onValueChange={mode => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, mode: mode as 'usd' | 'output_tokens' } } })}><SelectTrigger aria-label="附加用量计算方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="usd">按美元折算为输出 Token</SelectItem><SelectItem value="output_tokens">直接指定输出 Token</SelectItem></SelectContent></Select></div>
         {(protection.handlingFee.mode ?? 'usd') === 'usd' ? <label className="block space-y-1 text-sm"><span>每次请求的附加计费金额（美元）</span><Input aria-label="上游处理费美元金额" inputMode="decimal" value={protection.handlingFee.amountUsd} onChange={event => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, amountUsd: event.target.value } } })} /></label> : <label className="block space-y-1 text-sm"><span>每次请求附加的输出 Token</span><Input aria-label="上游附加输出Token" type="number" min="0" max="2147483647" step="1" value={protection.handlingFee.outputTokens ?? 0} onChange={event => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, outputTokens: Number(event.target.value) } } })} /></label>}
@@ -145,7 +145,7 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
         <p className="break-all text-xs text-muted-foreground">ID：{rule.id}（日志关联标识）</p>
         <div className="grid gap-3 sm:grid-cols-2"><div><div className="mb-1 text-sm">动作</div><Select value={rule.action} onValueChange={v => change({ action: v as ScreeningRule['action'] })}><SelectTrigger aria-label="规则动作"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">关闭</SelectItem><SelectItem value="observe">仅记录</SelectItem><SelectItem value="block">拦截</SelectItem>{rule.action === 'external_only' && <SelectItem value="external_only">{global ? '拦截（保留旧动作值）' : '仅外部池（保留旧策略）'}</SelectItem>}</SelectContent></Select></div>
           <div><div className="mb-1 text-sm">判断方式</div><Select value={rule.matchType} onValueChange={v => change({ matchType: v as ScreeningRule['matchType'], ...(v === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20 } : {}) })}><SelectTrigger aria-label="判断方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="keywords">关键词组合</SelectItem><SelectItem value="regex">正则表达式</SelectItem><SelectItem value="repeated_request">同Key相同当前请求重复</SelectItem></SelectContent></Select></div></div>
-        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={rule.matchType === 'repeated_request' && scope !== 'current_user'} checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">各范围分别检测，关键词不会跨消息拼接。明确破限指令应覆盖System、当前用户和历史用户；工具结果常含网页、文件和日志，需按规则判断。工具定义与assistant历史不在这些范围内。</p>
+        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><Checkbox disabled={rule.matchType === 'repeated_request' && scope !== 'current_user'} checked={rule.scopes.includes(scope)} onCheckedChange={checked => change({ scopes: checked === true ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">各范围分别检测，关键词不会跨消息拼接。明确破限指令应覆盖System、当前用户和历史用户；工具结果常含网页、文件和日志，需按规则判断。工具定义与assistant历史不在这些范围内。</p>
           {rule.requireEmptySystem && rule.scopes.includes('system') && <p className="text-xs text-amber-600">当前规则要求System为空，因此勾选System范围不会产生有效检测。</p>}
           {rule.maxMessages === 1 && rule.scopes.includes('user_history') && <p className="text-xs text-amber-600">当前规则只允许1条消息，无法检测多轮历史；扩大范围不会取消这个结构条件。</p>}
           {rule.action === 'block' && rule.scopes.includes('tool_results') && <p className="text-xs text-muted-foreground">工具结果命中也会拒绝整个请求；“忽略引用/否定/讨论”只做文本判断，不能可靠识别所有资料上下文。</p>}

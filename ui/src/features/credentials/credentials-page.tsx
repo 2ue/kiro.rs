@@ -38,6 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
+  Segmented,
   Select,
   SelectContent,
   SelectItem,
@@ -139,9 +140,9 @@ const DISABLED_REASON_FILTER_ORDER = [
 function disabledReasonFilterOptions(counts: Record<string, number> | undefined, selected: string): string[] {
   const known = DISABLED_REASON_FILTER_ORDER.filter((reason) => (counts?.[reason] ?? 0) > 0 || selected === reason)
   const knownSet = new Set<string>(DISABLED_REASON_FILTER_ORDER)
-  const unknown = Object.keys(counts ?? {})
-    .filter((reason) => !knownSet.has(reason) && ((counts?.[reason] ?? 0) > 0 || selected === reason))
-    .sort((a, b) => a.localeCompare(b))
+  const unknown = Object.keys(counts ?? {}).filter((reason) => !knownSet.has(reason) && (counts?.[reason] ?? 0) > 0)
+  if (selected !== '__all__' && !knownSet.has(selected) && !unknown.includes(selected)) unknown.push(selected)
+  unknown.sort((a, b) => a.localeCompare(b))
   return [...known, ...unknown]
 }
 
@@ -345,6 +346,8 @@ export function CredentialsPage() {
 
   const credentials = useCredentialList(listQuery)
   const credentialFacets = useCredentialFacets(listQuery)
+  const disabledReasonCounts = credentialFacets.data?.disabledReasonCounts
+  const disabledReasons = disabledReasonFilterOptions(disabledReasonCounts, disabledReasonFilter)
   const pageTransitionPending = Boolean(
     credentials.data?.page !== undefined &&
     (credentials.isPlaceholderData || (credentials.isFetching && credentials.data.page !== page))
@@ -1145,26 +1148,23 @@ export function CredentialsPage() {
               </div>
             </div>
           ))}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <span className="w-14 shrink-0 text-xs text-muted-foreground">异常原因</span>
-            <Select value={disabledReasonFilter} onValueChange={setDisabledReasonFilter}>
-              <SelectTrigger aria-label="按禁用原因筛选" className="h-8 w-64 text-xs">
-                <SelectValue placeholder="全部原因" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">全部原因</SelectItem>
-                {disabledReasonFilterOptions(credentialFacets.data?.disabledReasonCounts, disabledReasonFilter)
-                  .map((reason) => (
-                    <SelectItem key={reason} value={reason}>
-                      {disabledReasonLabel(reason)}（{credentialFacets.data?.disabledReasonCounts?.[reason] ?? 0}）
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-            {disabledReasonFilter !== '__all__' && (
-              <button type="button" onClick={() => setDisabledReasonFilter('__all__')} className="px-1 text-xs text-muted-foreground hover:text-foreground">清除异常原因</button>
-            )}
-          </div>
+          {disabledReasons.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="w-14 shrink-0 text-xs text-muted-foreground">异常原因</span>
+              <Segmented
+                aria-label="异常原因"
+                value={disabledReasonFilter}
+                onChange={setDisabledReasonFilter}
+                options={[
+                  { value: '__all__', label: '全部原因' },
+                  ...disabledReasons.map((reason) => ({
+                    value: reason,
+                    label: <>{disabledReasonLabel(reason)}<span className="tabular-nums text-muted-foreground">{disabledReasonCounts?.[reason] ?? 0}</span></>,
+                  })),
+                ]}
+              />
+            </div>
+          )}
           <div role="group" aria-label="运行状态" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="w-14 shrink-0 text-xs text-muted-foreground">运行状态</span>
             <div className="flex flex-wrap gap-1.5">

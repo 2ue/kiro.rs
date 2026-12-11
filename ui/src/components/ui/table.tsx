@@ -11,13 +11,15 @@ const Table = React.forwardRef<
 ))
 Table.displayName = 'Table'
 
+// 表头不另起一块底色：底色取所在容器的表面色（--surface，卡片里是卡片色、弹窗里是弹窗底色），
+// 只靠下边线和表体分开；仍然是不透明的，吸顶时盖得住滚过去的行。
 const TableHeader = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
   <thead
     ref={ref}
-    className={cn('sticky top-0 z-10 bg-muted/95 backdrop-blur [&_tr]:border-b', className)}
+    className={cn('sticky top-0 z-10 bg-[hsl(var(--surface))] [&_tr]:border-b', className)}
     {...props}
   />
 ))

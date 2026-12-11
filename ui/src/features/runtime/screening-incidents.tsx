@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui'
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@/components/ui'
 import { api } from '@/api/http'
 
 interface Incident {
@@ -64,7 +64,7 @@ export function ScreeningIncidents() {
       <details><summary className="cursor-pointer text-sm">处置依据与历次审核</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({ data: detail.data, reviews: detail.reviews }, null, 2)}</pre></details>
       <details><summary className="cursor-pointer text-sm">完整原始请求证据</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">{detail.rawBody}</pre></details>
       <Select value={verdict} onValueChange={setVerdict}><SelectTrigger aria-label="人工复核结论"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="confirm">确认需要拦截</SelectItem><SelectItem value="false_positive">内容误判</SelectItem><SelectItem value="uncertain">证据不足，待复核</SelectItem></SelectContent></Select>
-      <textarea aria-label="人工复核或解封理由" value={note} onChange={e => setNote(e.target.value)} placeholder="记录原文依据、判定理由；解封需单独操作" className="min-h-24 w-full rounded border bg-background p-2 text-sm" />
+      <Textarea aria-label="人工复核或解封理由" value={note} onChange={e => setNote(e.target.value)} placeholder="记录原文依据、判定理由；解封需单独操作" className="min-h-24 text-sm" />
       <div className="flex flex-wrap gap-2"><Button disabled={busy || !note.trim()} onClick={review}>保存人工复核</Button><Button variant="outline" disabled={busy || !note.trim() || !detail.sessionBlocked} onClick={release}>按理由解除会话封禁</Button></div>
     </div>}
   </section>
