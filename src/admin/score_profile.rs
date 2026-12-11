@@ -70,6 +70,10 @@ pub const SCORE_PROFILE: &[ScoreEntry] = &[
         why: "声明收敛目标不支持图片，才会触发上面的图片路由",
     },
     ScoreEntry {
+        path: "bodyConversion.officialThinkingTimeline",
+        why: "官方思考时间线，thinking 块与签名的排列靠它；关掉后签名协议项直接归零",
+    },
+    ScoreEntry {
         path: "bodyConversion.syntheticThinkingSignatures",
         why: "本地合成 thinking 签名，签名协议项靠它",
     },
@@ -144,6 +148,7 @@ pub fn target_for(path: &str) -> Option<Value> {
         "forcedModelMapping.imageRouting.enabled" => json!(true),
         "forcedModelMapping.imageRouting.target" => json!(SCORE_IMAGE_MODEL),
         "forcedModelMapping.imageRouting.textOnlyModels" => json!([SCORE_TARGET_MODEL]),
+        "bodyConversion.officialThinkingTimeline" => json!(true),
         "bodyConversion.syntheticThinkingSignatures" => json!(true),
         "bodyConversion.nativeReasoningFields" => json!(true),
         "bodyConversion.toolSchemaNormalization" => json!(true),
@@ -200,6 +205,7 @@ pub fn current_for(config: &Config, path: &str) -> Option<Value> {
         "forcedModelMapping.imageRouting.textOnlyModels" => {
             serde_json::to_value(&mapping.image_routing.text_only_models).ok()?
         }
+        "bodyConversion.officialThinkingTimeline" => json!(body.official_thinking_timeline),
         "bodyConversion.syntheticThinkingSignatures" => json!(body.synthetic_thinking_signatures),
         "bodyConversion.nativeReasoningFields" => json!(body.native_reasoning_fields),
         "bodyConversion.toolSchemaNormalization" => json!(body.tool_schema_normalization),
