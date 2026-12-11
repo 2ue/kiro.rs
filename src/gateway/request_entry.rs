@@ -190,9 +190,14 @@ pub(super) async fn route_body_patches(
     runtime: &RequestRuntimeConfig,
 ) -> Result<EffectiveBody, EntryRequestError> {
     let probe = state.adapter.ingress().probe(raw, endpoint);
-    route_feature_body(state, headers, endpoint, raw, runtime, &probe)
-        .await
-        .map(|outcome| EffectiveBody(outcome.body))
+    let outcome = route_feature_body(state, headers, endpoint, raw, runtime, &probe).await?;
+    let model = probe
+        .facts
+        .requested_model
+        .clone()
+        .unwrap_or_else(|| "claude-opus-5-5".to_string());
+    let shaped = crate::platform::claude::request_shape::apply(outcome.body, &model, &model);
+    Ok(EffectiveBody(shaped))
 }
 
 fn value_model_limit(
