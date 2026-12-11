@@ -142,7 +142,12 @@ pub(super) fn resolve(
     budget: &InferenceAttemptBudget,
 ) -> Option<super::super::forced_model::ForcedTarget> {
     let config = runtime.forced_model_mapping_for(endpoint)?;
-    let mut forced = super::super::forced_model::resolve_forced_target(&payload.model, config)?;
+    // 规则没命中时按客户端模型建立身份目标：改写模型与官方形态处理是两件事，
+    // 不收敛的模型也要走思考语义 / 身份卡 / 知识注入这套处理。
+    let mut forced =
+        super::super::forced_model::resolve_forced_target(&payload.model, config).or_else(|| {
+            super::super::forced_model::resolve_identity_target(&payload.model, config)
+        })?;
     let has_account_targets = state.kiro_provider.as_ref().is_some_and(|provider| {
         provider
             .forced_target_overrides()

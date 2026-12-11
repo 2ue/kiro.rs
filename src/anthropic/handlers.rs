@@ -11210,7 +11210,7 @@ impl StreamContextTemplate {
                 .request
                 .display_identity
                 .as_ref()
-                .map(|identity| identity.name.clone())
+                .map(|identity| identity.id.clone())
                 .unwrap_or_else(|| self.model.clone()),
         );
         ctx.set_identity_guard_display(credential_usage.request.display_identity.clone());
@@ -12138,10 +12138,9 @@ async fn handle_stream_request(
         // A request that asks for no thinking gets no thinking block: opening one anyway is
         // exactly the timeline only some models answer on, and the others read as a shape
         // their own endpoint never produces.
-        proactive_thinking_block: request_body.contains("\"thinking\"")
-            && (official_thinking_timeline
-                || credential_usage.request.client_input_tokens.is_some())
-            && thinking_enabled,
+        // The body reaching this point is the rewritten upstream one, so the client's own
+        // `thinking` marker is already gone; `thinking_enabled` is what the request asked for.
+        proactive_thinking_block: official_thinking_timeline && thinking_enabled,
         tool_name_map,
         tool_schema_key_map,
         known_tool_names,

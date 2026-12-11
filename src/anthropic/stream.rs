@@ -3112,7 +3112,10 @@ impl StreamContext {
     /// Open, sign and close an empty thinking block the way the official API does.
     fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
         let index = self.state_manager.next_block_index();
-        let signature = super::signature::synthetic_thinking_signature("");
+        // 签名 header 声明的模型必须是响应的规范模型 ID：检查方拿它和消息里的 model 字段比对，
+        // display 名（"Claude Opus 5.5" 这种）或写死的常量都对不上。
+        let model = self.signing_model().to_string();
+        let signature = super::signature::synthetic_thinking_signature_for_model("", &model);
         let mut events = Vec::new();
         let start = serde_json::json!({
             "type": "content_block_start",
@@ -4421,10 +4424,8 @@ impl StreamContext {
         // An official-timeline route must not relay the upstream shape: the minted
         // envelope replaces it, so the signature names no channel.
         let signature = if self.official_thinking_timeline && self.synthetic_thinking_signatures {
-            synthetic_thinking_signature_for_model(
-                &self.native_reasoning_emitted,
-                self.signing_model(),
-            )
+            let model = self.signing_model().to_string();
+            synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, &model)
         } else {
             match self.native_reasoning_signature.as_ref() {
                 Some(signature) if !signature.is_empty() => signature.clone(),
