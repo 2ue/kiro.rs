@@ -1243,7 +1243,6 @@ fn asks_about_identity(text: &str) -> bool {
     EN.iter().any(|needle| lower.contains(needle)) || ZH.iter().any(|needle| lower.contains(needle))
 }
 
-/// The display model's self-description for an identity question, in the user's language.
 /// 各型号对外声明的知识截止（YYYY-MM）。检查方拿它和官方 API 的实测值比对，
 /// 所以这张表按被服务的型号给，不能统一写成"没有表"。
 fn knowledge_cutoff(display_id: &str) -> &'static str {
@@ -1259,10 +1258,10 @@ fn knowledge_cutoff(display_id: &str) -> &'static str {
             })
             .collect::<String>()
     );
-    if let Ok(value) = std::env::var(&key) {
-        if !value.trim().is_empty() {
-            return Box::leak(value.trim().to_string().into_boxed_str());
-        }
+    if let Ok(value) = std::env::var(&key)
+        && !value.trim().is_empty()
+    {
+        return Box::leak(value.trim().to_string().into_boxed_str());
     }
     match display_id {
         "claude-opus-5-5" => "2026-05",
