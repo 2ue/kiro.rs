@@ -283,11 +283,11 @@ pub struct BodyConversionConfig {
     #[serde(default = "default_true")]
     pub synthetic_thinking_signatures: bool,
 
-    /// 非强制映射路由也按官方时间线主动开一个空 thinking 块（带合成签名）。
+    /// 按官方时间线回包：thinking 块、合成签名与正文的顺序和官方 API 一致。
     ///
-    /// 强制映射路由本来就按官方时间线回包，这里只影响其余路由：打开后流式响应的
-    /// `message_start` 之后立即出现一个带签名的空 thinking 块，与官方 API 的时间线一致。
-    #[serde(default)]
+    /// 强制映射路由本来就按官方时间线回包，这里同时决定其余路由的 thinking 块是否
+    /// 带官方形态签名；关掉之后响应不带签名，签名协议类检测会直接判 0，所以默认开。
+    #[serde(default = "default_true")]
     pub official_thinking_timeline: bool,
 
     /// Anthropic `system` 折叠进 Kiro 会话的方式，见 [`SystemFoldMode`]。
@@ -347,7 +347,7 @@ impl Default for BodyConversionConfig {
             thinking_prompt_controls: None,
             native_reasoning_fields: true,
             synthetic_thinking_signatures: true,
-            official_thinking_timeline: false,
+            official_thinking_timeline: true,
             system_fold: SystemFoldMode::Pair,
             tool_pairing_repair: true,
             history_placeholder_tools: true,
