@@ -53,6 +53,7 @@ import {
 import {
   Badge,
   Button,
+  DateTimeRangePicker,
   Input,
   Popover,
   PopoverContent,
@@ -787,7 +788,7 @@ function RecordsView({
       >
         <div className="space-y-3 px-4 pt-4 pb-2">
           <div className="rounded-xl bg-card p-3 shadow-sm">
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_1fr_0.9fr_0.95fr_auto]">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1.6fr_0.9fr_0.95fr_auto]">
               <FilterField label="请求 ID">
                 <Input
                   placeholder="req_..."
@@ -804,20 +805,14 @@ function RecordsView({
                   className="h-9 text-xs"
                 />
               </FilterField>
-              <FilterField label="起始时间">
-                <Input
-                  placeholder="YYYY-MM-DD HH:mm"
-                  value={since}
-                  onChange={(e) => { setSince(e.target.value); setPage(1) }}
-                  className="h-9 font-mono text-xs"
-                />
-              </FilterField>
-              <FilterField label="结束时间">
-                <Input
-                  placeholder="YYYY-MM-DD HH:mm"
-                  value={until}
-                  onChange={(e) => { setUntil(e.target.value); setPage(1) }}
-                  className="h-9 font-mono text-xs"
+              <FilterField label="时间范围">
+                <DateTimeRangePicker
+                  from={since}
+                  to={until}
+                  size="sm"
+                  active={Boolean(since.trim() || until.trim())}
+                  onChange={(next) => { setSince(next.from); setUntil(next.to); setPage(1) }}
+                  className="w-full"
                 />
               </FilterField>
               <FilterField label="首字不低于 ms">

@@ -58,6 +58,8 @@ export {
   DropdownMenuSeparator,
 } from './dropdown-menu'
 export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent } from './popover'
+export { DateTimeRangePicker, type DateTimeRange, type DateTimeRangePickerProps } from './date-range-picker'
+export { Segmented, type SegmentedOption } from './segmented'
 export {
   Sheet,
   SheetTrigger,

@@ -33,6 +33,7 @@ import {
 import {
   Badge,
   Button,
+  DateTimeRangePicker,
   Input,
   Select,
   SelectContent,
@@ -222,11 +223,18 @@ export function ExternalPoolRiskPage() {
           </Field>
           {windowKey === 'custom' && (
             <>
-              <Field label="开始时间">
-                <Input type="datetime-local" value={sinceInput} onChange={(e) => setSinceInput(e.target.value)} />
-              </Field>
-              <Field label="结束时间">
-                <Input type="datetime-local" value={untilInput} onChange={(e) => setUntilInput(e.target.value)} />
+              <Field label="时间范围" className="md:col-span-2 xl:col-span-2">
+                <DateTimeRangePicker
+                  from={sinceInput}
+                  to={untilInput}
+                  requireBoth
+                  clearable={false}
+                  onChange={(next) => {
+                    setSinceInput(next.from)
+                    setUntilInput(next.to)
+                  }}
+                  className="w-full"
+                />
               </Field>
             </>
           )}

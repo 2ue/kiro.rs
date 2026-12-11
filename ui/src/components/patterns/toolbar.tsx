@@ -3,7 +3,7 @@ import { Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui'
 
-/** 工具栏:搜索 + 筛选 + 操作的统一三段式容器 */
+/** 工具栏:搜索 + 筛选 + 操作排成一行。自己不画底和边——它放在卡片里，卡片里不再套一层块。 */
 export function Toolbar({
   children,
   className,
@@ -14,7 +14,7 @@ export function Toolbar({
   return (
     <div
       className={cn(
-        'flex flex-col gap-3 rounded-xl bg-card p-3 shadow-sm lg:flex-row lg:items-center',
+        'flex flex-col gap-3 lg:flex-row lg:items-center',
         className
       )}
     >
