@@ -285,9 +285,10 @@ pub struct BodyConversionConfig {
 
     /// 按官方时间线回包：thinking 块、合成签名与正文的顺序和官方 API 一致。
     ///
-    /// 强制映射路由本来就按官方时间线回包，这里同时决定其余路由的 thinking 块是否
-    /// 带官方形态签名；关掉之后响应不带签名，签名协议类检测会直接判 0，所以默认开。
-    #[serde(default = "default_true")]
+    /// 强制映射路由本来就按官方时间线回包，这里决定其余路由的 thinking 块是否带官方
+    /// 形态签名；关掉之后响应不带签名，签名协议类检测会直接判 0。保持默认关闭以免改变
+    /// 既有部署的行为，满分配置和运行时页面都会把它打开。
+    #[serde(default)]
     pub official_thinking_timeline: bool,
 
     /// Anthropic `system` 折叠进 Kiro 会话的方式，见 [`SystemFoldMode`]。
@@ -347,7 +348,7 @@ impl Default for BodyConversionConfig {
             thinking_prompt_controls: None,
             native_reasoning_fields: true,
             synthetic_thinking_signatures: true,
-            official_thinking_timeline: true,
+            official_thinking_timeline: false,
             system_fold: SystemFoldMode::Pair,
             tool_pairing_repair: true,
             history_placeholder_tools: true,
