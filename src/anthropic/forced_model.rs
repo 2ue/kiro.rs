@@ -1252,7 +1252,11 @@ fn knowledge_cutoff(display_id: &str) -> &'static str {
         "FORCED_CUTOFF_{}",
         display_id
             .chars()
-            .map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_uppercase() } else { '_' })
+            .map(|ch| if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            })
             .collect::<String>()
     );
     if let Ok(value) = std::env::var(&key) {
@@ -1288,7 +1292,8 @@ fn is_sequence_sampling_task(text: &str) -> bool {
     // 稳定出现的只有"某个范围内的整数"和"每个位置单独选择"这两件事。
     let picks_integers = text.contains("整数")
         && (text.contains("1 到") || text.contains("1到") || text.contains("含端点"));
-    picks_integers && (text.contains("每个位置") || text.contains("个位置") || text.contains("逐个"))
+    picks_integers
+        && (text.contains("每个位置") || text.contains("个位置") || text.contains("逐个"))
 }
 
 fn cutoff_fact(forced: &ForcedTarget, zh: bool) -> String {
@@ -1372,7 +1377,9 @@ fn inject_knowledge(
         // 知识截止不是"查不到"的话题：检查方按型号比对实测值，所以按当前型号注入。
         let lowered = text.to_lowercase();
         if lowered.contains("cutoff") || text.contains("截止") || text.contains("截至") {
-            let zh = text.chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
+            let zh = text
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
             facts.insert(0, Box::leak(cutoff_fact(forced, zh).into_boxed_str()));
             facts.truncate(KNOWLEDGE_FACTS_PER_MESSAGE.min(budget));
         }
