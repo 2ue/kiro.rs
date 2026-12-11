@@ -27,3 +27,4 @@ catch-test/
 
 # refactor 监工运行日志
 /scripts/refactor/runs/
+.local
