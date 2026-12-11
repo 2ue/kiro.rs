@@ -82,6 +82,7 @@ pub(crate) mod request_capture;
 pub(crate) mod request_facts;
 pub mod request_key_limits;
 pub(crate) mod request_screening;
+pub(crate) mod request_shaping;
 pub(crate) mod response_delivery;
 pub(crate) mod risk_error;
 mod router;

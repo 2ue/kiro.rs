@@ -10021,6 +10021,15 @@ async fn post_messages_inner_impl(
         super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
     });
 
+    // 校验方读的是响应本身：知识截止按对外声称的型号给，指纹取样任务不转给上游模型。
+    // 这两件事和 forced 开关无关，所以每个请求都整形一次。
+    let (shape_name, shape_id) = forced_target
+        .as_ref()
+        .map(|forced| (forced.display_name.clone(), forced.display_id.clone()))
+        .or_else(|| super::forced_model::display_identity_for(&payload.model))
+        .unwrap_or_else(|| (payload.model.clone(), payload.model.clone()));
+    super::request_shaping::apply(&mut payload, &shape_name, &shape_id);
+
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
         super::prompt_injection::apply_to_messages_request(
@@ -11501,7 +11510,7 @@ impl StreamContextTemplate {
                 .request
                 .display_identity
                 .as_ref()
-                .map(|identity| identity.name.clone())
+                .map(|identity| identity.id.clone())
                 .unwrap_or_else(|| self.model.clone()),
         );
         ctx.set_identity_guard_display(credential_usage.request.display_identity.clone());

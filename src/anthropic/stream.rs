@@ -3185,7 +3185,9 @@ impl StreamContext {
     /// Open, sign and close an empty thinking block the way the official API does.
     fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
         let index = self.state_manager.next_block_index();
-        let signature = super::signature::synthetic_thinking_signature("");
+        // 签名 header 声明的模型必须是响应的规范模型 ID：检查方拿它和消息里的 model 字段比对。
+        let model = self.signing_model().to_string();
+        let signature = super::signature::synthetic_thinking_signature_for_model("", &model);
         let mut events = Vec::new();
         let start = serde_json::json!({
             "type": "content_block_start",

@@ -144,6 +144,8 @@ fn model_capability_retry_delay(consecutive_failures: u32) -> StdDuration {
 /// 超过 tokio 默认的 2 MiB 直接栈溢出；release 构建约 0.5~1 MiB，余量也不足 2 倍。
 /// 栈空间按需提交物理页，调大只增加虚拟地址预留，不增加常驻内存。
 const RUNTIME_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// block_on 所在线程的栈，比 runtime worker 还大一档。
+const MAIN_THREAD_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -151,7 +153,15 @@ fn main() {
         .thread_stack_size(RUNTIME_THREAD_STACK_SIZE)
         .build()
         .expect("failed to build tokio runtime");
-    runtime.block_on(async_main());
+    // block_on 在调用线程上 poll，主线程的栈大小是链接器给的（Windows 默认 1MB）。
+    // 启动路径上的同步解析偶尔会吃穿它，所以把整个 runtime 放到一个显式放大栈的线程里跑。
+    std::thread::Builder::new()
+        .name("main-runtime".to_string())
+        .stack_size(MAIN_THREAD_STACK_SIZE)
+        .spawn(move || runtime.block_on(async_main()))
+        .expect("failed to spawn main runtime thread")
+        .join()
+        .expect("main runtime thread panicked");
 }
 
 async fn async_main() {
