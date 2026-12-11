@@ -13,8 +13,6 @@ pub(crate) mod probe;
 pub(crate) mod probe_account;
 pub(crate) mod request_cache;
 pub(crate) mod response_model;
-pub(crate) mod request_shape;
-pub(crate) mod response_shape;
 pub(crate) mod shaping_inputs;
 pub(crate) mod stream;
 pub(crate) mod tokens;

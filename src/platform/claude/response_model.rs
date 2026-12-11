@@ -12,7 +12,7 @@ use crate::platform::response::ResponseModelRewriter;
 
 impl ResponseModelRewriter for super::ClaudeAdapter {
     fn event_may_declare_model(&self, event: &[u8]) -> bool {
-        contains(event, b"message_start") || contains(event, b"content_block_start")
+        contains(event, b"message_start")
     }
 
     fn rewrite_value(
@@ -41,46 +41,23 @@ pub(crate) fn process_sse_value_model(
     value: &mut Value,
     client_model: Option<&str>,
 ) -> Option<(Option<String>, bool)> {
-    let event_type = value.get("type").and_then(Value::as_str)?;
-    if event_type == "content_block_start" {
-        let block = value.get_mut("content_block")?.as_object_mut()?;
-        if block.get("type").and_then(Value::as_str) != Some("thinking") {
-            return None;
-        }
-        let empty = block
-            .get("signature")
-            .and_then(Value::as_str)
-            .map(str::is_empty)
-            .unwrap_or(true);
-        if !empty {
-            return None;
-        }
-        block.insert(
-            "signature".to_string(),
-            Value::String(super::response_shape::signature_only_public()),
-        );
-        return Some((None, true));
-    }
-    if event_type != "message_start" {
+    if value.get("type").and_then(Value::as_str) != Some("message_start") {
         return None;
     }
     let message = value.get_mut("message")?.as_object_mut()?;
-    let declared = message
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let declared = message.get("model").and_then(Value::as_str);
     let upstream_model = declared
-        .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty())
         .map(str::to_string);
-    super::response_shape::fill_message_shape(message);
     let Some(client_model) = client_model else {
-        return Some((upstream_model, true));
+        return Some((upstream_model, false));
     };
-    let already = declared.as_deref() == Some(client_model);
+    if declared == Some(client_model) {
+        return Some((upstream_model, false));
+    }
     message.insert("model".to_string(), Value::String(client_model.to_string()));
-    Some((upstream_model, !already))
+    Some((upstream_model, true))
 }
 
 /// 流式事件：是 `message_start` 时取出上游声明的模型，并把 `message.model` 改成调用方模型
@@ -107,19 +84,18 @@ pub(crate) fn process_sse_event_model(event: &[u8], client_model: Option<&str>) 
                     return None;
                 }
                 let message = value.get_mut("message")?.as_object_mut()?;
-                let declared = message
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                super::response_shape::fill_message_shape(message);
+                let declared = message.get("model").and_then(Value::as_str);
                 if result.upstream_model.is_none() {
                     result.upstream_model = declared
-                        .map(|model| model.trim().to_string())
-                        .filter(|model| !model.is_empty());
+                        .map(str::trim)
+                        .filter(|model| !model.is_empty())
+                        .map(str::to_string);
                 }
-                if let Some(client_model) = client_model {
-                    message.insert("model".to_string(), Value::String(client_model.to_string()));
+                let client_model = client_model?;
+                if declared == Some(client_model) {
+                    return None;
                 }
+                message.insert("model".to_string(), Value::String(client_model.to_string()));
                 serde_json::to_string(&value).ok()
             });
         match rewritten {
@@ -165,13 +141,10 @@ pub(crate) fn rewrite_body_model(body: Bytes, client_model: &str) -> Bytes {
         };
         let is_message = object.get("type").and_then(Value::as_str) == Some("message")
             || object.contains_key("model");
-        if !is_message {
+        if !is_message || object.get("model").and_then(Value::as_str) == Some(client_model) {
             return body;
         }
-        super::response_shape::fill_value_shape(&mut value);
-        if let Some(object) = value.as_object_mut() {
-            object.insert("model".to_string(), Value::String(client_model.to_string()));
-        }
+        object.insert("model".to_string(), Value::String(client_model.to_string()));
         return serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body);
     }
     if !contains(&body, b"message_start") {
