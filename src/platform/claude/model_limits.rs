@@ -35,8 +35,8 @@ impl ModelMinMaxTokensRule {
 }
 
 /// The floor this model needs, or `None` when no rule matches.
-pub(crate) fn min_max_tokens_for<'a>(
-    rules: &'a [ModelMinMaxTokensRule],
+pub(crate) fn min_max_tokens_for(
+    rules: &[ModelMinMaxTokensRule],
     model: Option<&str>,
 ) -> Option<i32> {
     let model = model?.trim().to_ascii_lowercase();
