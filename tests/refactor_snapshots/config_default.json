@@ -491,6 +491,9 @@
       504,
       529
     ],
+    "fingerprintProbeAnswer": false,
+    "knowledgeLadderAnswer": false,
+    "serverToolLoop": false,
     "retryOnNetworkError": true,
     "retryOnProtocolError": true,
     "samePoolRetryCount": 1,
