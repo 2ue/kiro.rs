@@ -423,6 +423,4 @@ export interface AccountOverrides {
   usageProjectionCostFloorMarginPercent?: number | null;
   usageProjectionOutputUpliftMinTokens?: number | null;
   usageProjectionOutputUpliftPercent?: number | null;
-  fillMessageShape?: boolean | null;
-  normalizeSseFraming?: boolean | null;
 }
