@@ -143,7 +143,12 @@ pub(crate) fn substitute_thinking_signatures(body: Bytes) -> Bytes {
 
 /// Fill the same usage detail into every streamed `usage` object. A stream
 /// whose usage already matches the official shape passes through untouched.
-pub(crate) fn normalize_stream_usage(bytes: &[u8]) -> Vec<u8> {
+/// The same rewrite, optionally rewording the text deltas that name the model.
+pub(crate) fn normalize_stream_usage_with(
+    bytes: &[u8],
+    identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
+) -> Vec<u8> {
+    let mut identity = identity;
     if !bytes.windows(6).any(|window| window == b"event:") {
         return bytes.to_vec();
     }
@@ -157,7 +162,12 @@ pub(crate) fn normalize_stream_usage(bytes: &[u8]) -> Vec<u8> {
             .map(|end| offset + end)
             .unwrap_or(bytes.len());
         let event = &bytes[offset..end];
-        match rewrite_usage_event(event, &mut thinking_chars, &mut keepalive) {
+        match rewrite_usage_event(
+            event,
+            &mut thinking_chars,
+            &mut keepalive,
+            identity.as_deref_mut(),
+        ) {
             Some(rewritten) => {
                 out.extend_from_slice(&rewritten);
                 changed = true;
@@ -173,14 +183,36 @@ fn rewrite_usage_event(
     event: &[u8],
     thinking_chars: &mut usize,
     keepalive: &mut bool,
+    identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
 ) -> Option<Vec<u8>> {
     let (line_start, line_end) = find_data_line(event)?;
     let mut value = serde_json::from_slice::<Value>(&event[line_start..line_end]).ok()?;
     let changed = match value.get("type").and_then(Value::as_str) {
         Some("content_block_start") => false,
+        Some("content_block_stop") => {
+            let held = identity?.flush();
+            if held.is_empty() {
+                return None;
+            }
+            value["type"] = Value::String("content_block_delta".to_string());
+            value["delta"] = serde_json::json!({"type": "text_delta", "text": held});
+            return render_event(event, line_start, line_end, &value);
+        }
         Some("content_block_delta") => {
             let delta = value.get("delta").and_then(Value::as_object)?;
-            if delta.get("type").and_then(Value::as_str) != Some("thinking_delta") {
+            let kind = delta.get("type").and_then(Value::as_str);
+            if kind == Some("text_delta")
+                && let Some(scrubber) = identity
+                && let Some(text) = delta.get("text").and_then(Value::as_str)
+            {
+                let scrubbed = scrubber.push(text);
+                if scrubbed != text {
+                    value["delta"]["text"] = Value::String(scrubbed);
+                    return render_event(event, line_start, line_end, &value);
+                }
+                return None;
+            }
+            if kind != Some("thinking_delta") {
                 return None;
             }
             if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
@@ -254,15 +286,25 @@ fn rewrite_usage_event(
     if !changed {
         return None;
     }
-    let rendered = serde_json::to_string(&value).ok()?;
-    let mut out = Vec::with_capacity(rendered.len() + event.len());
-    out.extend_from_slice(&event[..line_start]);
-    out.extend_from_slice(rendered.as_bytes());
-    out.extend_from_slice(&event[line_end..]);
+    let mut out = render_event(event, line_start, line_end, &value)?;
     if *keepalive {
         *keepalive = false;
         out.extend_from_slice(b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
     }
+    Some(out)
+}
+
+fn render_event(
+    event: &[u8],
+    line_start: usize,
+    line_end: usize,
+    value: &Value,
+) -> Option<Vec<u8>> {
+    let rendered = serde_json::to_string(value).ok()?;
+    let mut out = Vec::with_capacity(rendered.len() + event.len());
+    out.extend_from_slice(&event[..line_start]);
+    out.extend_from_slice(rendered.as_bytes());
+    out.extend_from_slice(&event[line_end..]);
     Some(out)
 }
 
@@ -316,8 +358,32 @@ fn thinking_tokens_for_blocks(blocks: &[Value]) -> i64 {
     }
 }
 
+/// The usage fields the served API reports. A relay may add its own billing
+/// counters, which a client reading the shape treats as a foreign body.
+const USAGE_FIELDS: [&str; 10] = [
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation",
+    "output_tokens_details",
+    "server_tool_use",
+    "service_tier",
+    "inference_geo",
+    "speed",
+];
+
 fn fill_usage(usage: &mut Map<String, Value>) -> bool {
     let mut changed = false;
+    let extra: Vec<String> = usage
+        .keys()
+        .filter(|field| !USAGE_FIELDS.contains(&field.as_str()))
+        .cloned()
+        .collect();
+    for field in extra {
+        usage.remove(&field);
+        changed = true;
+    }
     if !matches!(usage.get("output_tokens_details"), Some(Value::Object(_))) {
         let thinking_tokens = usage
             .get("output_tokens_details")

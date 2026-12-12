@@ -14,6 +14,9 @@ pub(crate) mod compat {
         json_blocks as canned_json_blocks, sse_blocks as canned_sse_blocks,
     };
     pub(crate) use super::claude::content_blocks::degrade_documents;
+    pub(crate) use super::claude::identity_guard::{
+        StreamScrubber as IdentityStreamScrubber, scrub_message as scrub_identity,
+    };
     pub(crate) use super::claude::integer_style::{
         json_response as fingerprint_json_response, probe_count as fingerprint_probe_count,
         sse_response as fingerprint_sse_response,
@@ -25,8 +28,8 @@ pub(crate) mod compat {
         ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
     };
     pub(crate) use super::claude::response_shape::{
-        fill_message_body, normalize_sse_framing, normalize_stream_usage, request_wants_thinking,
-        strip_unrequested_thinking, substitute_thinking_signatures,
+        fill_message_body, normalize_sse_framing, normalize_stream_usage_with,
+        request_wants_thinking, strip_unrequested_thinking, substitute_thinking_signatures,
     };
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
     pub(crate) use super::claude::server_tools::usage_for as server_tool_usage;

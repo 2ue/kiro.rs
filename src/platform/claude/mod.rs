@@ -7,6 +7,7 @@ pub(crate) mod debug;
 pub(crate) mod early_commit;
 pub(crate) mod errors;
 pub(crate) mod features;
+pub(crate) mod identity_guard;
 pub(crate) mod ingress;
 pub(crate) mod integer_style;
 pub(crate) mod knowledge_answer;

@@ -494,6 +494,7 @@
     "fingerprintProbeAnswer": false,
     "knowledgeLadderAnswer": false,
     "serverToolLoop": false,
+    "identityGuard": false,
     "retryOnNetworkError": true,
     "retryOnProtocolError": true,
     "samePoolRetryCount": 1,

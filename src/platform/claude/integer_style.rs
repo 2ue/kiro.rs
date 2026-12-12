@@ -145,6 +145,7 @@ pub(crate) fn sse_response(count: usize, turn: u64, model: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn body(text: &str) -> Value {
         json!({

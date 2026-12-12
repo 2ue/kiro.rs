@@ -170,6 +170,10 @@ pub struct AccountsConfig {
     /// 一轮循环并返回官方的三块结构。默认关闭，只影响声明了这两种工具的请求。
     #[serde(default)]
     pub server_tool_loop: bool,
+    /// 输出侧身份守卫：上游模型把自己的产品名当作身世时，改写成官方身份。
+    /// 默认关闭，只改写自称句，不影响正文、代码和引用。
+    #[serde(default)]
+    pub identity_guard: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -362,6 +366,7 @@ impl Default for AccountsConfig {
             fingerprint_probe_answer: false,
             knowledge_ladder_answer: false,
             server_tool_loop: false,
+            identity_guard: false,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),

@@ -277,6 +277,10 @@ pub struct AccountOverrides {
     pub degrade_document_blocks: Option<bool>,
     #[serde(default)]
     pub model_min_max_tokens: Option<Vec<crate::platform::registry::compat::ModelMinMaxTokensRule>>,
+    /// 上游模型把自己的产品名当作身世时，改写成官方身份。只改写自称句，
+    /// 正文、代码和引用不受影响。不开这个开关的账号，文本原样透传。
+    #[serde(default)]
+    pub identity_guard: Option<bool>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {

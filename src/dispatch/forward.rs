@@ -416,6 +416,7 @@ impl DispatchManager {
         if let Some(downstream) = route.early_commit.as_ref() {
             downstream.reset_attempt_usage();
         }
+        #[allow(clippy::collapsible_if)]
         if crate::diagnostics::capture::is_active() {
             if let Some(built) = request.try_clone().and_then(|builder| builder.build().ok()) {
                 crate::diagnostics::capture::record(
@@ -684,11 +685,17 @@ impl DispatchManager {
             }
             let normalize_sse_framing = pool.overrides.normalize_sse_framing.unwrap_or(false);
             let fill_message_shape = pool.overrides.fill_message_shape.unwrap_or(false);
+            let identity_guard = pool.overrides.identity_guard.unwrap_or(false);
             let substitute_signature = pool.overrides.substitute_thinking_signature == Some(true);
             let signature_state = substitute_signature.then(|| {
                 crate::platform::registry::compat::ThinkingSignatureState::new(
                     client_model.as_deref().unwrap_or(&pool.name),
                 )
+            });
+            let identity_scrubber = identity_guard.then(|| {
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::platform::registry::compat::IdentityStreamScrubber::new(),
+                ))
             });
             let stream = futures::stream::unfold(
                 (
@@ -711,6 +718,7 @@ impl DispatchManager {
                     finished,
                     mut signature_state,
                 )| {
+                    let identity_scrubber = identity_scrubber.clone();
                     let projection_context = projection_context.clone();
                     let usage_capture = usage_capture.clone();
                     let latency_trace = latency_trace.clone();
@@ -740,9 +748,13 @@ impl DispatchManager {
                                 prefix_chunk = state.rewrite(&prefix_chunk);
                             }
                             if fill_message_shape {
+                                let mut guard = identity_scrubber
+                                    .as_ref()
+                                    .map(|cell| cell.lock().expect("identity scrubber"));
                                 prefix_chunk =
-                                    crate::platform::registry::compat::normalize_stream_usage(
+                                    crate::platform::registry::compat::normalize_stream_usage_with(
                                         &prefix_chunk,
+                                        guard.as_deref_mut(),
                                     );
                             }
                             if prefix_chunk.len() != original_prefix_len {
@@ -797,10 +809,13 @@ impl DispatchManager {
                                     }
                                 }
                                 if fill_message_shape {
-                                    let rewritten =
-                                        crate::platform::registry::compat::normalize_stream_usage(
-                                            &projected.bytes,
-                                        );
+                                    let mut guard = identity_scrubber
+                                        .as_ref()
+                                        .map(|cell| cell.lock().expect("identity scrubber"));
+                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage_with(
+                                        &projected.bytes,
+                                        guard.as_deref_mut(),
+                                    );
                                     if rewritten != projected.bytes {
                                         projected.bytes = rewritten;
                                         projected.events = reparse_stream_batch(&projected.bytes);
@@ -878,8 +893,12 @@ impl DispatchManager {
                                                     }
                                                 }
                                                 if fill_message_shape {
-                                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage(
+                                                    let mut guard = identity_scrubber
+                                                        .as_ref()
+                                                        .map(|cell| cell.lock().expect("identity scrubber"));
+                                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage_with(
                                                         &projected.bytes,
+                                                        guard.as_deref_mut(),
                                                     );
                                                     if rewritten != projected.bytes {
                                                         projected.bytes = rewritten;
@@ -1354,6 +1373,11 @@ impl DispatchManager {
                 && !crate::platform::registry::compat::request_wants_thinking(&route.raw_body)
             {
                 crate::platform::registry::compat::strip_unrequested_thinking(downstream_body)
+            } else {
+                downstream_body
+            };
+            let downstream_body = if pool.overrides.identity_guard.unwrap_or(false) {
+                crate::platform::registry::compat::scrub_identity(downstream_body)
             } else {
                 downstream_body
             };
