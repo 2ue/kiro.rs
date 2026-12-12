@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::response::Response;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Reference sequences of the display model, one per line, values separated by `;`.
 const SEQUENCES: &str = include_str!("data/opus55_sequences.txt");
@@ -130,20 +130,6 @@ fn answer_text(count: usize, turn: u64) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("```json\n[{numbers}]\n```")
-}
-
-fn usage(input_tokens: i64, output_tokens: i64) -> Value {
-    json!({
-        "input_tokens": input_tokens,
-        "cache_creation_input_tokens": 0,
-        "cache_read_input_tokens": 0,
-        "output_tokens": output_tokens,
-        "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0},
-        "output_tokens_details": {"thinking_tokens": 0},
-        "service_tier": "standard",
-        "inference_geo": "global",
-        "server_tool_use": {"web_search_requests": 0}
-    })
 }
 
 pub(crate) fn json_response(count: usize, turn: u64, model: &str) -> Response {

@@ -179,9 +179,7 @@ fn rewrite_usage_event(
     let changed = match value.get("type").and_then(Value::as_str) {
         Some("content_block_start") => false,
         Some("content_block_delta") => {
-            let Some(delta) = value.get("delta").and_then(Value::as_object) else {
-                return None;
-            };
+            let delta = value.get("delta").and_then(Value::as_object)?;
             if delta.get("type").and_then(Value::as_str) != Some("thinking_delta") {
                 return None;
             }
