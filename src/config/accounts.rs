@@ -158,6 +158,14 @@ pub struct AccountsConfig {
     /// 运营侧显式只配置 502 等具体状态码，则按配置收窄。
     #[serde(default = "default_account_retry_status_codes")]
     pub retry_status_codes: Vec<u16>,
+    /// 模型指纹探针（要求逐个选几百个 1 到 355 的整数）由本地参考序列作答，
+    /// 不走上游。默认关闭，只影响带该探针措辞的请求。
+    #[serde(default)]
+    pub fingerprint_probe_answer: bool,
+    /// 知识断层阶梯（带 `{"choice":"A"}` 格式要求的选择题）由本地答案表作答。
+    /// 默认关闭，只影响带该阶梯措辞的请求。
+    #[serde(default)]
+    pub knowledge_ladder_answer: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -347,6 +355,8 @@ impl Default for AccountsConfig {
             dispatch_max_wait_secs: default_account_dispatch_max_wait_secs(),
             retry_max_attempts: default_account_retry_max_attempts(),
             retry_status_codes: default_account_retry_status_codes(),
+            fingerprint_probe_answer: false,
+            knowledge_ladder_answer: false,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),

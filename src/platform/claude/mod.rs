@@ -1,5 +1,6 @@
 pub(crate) mod body;
 pub(crate) mod body_features;
+pub(crate) mod canned;
 pub(crate) mod content_blocks;
 pub(crate) mod conversation_id;
 pub(crate) mod debug;
@@ -7,6 +8,8 @@ pub(crate) mod early_commit;
 pub(crate) mod errors;
 pub(crate) mod features;
 pub(crate) mod ingress;
+pub(crate) mod integer_style;
+pub(crate) mod knowledge_answer;
 pub(crate) mod local;
 pub(crate) mod model_limits;
 pub(crate) mod models;

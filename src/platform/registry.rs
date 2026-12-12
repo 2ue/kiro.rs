@@ -11,6 +11,13 @@ static ADAPTERS: [&'static dyn PlatformAdapter; 2] = [&CLAUDE_ADAPTER, &GEMINI_A
 /// adapter module directly.
 pub(crate) mod compat {
     pub(crate) use super::claude::content_blocks::degrade_documents;
+    pub(crate) use super::claude::integer_style::{
+        json_response as fingerprint_json_response, probe_count as fingerprint_probe_count,
+        sse_response as fingerprint_sse_response,
+    };
+    pub(crate) use super::claude::knowledge_answer::{
+        json_response as ladder_json_response, ladder_choice, sse_response as ladder_sse_response,
+    };
     pub(crate) use super::claude::model_limits::{
         ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
     };

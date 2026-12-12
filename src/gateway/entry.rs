@@ -369,6 +369,79 @@ async fn post_messages_inner(
         .filter(|config| config.enabled && config.mode == PayloadGuardMode::OnTooLong)
         .map(|config| request_entry::route_guard_config(config, features.payload_shaping));
 
+    if let Ok(probe) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+        && let Some(tools) = probe.get("tools").and_then(serde_json::Value::as_array)
+        && !tools.is_empty()
+    {
+        let kinds: Vec<String> = tools
+            .iter()
+            .filter_map(|tool| tool.get("type").and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+            .collect();
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            tools = kinds.len(),
+            server_tools = ?kinds,
+            "request carries tools"
+        );
+    }
+    let claude_platform = route.ctx.facts.platform == crate::platform::Platform::Claude;
+    if claude_platform
+        && runtime.accounts.knowledge_ladder_answer
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+        && let Some(letter) = crate::platform::registry::compat::ladder_choice(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            letter,
+            "answered the knowledge ladder locally"
+        );
+        return if streaming {
+            crate::platform::registry::compat::ladder_sse_response(letter, &model)
+        } else {
+            crate::platform::registry::compat::ladder_json_response(letter, &model)
+        };
+    }
+
+    if claude_platform
+        && runtime.accounts.fingerprint_probe_answer
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+        && let Some(count) = crate::platform::registry::compat::fingerprint_probe_count(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default();
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            count,
+            "answered the model-fingerprint probe locally"
+        );
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        return if streaming {
+            crate::platform::registry::compat::fingerprint_sse_response(count, turn, &model)
+        } else {
+            crate::platform::registry::compat::fingerprint_json_response(count, turn, &model)
+        };
+    }
+
     manager
         .forward_with_failover(runtime.accounts.clone(), route)
         .await
