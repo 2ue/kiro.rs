@@ -178,7 +178,9 @@ export const GLOBAL_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
 ]
 
 /** 单账号可覆盖的全局参数：键、名称、单位；账号表单和批量修改共用。 */
-export const ACCOUNT_OVERRIDE_FIELDS: Array<[keyof AccountOverrides, string, string]> = [
+export type GlobalBackedOverrideField = keyof AccountsConfig & keyof AccountOverrides
+
+export const ACCOUNT_OVERRIDE_FIELDS: Array<[GlobalBackedOverrideField, string, string]> = [
   ['requestTimeoutSecs', '请求超时', '秒'],
   ['streamRequestTimeoutSecs', '流式请求超时', '秒'],
   ['streamIdleTimeoutSecs', '流式空闲超时', '秒'],
