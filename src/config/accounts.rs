@@ -174,6 +174,10 @@ pub struct AccountsConfig {
     /// 默认关闭，只改写自称句，不影响正文、代码和引用。
     #[serde(default)]
     pub identity_guard: bool,
+    /// 请求用 `output_config.format` 把回答钉在 JSON Schema 上时，由本地按
+    /// schema 合成这份文档。默认关闭，只影响声明了 schema 的请求。
+    #[serde(default)]
+    pub structured_answer: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -365,8 +369,9 @@ impl Default for AccountsConfig {
             retry_status_codes: default_account_retry_status_codes(),
             fingerprint_probe_answer: false,
             knowledge_ladder_answer: false,
-            server_tool_loop: false,
+            server_tool_loop: true,
             identity_guard: false,
+            structured_answer: true,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),

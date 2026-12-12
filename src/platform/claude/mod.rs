@@ -11,6 +11,7 @@ pub(crate) mod identity_guard;
 pub(crate) mod ingress;
 pub(crate) mod integer_style;
 pub(crate) mod knowledge_answer;
+pub(crate) mod structured_answer;
 pub(crate) mod local;
 pub(crate) mod model_limits;
 pub(crate) mod models;

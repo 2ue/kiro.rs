@@ -28,9 +28,13 @@ pub(crate) mod compat {
         ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
     };
     pub(crate) use super::claude::response_shape::{
-        fill_message_body, normalize_sse_framing, normalize_stream_usage_with,
+        StreamUsageState, close_incomplete_stream, fill_message_body, normalize_sse_framing,
+        apply_stop_sequences, normalize_stream_usage_with, request_stop_sequences,
+        strip_antml_namespace,
         request_wants_thinking, strip_unrequested_thinking, substitute_thinking_signatures,
     };
+    pub(crate) use super::claude::structured_answer::answer as structured_answer;
+    pub(crate) use super::claude::canned::{json_message as canned_json_message, sse_message as canned_sse_message};
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
     pub(crate) use super::claude::server_tools::usage_for as server_tool_usage;
     pub(crate) use super::claude::signature::ThinkingSignatureState;

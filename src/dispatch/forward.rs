@@ -697,6 +697,15 @@ impl DispatchManager {
                     crate::platform::registry::compat::IdentityStreamScrubber::new(),
                 ))
             });
+            let strip_antml = pool.overrides.strip_antml_namespace == Some(true);
+            let stop_sequences =
+                crate::platform::registry::compat::request_stop_sequences(&route.raw_body);
+            let usage_tally = std::sync::Arc::new(std::sync::Mutex::new(
+                crate::platform::registry::compat::StreamUsageState::with_compat(
+                    strip_antml,
+                    stop_sequences.clone(),
+                ),
+            ));
             let stream = futures::stream::unfold(
                 (
                     Some(body_stream),
@@ -719,6 +728,7 @@ impl DispatchManager {
                     mut signature_state,
                 )| {
                     let identity_scrubber = identity_scrubber.clone();
+                    let usage_tally = usage_tally.clone();
                     let projection_context = projection_context.clone();
                     let usage_capture = usage_capture.clone();
                     let latency_trace = latency_trace.clone();
@@ -752,10 +762,14 @@ impl DispatchManager {
                                     .as_ref()
                                     .map(|cell| cell.lock().expect("identity scrubber"));
                                 prefix_chunk =
-                                    crate::platform::registry::compat::normalize_stream_usage_with(
-                                        &prefix_chunk,
-                                        guard.as_deref_mut(),
-                                    );
+                                    {
+                                        let mut tally = usage_tally.lock().expect("usage tally");
+                                        crate::platform::registry::compat::normalize_stream_usage_with(
+                                            &prefix_chunk,
+                                            guard.as_deref_mut(),
+                                            &mut tally,
+                                        )
+                                    };
                             }
                             if prefix_chunk.len() != original_prefix_len {
                                 prefix_facts.byte_len = prefix_facts
@@ -812,10 +826,14 @@ impl DispatchManager {
                                     let mut guard = identity_scrubber
                                         .as_ref()
                                         .map(|cell| cell.lock().expect("identity scrubber"));
-                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage_with(
-                                        &projected.bytes,
-                                        guard.as_deref_mut(),
-                                    );
+                                    let rewritten = {
+                                        let mut tally = usage_tally.lock().expect("usage tally");
+                                        crate::platform::registry::compat::normalize_stream_usage_with(
+                                            &projected.bytes,
+                                            guard.as_deref_mut(),
+                                            &mut tally,
+                                        )
+                                    };
                                     if rewritten != projected.bytes {
                                         projected.bytes = rewritten;
                                         projected.events = reparse_stream_batch(&projected.bytes);
@@ -896,10 +914,15 @@ impl DispatchManager {
                                                     let mut guard = identity_scrubber
                                                         .as_ref()
                                                         .map(|cell| cell.lock().expect("identity scrubber"));
-                                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage_with(
-                                                        &projected.bytes,
-                                                        guard.as_deref_mut(),
-                                                    );
+                                                    let rewritten = {
+                                                        let mut tally =
+                                                            usage_tally.lock().expect("usage tally");
+                                                        crate::platform::registry::compat::normalize_stream_usage_with(
+                                                            &projected.bytes,
+                                                            guard.as_deref_mut(),
+                                                            &mut tally,
+                                                        )
+                                                    };
                                                     if rewritten != projected.bytes {
                                                         projected.bytes = rewritten;
                                                         projected.events =
@@ -1036,6 +1059,22 @@ impl DispatchManager {
                                                 );
                                                 tail.events.push(crate::dispatch::sse::parse(Bytes::from(event.clone())));
                                                 tail.bytes.extend(event);
+                                            }
+                                            if fill_message_shape {
+                                                let closed = {
+                                                    let mut tally =
+                                                        usage_tally.lock().expect("usage tally");
+                                                    crate::platform::registry::compat::close_incomplete_stream(
+                                                        &mut tally,
+                                                    )
+                                                };
+                                                for event in closed {
+                                                    let bytes = Bytes::from(event);
+                                                    tail.events.push(crate::dispatch::sse::parse(
+                                                        bytes.clone(),
+                                                    ));
+                                                    tail.bytes.extend(bytes);
+                                                }
                                             }
                                             body_stream.take();
                                             if !tail.bytes.is_empty() {
@@ -1375,6 +1414,21 @@ impl DispatchManager {
                 crate::platform::registry::compat::strip_unrequested_thinking(downstream_body)
             } else {
                 downstream_body
+            };
+            let downstream_body = if pool.overrides.strip_antml_namespace == Some(true) {
+                crate::platform::registry::compat::strip_antml_namespace(downstream_body)
+            } else {
+                downstream_body
+            };
+            let requested_stops =
+                crate::platform::registry::compat::request_stop_sequences(&route.raw_body);
+            let downstream_body = if requested_stops.is_empty() {
+                downstream_body
+            } else {
+                crate::platform::registry::compat::apply_stop_sequences(
+                    downstream_body,
+                    &requested_stops,
+                )
             };
             let downstream_body = if pool.overrides.identity_guard.unwrap_or(false) {
                 crate::platform::registry::compat::scrub_identity(downstream_body)

@@ -281,6 +281,11 @@ pub struct AccountOverrides {
     /// 正文、代码和引用不受影响。不开这个开关的账号，文本原样透传。
     #[serde(default)]
     pub identity_guard: Option<bool>,
+    /// 可见文本里带 `antml:` 命名空间时，按官方网关的做法去掉前缀。
+    /// 官方不下发这个命名空间，原样吐出会暴露成代理通道。不开这个开关的账号，
+    /// 文本原样透传。
+    #[serde(default)]
+    pub strip_antml_namespace: Option<bool>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {

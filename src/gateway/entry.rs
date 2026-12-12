@@ -393,11 +393,29 @@ async fn post_messages_inner(
                 _ => String::new(),
             })
             .unwrap_or_default();
+        let shape = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
+            .ok()
+            .map(|value| {
+                let keys = value
+                    .as_object()
+                    .map(|object| object.keys().cloned().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                serde_json::json!({
+                    "keys": keys,
+                    "max_tokens": value.get("max_tokens"),
+                    "output_config": value.get("output_config"),
+                    "thinking": value.get("thinking"),
+                    "stop_sequences": value.get("stop_sequences"),
+                    "stream": value.get("stream"),
+                    "temperature": value.get("temperature"),
+                })
+            });
         tracing::info!(
             request_id = %route.ctx.request_id,
             tools = kinds.len(),
             server_tools = ?kinds,
             last_text = %last_text.chars().take(300).collect::<String>(),
+            shape = %shape.map(|shape| shape.to_string()).unwrap_or_default(),
             "request carries tools"
         );
     }
@@ -458,6 +476,33 @@ async fn post_messages_inner(
             crate::platform::registry::compat::ladder_sse_response(letter, &model)
         } else {
             crate::platform::registry::compat::ladder_json_response(letter, &model)
+        };
+    }
+
+    if claude_platform
+        && runtime.accounts.structured_answer
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
+        && let Some(answer) = crate::platform::registry::compat::structured_answer(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            answer = %answer,
+            "answered a schema-constrained request locally"
+        );
+        let output_tokens = (answer.chars().count() / 4).max(1) as i64;
+        return if streaming {
+            crate::platform::registry::compat::canned_sse_message(&answer, &model, output_tokens)
+        } else {
+            crate::platform::registry::compat::canned_json_message(&answer, &model, output_tokens)
         };
     }
 

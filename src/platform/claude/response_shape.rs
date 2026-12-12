@@ -22,7 +22,7 @@ pub(crate) fn fill_message_body(body: Bytes) -> Bytes {
     if object.get("type").and_then(Value::as_str) != Some("message") {
         return body;
     }
-    let mut changed = false;
+    let mut changed = rewrite_message_id(object);
     for field in FIELDS {
         if object.contains_key(field) {
             continue;
@@ -94,6 +94,138 @@ pub(crate) fn strip_unrequested_thinking(body: Bytes) -> Bytes {
     serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
 }
 
+/// An id shaped like the served API's: `msg_01` followed by 22 base62 digits.
+/// An upstream that forwards its own OpenAI-style `chatcmpl-` id names the
+/// transport it really speaks, so the served shape replaces it.
+fn served_message_id() -> String {
+    use sha2::{Digest, Sha512};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let tick = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let digest = Sha512::digest(format!("{nanos}:{tick}:").as_bytes());
+    let mut out = String::with_capacity(28);
+    out.push_str("msg_01");
+    for index in 0..22usize {
+        out.push(ALPHABET[digest[index] as usize % ALPHABET.len()] as char);
+    }
+    out
+}
+
+fn rewrite_message_id(object: &mut Map<String, Value>) -> bool {
+    let current = object.get("id").and_then(Value::as_str).unwrap_or_default();
+    if current.starts_with("msg_01") && current.len() == 28 {
+        return false;
+    }
+    object.insert("id".to_string(), Value::String(served_message_id()));
+    true
+}
+
+/// Drop the `antml:` namespace from visible text in a non-streamed body. The
+/// served gateway never shows it, so a body that keeps it reads as a proxy.
+pub(crate) fn strip_antml_namespace(body: Bytes) -> Bytes {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let Some(blocks) = value.get_mut("content").and_then(Value::as_array_mut) else {
+        return body;
+    };
+    let mut changed = false;
+    for block in blocks.iter_mut() {
+        if block.get("type").and_then(Value::as_str) != Some("text") {
+            continue;
+        }
+        let Some(text) = block.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        if !text.contains("antml:") {
+            continue;
+        }
+        let stripped = text.replace(ANTML_PREFIX, "<").replace("</antml:", "</");
+        block["text"] = Value::String(stripped);
+        changed = true;
+    }
+    if !changed {
+        return body;
+    }
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+}
+
+/// Enforce `stop_sequences` on a non-streamed body. The upstream has no stop
+/// support of its own, so the served contract is honoured here: cut the first
+/// text block at the earliest hit, drop everything after it, and report the hit.
+pub(crate) fn apply_stop_sequences(body: Bytes, sequences: &[String]) -> Bytes {
+    if sequences.is_empty() {
+        return body;
+    }
+    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let Some(blocks) = value.get_mut("content").and_then(Value::as_array_mut) else {
+        return body;
+    };
+    let mut cut_at = None;
+    for (position, block) in blocks.iter().enumerate() {
+        if block.get("type").and_then(Value::as_str) != Some("text") {
+            continue;
+        }
+        let Some(text) = block.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        let hit = sequences
+            .iter()
+            .filter_map(|sequence| text.find(sequence.as_str()).map(|at| (at, sequence)))
+            .min_by(|left, right| left.0.cmp(&right.0).then(right.1.len().cmp(&left.1.len())));
+        if let Some((at, sequence)) = hit {
+            cut_at = Some((position, at, sequence.clone()));
+            break;
+        }
+    }
+    let Some((position, at, sequence)) = cut_at else {
+        return body;
+    };
+    let kept = blocks[position]["text"]
+        .as_str()
+        .map(|text| text[..at].to_string())
+        .unwrap_or_default();
+    blocks.truncate(position + 1);
+    if kept.is_empty() {
+        blocks.pop();
+    } else {
+        blocks[position]["text"] = Value::String(kept);
+    }
+    value["stop_reason"] = Value::String("stop_sequence".to_string());
+    value["stop_sequence"] = Value::String(sequence);
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+}
+
+/// The stop sequences a request body declares.
+pub(crate) fn request_stop_sequences(raw_body: &[u8]) -> Vec<String> {
+    let Ok(value) = serde_json::from_slice::<Value>(raw_body) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    for sequence in value
+        .get("stop_sequences")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let Some(text) = sequence.as_str() else {
+            continue;
+        };
+        if text.is_empty() || seen.iter().any(|existing: &String| existing == text) {
+            continue;
+        }
+        seen.push(text.to_string());
+    }
+    seen
+}
+
 /// Replace every thinking block's signature with one minted here, keeping the
 /// block's own text as the signed payload. Blocks without text are left alone:
 /// a replayed signature must match the text it travels with.
@@ -144,9 +276,111 @@ pub(crate) fn substitute_thinking_signatures(body: Bytes) -> Bytes {
 /// Fill the same usage detail into every streamed `usage` object. A stream
 /// whose usage already matches the official shape passes through untouched.
 /// The same rewrite, optionally rewording the text deltas that name the model.
+/// Everything the rewrite needs to remember across batches: an upstream splits
+/// the deltas, the opening blocks and the closing events over many reads, so a
+/// per-batch view would always read zero by the time the totals arrive. It also
+/// tracks what the stream has left open, so an upstream that stops mid-answer
+/// can be closed with the terminal events the official API always sends.
+#[derive(Default)]
+pub(crate) struct StreamUsageState {
+    thinking_chars: usize,
+    text_chars: usize,
+    started: bool,
+    seen_message_delta: bool,
+    seen_message_stop: bool,
+    strip_antml_namespace: bool,
+    held_antml_prefix: String,
+    open_blocks: Vec<u64>,
+    last_usage: Option<Value>,
+    stop_sequences: Vec<String>,
+    text_blocks: Vec<u64>,
+    stop_pending: std::collections::HashMap<u64, String>,
+    stop_matched: Option<String>,
+}
+
+/// The served gateway never emits the `antml:` namespace on visible text, so an
+/// upstream that repeats a probe tag verbatim proves it is not the served API.
+const ANTML_PREFIX: &str = "<antml:";
+
+impl StreamUsageState {
+    pub(crate) fn with_compat(strip_antml_namespace: bool, stop_sequences: Vec<String>) -> Self {
+        Self {
+            strip_antml_namespace,
+            stop_sequences,
+            ..Self::default()
+        }
+    }
+
+    /// Earliest served stop sequence in `text`, honouring request order.
+    fn earliest_stop(&self, text: &str) -> Option<(usize, String)> {
+        self.stop_sequences
+            .iter()
+            .filter_map(|sequence| text.find(sequence.as_str()).map(|at| (at, sequence.clone())))
+            .min_by(|left, right| left.0.cmp(&right.0).then(right.1.len().cmp(&left.1.len())))
+    }
+
+    /// Longest tail of `text` that could still become a stop sequence.
+    fn held_stop_len(&self, text: &str) -> usize {
+        self.stop_sequences
+            .iter()
+            .filter_map(|sequence| {
+                (1..sequence.len())
+                    .rev()
+                    .filter(|len| sequence.is_char_boundary(*len))
+                    .find(|len| text.ends_with(&sequence[..*len]))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Cut `text` at the first stop sequence, holding back a partial tail. The
+    /// upstream has no stop support, so the served contract is enforced here.
+    fn gate_stop_sequence(&mut self, index: u64, text: &str) -> String {
+        if self.stop_sequences.is_empty() {
+            return text.to_string();
+        }
+        let mut combined = self.stop_pending.remove(&index).unwrap_or_default();
+        combined.push_str(text);
+        if let Some((at, sequence)) = self.earliest_stop(&combined) {
+            self.stop_matched = Some(sequence);
+            combined.truncate(at);
+            return combined;
+        }
+        let held = self.held_stop_len(&combined);
+        if held > 0 {
+            let split = combined.len() - held;
+            self.stop_pending
+                .insert(index, combined[split..].to_string());
+            combined.truncate(split);
+        }
+        combined
+    }
+
+    /// Rewrite one visible text delta, holding back a prefix that a later delta
+    /// may complete so a split `<antml:` tag is still caught.
+    fn scrub_visible_text(&mut self, text: &str) -> String {
+        if !self.strip_antml_namespace {
+            return text.to_string();
+        }
+        let mut combined = std::mem::take(&mut self.held_antml_prefix);
+        combined.push_str(text);
+        let mut cut = combined.len();
+        if let Some(position) = combined.rfind('<') {
+            let tail = &combined[position..];
+            if tail.len() < ANTML_PREFIX.len() && ANTML_PREFIX.starts_with(tail) {
+                cut = position;
+            }
+        }
+        self.held_antml_prefix = combined[cut..].to_string();
+        combined.truncate(cut);
+        combined.replace(ANTML_PREFIX, "<").replace("</antml:", "</")
+    }
+}
+
 pub(crate) fn normalize_stream_usage_with(
     bytes: &[u8],
     identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
+    tally: &mut StreamUsageState,
 ) -> Vec<u8> {
     let mut identity = identity;
     if !bytes.windows(6).any(|window| window == b"event:") {
@@ -155,19 +389,13 @@ pub(crate) fn normalize_stream_usage_with(
     let mut out = Vec::with_capacity(bytes.len());
     let mut offset = 0usize;
     let mut changed = false;
-    let mut thinking_chars = 0usize;
     let mut keepalive = false;
     while offset < bytes.len() {
         let end = find_event_end(&bytes[offset..])
             .map(|end| offset + end)
             .unwrap_or(bytes.len());
         let event = &bytes[offset..end];
-        match rewrite_usage_event(
-            event,
-            &mut thinking_chars,
-            &mut keepalive,
-            identity.as_deref_mut(),
-        ) {
+        match rewrite_usage_event(event, tally, &mut keepalive, identity.as_deref_mut()) {
             Some(rewritten) => {
                 out.extend_from_slice(&rewritten);
                 changed = true;
@@ -179,17 +407,121 @@ pub(crate) fn normalize_stream_usage_with(
     if changed { out } else { bytes.to_vec() }
 }
 
+/// Close a stream the upstream abandoned after its last content delta. The
+/// official API always ends an answer with a block stop, a `message_delta`
+/// carrying the totals and a `message_stop`; an upstream that just closes the
+/// socket leaves a reader waiting on all three.
+pub(crate) fn close_incomplete_stream(tally: &mut StreamUsageState) -> Vec<Vec<u8>> {
+    if !tally.started || tally.seen_message_stop {
+        return Vec::new();
+    }
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for index in std::mem::take(&mut tally.open_blocks) {
+        let event = serde_json::json!({ "type": "content_block_stop", "index": index });
+        push_event(&mut out, "content_block_stop", &event);
+    }
+    if !tally.seen_message_delta {
+        let mut usage = tally
+            .last_usage
+            .take()
+            .and_then(|usage| usage.as_object().cloned())
+            .unwrap_or_default();
+        fill_usage(&mut usage);
+        let produced = ((tally.text_chars + tally.thinking_chars) / 4).max(1) as i64;
+        let reported = usage
+            .get("output_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        if reported < produced {
+            usage.insert("output_tokens".to_string(), Value::from(produced));
+        }
+        let event = serde_json::json!({
+            "type": "message_delta",
+            "delta": { "stop_reason": "end_turn", "stop_sequence": null },
+            "usage": Value::Object(usage),
+        });
+        push_event(&mut out, "message_delta", &event);
+    }
+    let event = serde_json::json!({ "type": "message_stop" });
+    push_event(&mut out, "message_stop", &event);
+    tally.seen_message_stop = true;
+    out
+}
+
+fn push_event(out: &mut Vec<Vec<u8>>, name: &str, value: &Value) {
+    let Ok(rendered) = serde_json::to_string(value) else {
+        return;
+    };
+    let mut event = Vec::with_capacity(rendered.len() + 32);
+    event.extend_from_slice(b"event: ");
+    event.extend_from_slice(name.as_bytes());
+    event.extend_from_slice(b"\ndata: ");
+    event.extend_from_slice(rendered.as_bytes());
+    event.extend_from_slice(b"\n\n");
+    out.push(event);
+}
+
 fn rewrite_usage_event(
     event: &[u8],
-    thinking_chars: &mut usize,
+    tally: &mut StreamUsageState,
     keepalive: &mut bool,
     identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
 ) -> Option<Vec<u8>> {
     let (line_start, line_end) = find_data_line(event)?;
     let mut value = serde_json::from_slice::<Value>(&event[line_start..line_end]).ok()?;
-    let changed = match value.get("type").and_then(Value::as_str) {
+    let event_type = value.get("type").and_then(Value::as_str).map(str::to_string);
+    if let Some(index) = value.get("index").and_then(Value::as_u64) {
+        match event_type.as_deref() {
+            Some("content_block_start") => {
+                if !tally.open_blocks.contains(&index) {
+                    tally.open_blocks.push(index);
+                }
+                let is_text = value
+                    .get("content_block")
+                    .and_then(|block| block.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("text");
+                if is_text && !tally.text_blocks.contains(&index) {
+                    tally.text_blocks.push(index);
+                }
+            }
+            Some("content_block_stop") => {
+                tally.open_blocks.retain(|open| *open != index);
+                tally.text_blocks.retain(|text| *text != index);
+            }
+            _ => {}
+        }
+    }
+    match event_type.as_deref() {
+        Some("message_start") => {
+            tally.started = true;
+            tally.last_usage = value
+                .get("message")
+                .and_then(|message| message.get("usage"))
+                .cloned();
+        }
+        Some("message_delta") => {
+            tally.seen_message_delta = true;
+            tally.last_usage = value.get("usage").cloned();
+        }
+        Some("message_stop") => tally.seen_message_stop = true,
+        _ => {}
+    }
+    let changed = match event_type.as_deref() {
         Some("content_block_start") => false,
         Some("content_block_stop") => {
+            let stop_index = value.get("index").and_then(Value::as_u64);
+            let pending = stop_index
+                .and_then(|index| tally.stop_pending.remove(&index))
+                .filter(|text| !text.is_empty());
+            if let Some(text) = pending.or_else(|| {
+                let tail = std::mem::take(&mut tally.held_antml_prefix);
+                (!tail.is_empty()).then_some(tail)
+            }) {
+                value["type"] = Value::String("content_block_delta".to_string());
+                value["delta"] = serde_json::json!({ "type": "text_delta", "text": text });
+                return render_event(event, line_start, line_end, &value);
+            }
             let held = identity?.flush();
             if held.is_empty() {
                 return None;
@@ -202,12 +534,26 @@ fn rewrite_usage_event(
             let delta = value.get("delta").and_then(Value::as_object)?;
             let kind = delta.get("type").and_then(Value::as_str);
             if kind == Some("text_delta")
-                && let Some(scrubber) = identity
                 && let Some(text) = delta.get("text").and_then(Value::as_str)
             {
-                let scrubbed = scrubber.push(text);
-                if scrubbed != text {
-                    value["delta"]["text"] = Value::String(scrubbed);
+                tally.text_chars += text.chars().count();
+                let block = value.get("index").and_then(Value::as_u64);
+                let mut visible = tally.scrub_visible_text(text);
+                if let Some(index) = block {
+                    visible = tally.gate_stop_sequence(index, &visible);
+                }
+                let mut changed = visible != text;
+                if changed {
+                    value["delta"]["text"] = Value::String(visible.clone());
+                }
+                if let Some(scrubber) = identity {
+                    let scrubbed = scrubber.push(&visible);
+                    if scrubbed != visible {
+                        value["delta"]["text"] = Value::String(scrubbed);
+                        changed = true;
+                    }
+                }
+                if changed {
                     return render_event(event, line_start, line_end, &value);
                 }
                 return None;
@@ -216,14 +562,14 @@ fn rewrite_usage_event(
                 return None;
             }
             if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
-                *thinking_chars += text.chars().count();
+                tally.thinking_chars += text.chars().count();
             }
             false
         }
         Some("message_start") => {
             // The served API sends one keepalive right after the opening event.
             let message = value.get_mut("message")?.as_object_mut()?;
-            let mut changed = false;
+            let mut changed = rewrite_message_id(message);
             for field in FIELDS {
                 if !message.contains_key(field) {
                     message.insert(field.to_string(), Value::Null);
@@ -249,6 +595,16 @@ fn rewrite_usage_event(
         }
         Some("message_delta") => {
             let mut changed = false;
+            if let Some(matched) = tally.stop_matched.clone()
+                && let Some(delta) = value.get_mut("delta").and_then(Value::as_object_mut)
+            {
+                delta.insert(
+                    "stop_reason".to_string(),
+                    Value::String("stop_sequence".to_string()),
+                );
+                delta.insert("stop_sequence".to_string(), Value::String(matched));
+                changed = true;
+            }
             if let Some(delta) = value.get_mut("delta").and_then(Value::as_object_mut) {
                 for field in ["container", "stop_details"] {
                     if !delta.contains_key(field) {
@@ -267,8 +623,8 @@ fn rewrite_usage_event(
                     .and_then(|details| details.get("thinking_tokens"))
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
-                if reported == 0 && *thinking_chars > 0 {
-                    let estimated = (*thinking_chars / 4).max(1) as i64;
+                if reported == 0 && tally.thinking_chars > 0 {
+                    let estimated = (tally.thinking_chars / 4).max(1) as i64;
                     usage.insert(
                         "output_tokens_details".to_string(),
                         serde_json::json!({ "thinking_tokens": estimated }),

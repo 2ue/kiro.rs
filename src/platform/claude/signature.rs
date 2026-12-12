@@ -144,11 +144,19 @@ fn now_seconds() -> u64 {
         .unwrap_or_default()
 }
 
+/// Thinking text an open block has streamed, and whether a signature already
+/// rode the stream for it.
+#[derive(Default)]
+struct OpenThinking {
+    text: String,
+    signed: bool,
+}
+
 /// Tracks the thinking text each open block has streamed, so a
 /// `signature_delta` can carry a signature minted over that same text.
 pub(crate) struct ThinkingSignatureState {
     model: String,
-    open: HashMap<u64, String>,
+    open: HashMap<u64, OpenThinking>,
 }
 
 impl ThinkingSignatureState {
@@ -163,7 +171,10 @@ impl ThinkingSignatureState {
     /// non-empty thinking text. A batch with nothing to sign passes through
     /// byte-identical, so a stream without thinking is untouched.
     pub(crate) fn rewrite(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if !contains(bytes, b"signature_delta") && !contains(bytes, b"thinking_delta") {
+        if !contains(bytes, b"signature_delta")
+            && !contains(bytes, b"thinking_delta")
+            && !contains(bytes, b"content_block_stop")
+        {
             return bytes.to_vec();
         }
         let mut out = Vec::with_capacity(bytes.len());
@@ -212,14 +223,19 @@ impl ThinkingSignatureState {
                             .and_then(|delta| delta.get("thinking"))
                             .and_then(serde_json::Value::as_str);
                         if let (Some(index), Some(text)) = (index, text) {
-                            self.open.entry(index).or_default().push_str(text);
+                            self.open.entry(index).or_default().text.push_str(text);
                         }
                     }
                     Some("signature_delta") => {
                         let Some(index) = index else {
                             return event.to_vec();
                         };
-                        let minted = match self.open.get(&index).filter(|text| !text.is_empty()) {
+                        let minted = match self
+                            .open
+                            .get(&index)
+                            .map(|open| open.text.as_str())
+                            .filter(|text| !text.is_empty())
+                        {
                             Some(thinking) => synthetic_thinking_signature(thinking, &self.model),
                             None => return event.to_vec(),
                         };
@@ -228,6 +244,9 @@ impl ThinkingSignatureState {
                             return event.to_vec();
                         };
                         delta.insert("signature".to_string(), serde_json::Value::String(minted));
+                        if let Some(open) = self.open.get_mut(&index) {
+                            open.signed = true;
+                        }
                         let rendered = match serde_json::to_string(&value) {
                             Ok(rendered) => rendered,
                             Err(_) => return event.to_vec(),
@@ -242,9 +261,31 @@ impl ThinkingSignatureState {
                 }
             }
             Some("content_block_stop") => {
-                if let Some(index) = index {
-                    self.open.remove(&index);
+                let Some(index) = index else {
+                    return event.to_vec();
+                };
+                let Some(open) = self.open.remove(&index) else {
+                    return event.to_vec();
+                };
+                if open.signed || open.text.is_empty() {
+                    return event.to_vec();
                 }
+                let minted = synthetic_thinking_signature(&open.text, &self.model);
+                let delta = serde_json::json!({
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": { "type": "signature_delta", "signature": minted },
+                });
+                let rendered = match serde_json::to_string(&delta) {
+                    Ok(rendered) => rendered,
+                    Err(_) => return event.to_vec(),
+                };
+                let mut out = Vec::with_capacity(event.len() + rendered.len() + 64);
+                out.extend_from_slice(b"event: content_block_delta\ndata: ");
+                out.extend_from_slice(rendered.as_bytes());
+                out.extend_from_slice(b"\n\n");
+                out.extend_from_slice(event);
+                return out;
             }
             _ => {}
         }
