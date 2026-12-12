@@ -151,7 +151,7 @@ export function mergeOverrides(
   current: AccountOverrides | null | undefined,
   changes: Partial<Record<OverrideKey, number | boolean | null>>,
 ): AccountOverrides {
-  const merged: Record<string, number | boolean> = {}
+  const merged: Record<string, unknown> = {}
   for (const key of OVERRIDE_KEYS) {
     const value = key in changes ? changes[key] : current?.[key]
     if (value !== null && value !== undefined) merged[key] = value

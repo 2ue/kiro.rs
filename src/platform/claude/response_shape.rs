@@ -30,8 +30,28 @@ pub(crate) fn fill_message_body(body: Bytes) -> Bytes {
         object.insert(field.to_string(), Value::Null);
         changed = true;
     }
+    let thinking_tokens = object
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|blocks| thinking_tokens_for_blocks(blocks))
+        .unwrap_or(0);
     if let Some(usage) = object.get_mut("usage").and_then(Value::as_object_mut) {
         changed |= fill_usage(usage);
+        if thinking_tokens > 0
+            && usage
+                .get("output_tokens_details")
+                .and_then(Value::as_object)
+                .and_then(|details| details.get("thinking_tokens"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                == 0
+        {
+            usage.insert(
+                "output_tokens_details".to_string(),
+                serde_json::json!({ "thinking_tokens": thinking_tokens }),
+            );
+            changed = true;
+        }
     }
     if !changed {
         return body;
@@ -165,6 +185,22 @@ fn find_data_line(event: &[u8]) -> Option<(usize, usize)> {
         at = line_end + 1;
     }
     None
+}
+
+/// Rough token count of the thinking text, so a body that reports zero
+/// thinking tokens while carrying thinking blocks adds up.
+fn thinking_tokens_for_blocks(blocks: &[Value]) -> i64 {
+    let bytes: usize = blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("thinking"))
+        .filter_map(|block| block.get("thinking").and_then(Value::as_str))
+        .map(str::len)
+        .sum();
+    if bytes == 0 {
+        0
+    } else {
+        (bytes / 4).max(1) as i64
+    }
 }
 
 fn fill_usage(usage: &mut Map<String, Value>) -> bool {
