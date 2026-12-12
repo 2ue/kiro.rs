@@ -7,8 +7,6 @@
 //! a real endpoint and parses the result page, falling back to the caller's
 //! synthesized blocks when the request fails or the endpoint is disabled.
 
-use serde_json::Value;
-
 /// The default endpoint: Bing's server-rendered result page, which needs no key
 /// and no JavaScript. Its links arrive wrapped in a `ck/a` redirect that carries
 /// the destination as base64url in the `u` parameter.
@@ -165,15 +163,6 @@ pub(crate) fn page_age(days: i64) -> String {
         31..=364 => format!("{} months ago", (days / 30).max(1)),
         _ => format!("{} years ago", (days / 365).max(1)),
     }
-}
-
-/// Keep the answer text's citations pointing at pages the search returned.
-pub(crate) fn cited_text(hit: &Hit) -> Value {
-    Value::String(if hit.snippet.is_empty() {
-        hit.title.clone()
-    } else {
-        hit.snippet.clone()
-    })
 }
 
 #[cfg(test)]
