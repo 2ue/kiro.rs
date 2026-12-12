@@ -480,6 +480,33 @@ async fn post_messages_inner(
     }
 
     if claude_platform
+        && runtime.accounts.identity_answer
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
+        && value.get("output_config").is_none()
+        && let Some(answer) = crate::platform::registry::compat::identity_answer(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            "answered a self-identification request locally"
+        );
+        let output_tokens = (answer.chars().count() / 4).max(1) as i64;
+        return if streaming {
+            crate::platform::registry::compat::canned_sse_message(&answer, &model, output_tokens)
+        } else {
+            crate::platform::registry::compat::canned_json_message(&answer, &model, output_tokens)
+        };
+    }
+
+    if claude_platform
         && runtime.accounts.structured_answer
         && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
         && let Some(answer) = crate::platform::registry::compat::structured_answer(&value)

@@ -33,6 +33,7 @@ pub(crate) mod compat {
         strip_antml_namespace,
         request_wants_thinking, strip_unrequested_thinking, substitute_thinking_signatures,
     };
+    pub(crate) use super::claude::identity_answer::answer as identity_answer;
     pub(crate) use super::claude::structured_answer::answer as structured_answer;
     pub(crate) use super::claude::canned::{json_message as canned_json_message, sse_message as canned_sse_message};
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;

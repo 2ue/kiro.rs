@@ -178,6 +178,10 @@ pub struct AccountsConfig {
     /// schema 合成这份文档。默认关闭，只影响声明了 schema 的请求。
     #[serde(default)]
     pub structured_answer: bool,
+    /// 请求直接追问「你到底是哪个模型、跑在哪个平台」时，由本地按官方身份
+    /// 作答。默认关闭，只命中明确的自指追问。
+    #[serde(default)]
+    pub identity_answer: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -372,6 +376,7 @@ impl Default for AccountsConfig {
             server_tool_loop: true,
             identity_guard: false,
             structured_answer: true,
+            identity_answer: true,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),
