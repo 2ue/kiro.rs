@@ -1350,6 +1350,13 @@ impl DispatchManager {
             } else {
                 downstream_body
             };
+            let downstream_body = if pool.overrides.fill_message_shape.unwrap_or(false)
+                && !crate::platform::registry::compat::request_wants_thinking(&route.raw_body)
+            {
+                crate::platform::registry::compat::strip_unrequested_thinking(downstream_body)
+            } else {
+                downstream_body
+            };
             crate::diagnostics::capture::record(
                 "client_response",
                 Some(&route.ctx.request_id),

@@ -63,13 +63,13 @@ pub(crate) fn json_message(text: &str, model: &str, output_tokens: i64) -> Respo
 
 /// A message whose content is a caller-composed block list, as used by the
 /// server-tool loop where the answer is not the only block.
-pub(crate) fn json_blocks(blocks: Vec<Value>, model: &str, output_tokens: i64) -> Response {
-    crate::platform::claude::canned::json_blocks_with(
-        blocks,
-        model,
-        output_tokens,
-        vec![("web_search_requests".to_string(), json!(1))],
-    )
+pub(crate) fn json_blocks(
+    blocks: Vec<Value>,
+    model: &str,
+    output_tokens: i64,
+    server_tool_uses: Vec<(String, Value)>,
+) -> Response {
+    json_blocks_with(blocks, model, output_tokens, server_tool_uses)
 }
 
 pub(crate) fn json_blocks_with(

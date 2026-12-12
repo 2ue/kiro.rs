@@ -59,6 +59,41 @@ pub(crate) fn fill_message_body(body: Bytes) -> Bytes {
     serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
 }
 
+/// Whether the request asked the model to reason before answering.
+pub(crate) fn request_wants_thinking(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    value
+        .get("thinking")
+        .and_then(|thinking| thinking.get("type"))
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind == "enabled")
+}
+
+/// Drop the thinking blocks a caller never asked for.
+///
+/// The converged upstream reasons on its own and returns the reasoning even when
+/// the request carries no `thinking` field, while the served API answers such a
+/// request with the visible answer alone.
+pub(crate) fn strip_unrequested_thinking(body: Bytes) -> Bytes {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let Some(blocks) = value.get_mut("content").and_then(Value::as_array_mut) else {
+        return body;
+    };
+    let before = blocks.len();
+    blocks.retain(|block| block.get("type").and_then(Value::as_str) != Some("thinking"));
+    if blocks.len() == before {
+        return body;
+    }
+    if blocks.is_empty() {
+        blocks.push(serde_json::json!({"type": "text", "text": ""}));
+    }
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+}
+
 /// Replace every thinking block's signature with one minted here, keeping the
 /// block's own text as the signed payload. Blocks without text are left alone:
 /// a replayed signature must match the text it travels with.
@@ -109,18 +144,20 @@ pub(crate) fn substitute_thinking_signatures(body: Bytes) -> Bytes {
 /// Fill the same usage detail into every streamed `usage` object. A stream
 /// whose usage already matches the official shape passes through untouched.
 pub(crate) fn normalize_stream_usage(bytes: &[u8]) -> Vec<u8> {
-    if !bytes.windows(5).any(|window| window == b"usage") {
+    if !bytes.windows(6).any(|window| window == b"event:") {
         return bytes.to_vec();
     }
     let mut out = Vec::with_capacity(bytes.len());
     let mut offset = 0usize;
     let mut changed = false;
+    let mut thinking_chars = 0usize;
+    let mut keepalive = false;
     while offset < bytes.len() {
         let end = find_event_end(&bytes[offset..])
             .map(|end| offset + end)
             .unwrap_or(bytes.len());
         let event = &bytes[offset..end];
-        match rewrite_usage_event(event) {
+        match rewrite_usage_event(event, &mut thinking_chars, &mut keepalive) {
             Some(rewritten) => {
                 out.extend_from_slice(&rewritten);
                 changed = true;
@@ -132,17 +169,91 @@ pub(crate) fn normalize_stream_usage(bytes: &[u8]) -> Vec<u8> {
     if changed { out } else { bytes.to_vec() }
 }
 
-fn rewrite_usage_event(event: &[u8]) -> Option<Vec<u8>> {
+fn rewrite_usage_event(
+    event: &[u8],
+    thinking_chars: &mut usize,
+    keepalive: &mut bool,
+) -> Option<Vec<u8>> {
     let (line_start, line_end) = find_data_line(event)?;
     let mut value = serde_json::from_slice::<Value>(&event[line_start..line_end]).ok()?;
-    let usage = match value.get_mut("usage").and_then(Value::as_object_mut) {
-        Some(usage) => usage,
-        None => value
-            .get_mut("message")
-            .and_then(|message| message.get_mut("usage"))
-            .and_then(Value::as_object_mut)?,
+    let changed = match value.get("type").and_then(Value::as_str) {
+        Some("content_block_start") => false,
+        Some("content_block_delta") => {
+            let Some(delta) = value.get("delta").and_then(Value::as_object) else {
+                return None;
+            };
+            if delta.get("type").and_then(Value::as_str) != Some("thinking_delta") {
+                return None;
+            }
+            if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
+                *thinking_chars += text.chars().count();
+            }
+            false
+        }
+        Some("message_start") => {
+            // The served API sends one keepalive right after the opening event.
+            let message = value.get_mut("message")?.as_object_mut()?;
+            let mut changed = false;
+            for field in FIELDS {
+                if !message.contains_key(field) {
+                    message.insert(field.to_string(), Value::Null);
+                    changed = true;
+                }
+            }
+            *keepalive = true;
+            if let Some(usage) = message.get_mut("usage").and_then(Value::as_object_mut) {
+                changed |= fill_usage(usage);
+                // The served API opens the stream with the one-token placeholder and no
+                // per-event breakdown; the final `message_delta` carries the real totals.
+                for field in ["output_tokens_details", "server_tool_use"] {
+                    if usage.remove(field).is_some() {
+                        changed = true;
+                    }
+                }
+                if usage.get("output_tokens") != Some(&Value::from(1)) {
+                    usage.insert("output_tokens".to_string(), Value::from(1));
+                    changed = true;
+                }
+            }
+            changed
+        }
+        Some("message_delta") => {
+            let mut changed = false;
+            if let Some(delta) = value.get_mut("delta").and_then(Value::as_object_mut) {
+                for field in ["container", "stop_details"] {
+                    if !delta.contains_key(field) {
+                        delta.insert(field.to_string(), Value::Null);
+                        changed = true;
+                    }
+                }
+            }
+            if let Some(usage) = value.get_mut("usage").and_then(Value::as_object_mut) {
+                changed |= fill_usage(usage);
+                // The served API reports how many of the output tokens were reasoning;
+                // an upstream that leaves the count at zero understates the answer.
+                let reported = usage
+                    .get("output_tokens_details")
+                    .and_then(Value::as_object)
+                    .and_then(|details| details.get("thinking_tokens"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                if reported == 0 && *thinking_chars > 0 {
+                    let estimated = (*thinking_chars / 4).max(1) as i64;
+                    usage.insert(
+                        "output_tokens_details".to_string(),
+                        serde_json::json!({ "thinking_tokens": estimated }),
+                    );
+                    changed = true;
+                }
+            }
+            changed
+        }
+        _ => {
+            let usage = value.get_mut("usage").and_then(Value::as_object_mut)?;
+            fill_usage(usage)
+        }
     };
-    if !fill_usage(usage) {
+    if !changed {
         return None;
     }
     let rendered = serde_json::to_string(&value).ok()?;
@@ -150,6 +261,10 @@ fn rewrite_usage_event(event: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&event[..line_start]);
     out.extend_from_slice(rendered.as_bytes());
     out.extend_from_slice(&event[line_end..]);
+    if *keepalive {
+        *keepalive = false;
+        out.extend_from_slice(b"event: ping\ndata: {\"type\":\"ping\"}\n\n");
+    }
     Some(out)
 }
 
@@ -221,6 +336,7 @@ fn fill_usage(usage: &mut Map<String, Value>) -> bool {
     for (field, value) in [
         ("service_tier", Value::String("standard".to_string())),
         ("inference_geo", Value::String("global".to_string())),
+        ("speed", Value::String("standard".to_string())),
     ] {
         match usage.get(field) {
             None => {
@@ -233,6 +349,19 @@ fn fill_usage(usage: &mut Map<String, Value>) -> bool {
             }
             _ => {}
         }
+    }
+    // The served API only carries `server_tool_use` when a server tool ran; a zeroed
+    // counter is something the upstream adds and a shape check reads as noise.
+    let empty_server_tool_use = match usage.get("server_tool_use") {
+        Some(Value::Object(counters)) => counters
+            .values()
+            .all(|count| count.as_i64().unwrap_or(0) == 0),
+        Some(_) => true,
+        None => false,
+    };
+    if empty_server_tool_use {
+        usage.remove("server_tool_use");
+        changed = true;
     }
     if !matches!(usage.get("cache_creation"), Some(Value::Object(_))) {
         let one_hour = usage
@@ -253,13 +382,6 @@ fn fill_usage(usage: &mut Map<String, Value>) -> bool {
                 "ephemeral_1h_input_tokens": one_hour,
                 "ephemeral_5m_input_tokens": five_minute,
             }),
-        );
-        changed = true;
-    }
-    if !matches!(usage.get("server_tool_use"), Some(Value::Object(_))) {
-        usage.insert(
-            "server_tool_use".to_string(),
-            serde_json::json!({ "web_search_requests": 0 }),
         );
         changed = true;
     }
@@ -311,6 +433,7 @@ fn is_known_value(field: &str, value: &str) -> bool {
     match field {
         "service_tier" => matches!(value, "standard" | "priority" | "batch"),
         "inference_geo" => matches!(value, "global" | "us" | "eu"),
+        "speed" => matches!(value, "standard" | "fast"),
         _ => true,
     }
 }
@@ -363,11 +486,11 @@ mod tests {
                     "output_tokens_details": {"thinking_tokens": 2},
                     "service_tier": "standard",
                     "inference_geo": "global",
+                    "speed": "standard",
                     "cache_creation": {
                         "ephemeral_1h_input_tokens": 0,
                         "ephemeral_5m_input_tokens": 0
-                    },
-                    "server_tool_use": {"web_search_requests": 0}
+                    }
                 }
             })
             .to_string(),

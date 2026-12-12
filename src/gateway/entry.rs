@@ -405,7 +405,7 @@ async fn post_messages_inner(
     if claude_platform
         && runtime.accounts.server_tool_loop
         && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
-        && let Some(blocks) = crate::platform::registry::compat::server_tool_blocks(&value)
+        && let Some(blocks) = crate::platform::registry::compat::server_tool_blocks(&value).await
     {
         let model = value
             .get("model")
@@ -422,11 +422,16 @@ async fn post_messages_inner(
             blocks = blocks.len(),
             "ran the server tool loop locally"
         );
-        let blocks = blocks;
+        let server_tool_uses = crate::platform::registry::compat::server_tool_usage(&value);
         return if streaming {
             crate::platform::registry::compat::canned_sse_blocks(blocks, &model, output_tokens)
         } else {
-            crate::platform::registry::compat::canned_json_blocks(blocks, &model, output_tokens)
+            crate::platform::registry::compat::canned_json_blocks(
+                blocks,
+                &model,
+                output_tokens,
+                server_tool_uses,
+            )
         };
     }
 

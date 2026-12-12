@@ -25,10 +25,11 @@ pub(crate) mod compat {
         ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
     };
     pub(crate) use super::claude::response_shape::{
-        fill_message_body, normalize_sse_framing, normalize_stream_usage,
-        substitute_thinking_signatures,
+        fill_message_body, normalize_sse_framing, normalize_stream_usage, request_wants_thinking,
+        strip_unrequested_thinking, substitute_thinking_signatures,
     };
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
+    pub(crate) use super::claude::server_tools::usage_for as server_tool_usage;
     pub(crate) use super::claude::signature::ThinkingSignatureState;
 }
 
