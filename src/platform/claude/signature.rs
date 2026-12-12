@@ -183,7 +183,8 @@ impl ThinkingSignatureState {
         let Some((line_start, line_end)) = find_data_line(event) else {
             return event.to_vec();
         };
-        let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&event[line_start..line_end])
+        let Ok(mut value) =
+            serde_json::from_slice::<serde_json::Value>(&event[line_start..line_end])
         else {
             return event.to_vec();
         };

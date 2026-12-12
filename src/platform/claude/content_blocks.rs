@@ -121,7 +121,11 @@ fn pdf_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
         let body_start = body_start
             + bytes
                 .get(body_start..)
-                .map(|rest| rest.iter().take_while(|b| **b == b'\r' || **b == b'\n').count())
+                .map(|rest| {
+                    rest.iter()
+                        .take_while(|b| **b == b'\r' || **b == b'\n')
+                        .count()
+                })
                 .unwrap_or(0);
         let Some(end) = find(&bytes[body_start..], b"endstream") else {
             break;

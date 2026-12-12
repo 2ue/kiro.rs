@@ -276,7 +276,8 @@ pub struct AccountOverrides {
     #[serde(default)]
     pub degrade_document_blocks: Option<bool>,
     #[serde(default)]
-    pub model_min_max_tokens: Option<Vec<crate::platform::claude::model_limits::ModelMinMaxTokensRule>>,
+    pub model_min_max_tokens:
+        Option<Vec<crate::platform::claude::model_limits::ModelMinMaxTokensRule>>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {

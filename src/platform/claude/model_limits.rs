@@ -62,7 +62,10 @@ pub(crate) fn apply_min_max_tokens(body: Bytes, floor: i32) -> Bytes {
     let Some(object) = value.as_object_mut() else {
         return body;
     };
-    let current = object.get("max_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let current = object
+        .get("max_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if current >= i64::from(floor) {
         return body;
     }

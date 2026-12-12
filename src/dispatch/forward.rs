@@ -742,7 +742,10 @@ impl DispatchManager {
                                 prefix_chunk = state.rewrite(&prefix_chunk);
                             }
                             if fill_message_shape {
-                                prefix_chunk = crate::platform::claude::response_shape::normalize_stream_usage(&prefix_chunk);
+                                prefix_chunk =
+                                    crate::platform::claude::response_shape::normalize_stream_usage(
+                                        &prefix_chunk,
+                                    );
                             }
                             if prefix_chunk.len() != original_prefix_len {
                                 prefix_facts.byte_len = prefix_facts
