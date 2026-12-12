@@ -746,7 +746,10 @@ impl DispatchManager {
                                 client_model.as_deref(),
                             );
                             if !projected.bytes.is_empty() {
-                                projected.bytes = normalize(std::mem::take(&mut projected.bytes));
+                                if normalize_sse_framing {
+                                    projected.bytes =
+                                        normalize(std::mem::take(&mut projected.bytes));
+                                }
                                 let finished = super::stream_runtime::stream_batch_ends_after_error(
                                     stream_plan.adapter(),
                                     &projected,
