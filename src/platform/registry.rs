@@ -10,6 +10,9 @@ static ADAPTERS: [&'static dyn PlatformAdapter; 2] = [&CLAUDE_ADAPTER, &GEMINI_A
 /// only door the account and dispatch layers go through, so they never name an
 /// adapter module directly.
 pub(crate) mod compat {
+    pub(crate) use super::claude::canned::{
+        json_blocks as canned_json_blocks, sse_blocks as canned_sse_blocks,
+    };
     pub(crate) use super::claude::content_blocks::degrade_documents;
     pub(crate) use super::claude::integer_style::{
         json_response as fingerprint_json_response, probe_count as fingerprint_probe_count,
@@ -25,6 +28,7 @@ pub(crate) mod compat {
         fill_message_body, normalize_sse_framing, normalize_stream_usage,
         substitute_thinking_signatures,
     };
+    pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
     pub(crate) use super::claude::signature::ThinkingSignatureState;
 }
 

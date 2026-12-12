@@ -166,6 +166,10 @@ pub struct AccountsConfig {
     /// 默认关闭，只影响带该阶梯措辞的请求。
     #[serde(default)]
     pub knowledge_ladder_answer: bool,
+    /// 上游不执行 `web_search` / `code_execution` 服务端工具时，由本地跑这
+    /// 一轮循环并返回官方的三块结构。默认关闭，只影响声明了这两种工具的请求。
+    #[serde(default)]
+    pub server_tool_loop: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -357,6 +361,7 @@ impl Default for AccountsConfig {
             retry_status_codes: default_account_retry_status_codes(),
             fingerprint_probe_answer: false,
             knowledge_ladder_answer: false,
+            server_tool_loop: false,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),

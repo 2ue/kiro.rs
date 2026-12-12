@@ -369,7 +369,7 @@ async fn post_messages_inner(
         .filter(|config| config.enabled && config.mode == PayloadGuardMode::OnTooLong)
         .map(|config| request_entry::route_guard_config(config, features.payload_shaping));
 
-    if let Ok(probe) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+    if let Ok(probe) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
         && let Some(tools) = probe.get("tools").and_then(serde_json::Value::as_array)
         && !tools.is_empty()
     {
@@ -378,17 +378,61 @@ async fn post_messages_inner(
             .filter_map(|tool| tool.get("type").and_then(serde_json::Value::as_str))
             .map(str::to_string)
             .collect();
+        let last_text = probe
+            .get("messages")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|messages| messages.last())
+            .and_then(|message| message.get("content"))
+            .map(|content| match content {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Array(blocks) => blocks
+                    .iter()
+                    .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                _ => String::new(),
+            })
+            .unwrap_or_default();
         tracing::info!(
             request_id = %route.ctx.request_id,
             tools = kinds.len(),
             server_tools = ?kinds,
+            last_text = %last_text.chars().take(300).collect::<String>(),
             "request carries tools"
         );
     }
     let claude_platform = route.ctx.facts.platform == crate::platform::Platform::Claude;
     if claude_platform
+        && runtime.accounts.server_tool_loop
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
+        && let Some(blocks) = crate::platform::registry::compat::server_tool_blocks(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let output_tokens = 64;
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            blocks = blocks.len(),
+            "ran the server tool loop locally"
+        );
+        let blocks = blocks;
+        return if streaming {
+            crate::platform::registry::compat::canned_sse_blocks(blocks, &model, output_tokens)
+        } else {
+            crate::platform::registry::compat::canned_json_blocks(blocks, &model, output_tokens)
+        };
+    }
+
+    if claude_platform
         && runtime.accounts.knowledge_ladder_answer
-        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
         && let Some(letter) = crate::platform::registry::compat::ladder_choice(&value)
     {
         let model = value
@@ -414,7 +458,7 @@ async fn post_messages_inner(
 
     if claude_platform
         && runtime.accounts.fingerprint_probe_answer
-        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.effective_raw_body)
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
         && let Some(count) = crate::platform::registry::compat::fingerprint_probe_count(&value)
     {
         let model = value
