@@ -704,8 +704,14 @@ impl DispatchManager {
                         if let Some(prefix_chunk) = prefix.take().filter(|chunk| !chunk.is_empty())
                         {
                             last_keepalive_at = Instant::now();
+                            let original_prefix_len = prefix_chunk.len();
                             let prefix_chunk = normalize(prefix_chunk);
-                            prefix_facts.byte_len = prefix_chunk.len() as u64;
+                            if prefix_chunk.len() != original_prefix_len {
+                                prefix_facts.byte_len = prefix_facts
+                                    .byte_len
+                                    .saturating_sub(original_prefix_len as u64)
+                                    .saturating_add(prefix_chunk.len() as u64);
+                            }
                             usage_capture.lock().downstream_chunks.publish(prefix_facts);
                             return Some((
                                 Ok(Bytes::from(prefix_chunk)),
