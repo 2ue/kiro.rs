@@ -661,6 +661,7 @@ impl DispatchManager {
                     }
                 };
             }
+            let normalize_sse_framing = pool.overrides.normalize_sse_framing.unwrap_or(false);
             let stream = futures::stream::unfold(
                 (
                     Some(body_stream),
@@ -690,12 +691,21 @@ impl DispatchManager {
                     let upstream_chunk_index = upstream_chunk_index.clone();
                     let capture_request_id = capture_request_id.clone();
                     async move {
+                        let normalize = |bytes: Vec<u8>| -> Vec<u8> {
+                            if normalize_sse_framing {
+                                crate::platform::claude::response_shape::normalize_sse_framing(&bytes)
+                            } else {
+                                bytes
+                            }
+                        };
                         if finished {
                             return None;
                         }
                         if let Some(prefix_chunk) = prefix.take().filter(|chunk| !chunk.is_empty())
                         {
                             last_keepalive_at = Instant::now();
+                            let prefix_chunk = normalize(prefix_chunk);
+                            prefix_facts.byte_len = prefix_chunk.len() as u64;
                             usage_capture.lock().downstream_chunks.publish(prefix_facts);
                             return Some((
                                 Ok(Bytes::from(prefix_chunk)),
@@ -716,7 +726,7 @@ impl DispatchManager {
                             stream_plan.adapter(),
                         );
                         loop {
-                            let projected = drain_sse_batch_with_scanner(
+                            let mut projected = drain_sse_batch_with_scanner(
                                 &mut scanner,
                                 early_commit_downstream.as_deref(),
                                 &mut buffer,
@@ -728,6 +738,7 @@ impl DispatchManager {
                                 client_model.as_deref(),
                             );
                             if !projected.bytes.is_empty() {
+                                projected.bytes = normalize(std::mem::take(&mut projected.bytes));
                                 let finished = super::stream_runtime::stream_batch_ends_after_error(
                                     stream_plan.adapter(),
                                     &projected,
@@ -1229,6 +1240,11 @@ impl DispatchManager {
                     .response_model_rewriter()
                     .rewrite_body(projected.body, model),
                 None => projected.body,
+            };
+            let downstream_body = if pool.overrides.fill_message_shape.unwrap_or(false) {
+                crate::platform::claude::response_shape::fill_message_body(downstream_body)
+            } else {
+                downstream_body
             };
             crate::diagnostics::capture::record(
                 "client_response",

@@ -253,6 +253,14 @@ pub struct AccountOverrides {
     pub usage_projection_cost_floor_margin_percent: Option<u32>,
     pub usage_projection_output_uplift_min_tokens: Option<i32>,
     pub usage_projection_output_uplift_percent: Option<u32>,
+    /// 上游非流式响应缺少官方字段时补齐（`stop_details`、`container`、
+    /// `diagnostics`、`usage` 的明细计数）。只补缺失字段，完整响应原样透传。
+    #[serde(default)]
+    pub fill_message_shape: Option<bool>,
+    /// 上游 SSE 用 `event:name` / `data:{...}`（冒号后无空格）时补成标准
+    /// 的 `event: name` / `data: {...}`。标准格式的上游不受影响。
+    #[serde(default)]
+    pub normalize_sse_framing: Option<bool>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {
