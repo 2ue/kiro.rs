@@ -110,6 +110,6 @@ pub trait ShapingInputs: Send + Sync {
     }
 }
 
-mod registry;
+pub(crate) mod registry;
 pub(crate) use registry::downstream_protocol;
 pub use registry::{adapter, registered_adapter, registry};

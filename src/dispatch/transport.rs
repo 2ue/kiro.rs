@@ -593,17 +593,16 @@ impl DispatchManager {
             prepared.body,
         );
         if pool.overrides.degrade_document_blocks == Some(true) {
-            prepared.body =
-                crate::platform::claude::content_blocks::degrade_documents(prepared.body);
+            prepared.body = crate::platform::registry::compat::degrade_documents(prepared.body);
         }
         if let Some(rules) = pool.overrides.model_min_max_tokens.as_deref()
-            && let Some(floor) = crate::platform::claude::model_limits::min_max_tokens_for(
+            && let Some(floor) = crate::platform::registry::compat::min_max_tokens_for(
                 rules,
                 prepared.outbound_model.as_deref(),
             )
         {
             prepared.body =
-                crate::platform::claude::model_limits::apply_min_max_tokens(prepared.body, floor);
+                crate::platform::registry::compat::apply_min_max_tokens(prepared.body, floor);
         }
         if !headers.contains_key(header::CONTENT_TYPE) {
             headers.insert(

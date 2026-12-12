@@ -4,6 +4,23 @@ static CLAUDE_ADAPTER: claude::ClaudeAdapter = claude::ClaudeAdapter;
 static GEMINI_ADAPTER: gemini::GeminiAdapter = gemini::GeminiAdapter;
 static ADAPTERS: [&'static dyn PlatformAdapter; 2] = [&CLAUDE_ADAPTER, &GEMINI_ADAPTER];
 
+/// Protocol-compatibility helpers an account can opt into.
+///
+/// The implementations live with the adapter that owns them; this module is the
+/// only door the account and dispatch layers go through, so they never name an
+/// adapter module directly.
+pub(crate) mod compat {
+    pub(crate) use super::claude::content_blocks::degrade_documents;
+    pub(crate) use super::claude::model_limits::{
+        ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
+    };
+    pub(crate) use super::claude::response_shape::{
+        fill_message_body, normalize_sse_framing, normalize_stream_usage,
+        substitute_thinking_signatures,
+    };
+    pub(crate) use super::claude::signature::ThinkingSignatureState;
+}
+
 pub fn registry() -> &'static [&'static dyn PlatformAdapter] {
     &ADAPTERS
 }

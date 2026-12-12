@@ -686,7 +686,7 @@ impl DispatchManager {
             let fill_message_shape = pool.overrides.fill_message_shape.unwrap_or(false);
             let substitute_signature = pool.overrides.substitute_thinking_signature == Some(true);
             let signature_state = substitute_signature.then(|| {
-                crate::platform::claude::signature::ThinkingSignatureState::new(
+                crate::platform::registry::compat::ThinkingSignatureState::new(
                     client_model.as_deref().unwrap_or(&pool.name),
                 )
             });
@@ -723,9 +723,7 @@ impl DispatchManager {
                     async move {
                         let normalize = |bytes: Vec<u8>| -> Vec<u8> {
                             if normalize_sse_framing {
-                                crate::platform::claude::response_shape::normalize_sse_framing(
-                                    &bytes,
-                                )
+                                crate::platform::registry::compat::normalize_sse_framing(&bytes)
                             } else {
                                 bytes
                             }
@@ -743,7 +741,7 @@ impl DispatchManager {
                             }
                             if fill_message_shape {
                                 prefix_chunk =
-                                    crate::platform::claude::response_shape::normalize_stream_usage(
+                                    crate::platform::registry::compat::normalize_stream_usage(
                                         &prefix_chunk,
                                     );
                             }
@@ -799,9 +797,10 @@ impl DispatchManager {
                                     }
                                 }
                                 if fill_message_shape {
-                                    let rewritten = crate::platform::claude::response_shape::normalize_stream_usage(
-                                        &projected.bytes,
-                                    );
+                                    let rewritten =
+                                        crate::platform::registry::compat::normalize_stream_usage(
+                                            &projected.bytes,
+                                        );
                                     if rewritten != projected.bytes {
                                         projected.bytes = rewritten;
                                         projected.events = reparse_stream_batch(&projected.bytes);
@@ -879,7 +878,7 @@ impl DispatchManager {
                                                     }
                                                 }
                                                 if fill_message_shape {
-                                                    let rewritten = crate::platform::claude::response_shape::normalize_stream_usage(
+                                                    let rewritten = crate::platform::registry::compat::normalize_stream_usage(
                                                         &projected.bytes,
                                                     );
                                                     if rewritten != projected.bytes {
@@ -1342,14 +1341,12 @@ impl DispatchManager {
                 None => projected.body,
             };
             let downstream_body = if pool.overrides.fill_message_shape.unwrap_or(false) {
-                crate::platform::claude::response_shape::fill_message_body(downstream_body)
+                crate::platform::registry::compat::fill_message_body(downstream_body)
             } else {
                 downstream_body
             };
             let downstream_body = if pool.overrides.substitute_thinking_signature == Some(true) {
-                crate::platform::claude::response_shape::substitute_thinking_signatures(
-                    downstream_body,
-                )
+                crate::platform::registry::compat::substitute_thinking_signatures(downstream_body)
             } else {
                 downstream_body
             };
