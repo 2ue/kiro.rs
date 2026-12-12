@@ -124,7 +124,10 @@ mod tests {
         assert_eq!(value["stop_details"], Value::Null);
         assert_eq!(value["container"], Value::Null);
         assert_eq!(value["diagnostics"], Value::Null);
-        assert_eq!(value["usage"]["output_tokens_details"]["thinking_tokens"], 0);
+        assert_eq!(
+            value["usage"]["output_tokens_details"]["thinking_tokens"],
+            0
+        );
         assert_eq!(value["usage"]["service_tier"], "standard");
         assert_eq!(value["usage"]["inference_geo"], "global");
     }

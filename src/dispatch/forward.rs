@@ -693,7 +693,9 @@ impl DispatchManager {
                     async move {
                         let normalize = |bytes: Vec<u8>| -> Vec<u8> {
                             if normalize_sse_framing {
-                                crate::platform::claude::response_shape::normalize_sse_framing(&bytes)
+                                crate::platform::claude::response_shape::normalize_sse_framing(
+                                    &bytes,
+                                )
                             } else {
                                 bytes
                             }
