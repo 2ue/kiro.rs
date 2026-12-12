@@ -78,7 +78,7 @@ pub(super) fn same_pool_retry_limit_for_pool(
     }
     match pool.overrides.same_pool_retry_count {
         Some(count) => count.min(MAX_ACCOUNT_SAME_POOL_RETRY_COUNT),
-        None => config.same_pool_retry_count.min(1),
+        None => same_pool_retry_limit(config, err),
     }
 }
 
