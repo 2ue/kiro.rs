@@ -65,6 +65,27 @@ pub(super) fn same_pool_retry_limit(config: &AccountsConfig, err: &AccountError)
     config.same_pool_retry_count.min(1)
 }
 
+/// Same as [`same_pool_retry_limit`], but an account may raise its own count
+/// through `overrides.samePoolRetryCount`. Upstreams that answer 502 on a
+/// fraction of requests need more than the global single replay.
+pub(super) fn same_pool_retry_limit_for_pool(
+    config: &AccountsConfig,
+    pool: &Account,
+    err: &AccountError,
+) -> u32 {
+    if !should_retry_same_pool(config, err) {
+        return 0;
+    }
+    match pool.overrides.same_pool_retry_count {
+        Some(count) => count.min(MAX_ACCOUNT_SAME_POOL_RETRY_COUNT),
+        None => config.same_pool_retry_count.min(1),
+    }
+}
+
+/// Upper bound for an account's own replay count, so a bad config cannot turn a
+/// persistent upstream fault into a request storm.
+const MAX_ACCOUNT_SAME_POOL_RETRY_COUNT: u32 = 3;
+
 pub(super) fn should_retry_cross_pool(config: &AccountsConfig, err: &AccountError) -> bool {
     if !err.retryable {
         return false;

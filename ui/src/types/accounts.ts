@@ -413,6 +413,11 @@ export interface AccountRoutePolicy extends RoutePolicy {
   id: number;
 }
 
+export interface ModelMinMaxTokensRule {
+  source: string;
+  minMaxTokens: number;
+}
+
 export interface AccountOverrides {
   requestTimeoutSecs?: number | null;
   streamRequestTimeoutSecs?: number | null;
@@ -425,4 +430,6 @@ export interface AccountOverrides {
   usageProjectionOutputUpliftPercent?: number | null;
   fillMessageShape?: boolean | null;
   normalizeSseFraming?: boolean | null;
+  degradeDocumentBlocks?: boolean | null;
+  modelMinMaxTokens?: ModelMinMaxTokensRule[] | null;
 }

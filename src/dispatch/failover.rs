@@ -888,7 +888,7 @@ impl DispatchManager {
                     }
                     let same_pool_retry_count = same_pool_retry_counts.entry(pool_id).or_insert(0);
                     let same_pool_retry_limit =
-                        retry_pipeline::same_pool_retry_limit(&config, &err);
+                        retry_pipeline::same_pool_retry_limit_for_pool(&config, &pool, &err);
                     if *same_pool_retry_count < same_pool_retry_limit
                         && route.ctx.budget.available_attempts(0) > 0
                     {

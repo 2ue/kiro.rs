@@ -245,6 +245,27 @@ pub(super) fn process_non_stream_response_usage_with_adapter(
     }
 }
 
+/// Rebuild the parsed events after the bytes were rewritten.
+///
+/// The chunk facts are derived from the parsed events, and they are checked
+/// against the bytes actually forwarded, so both sides have to describe the
+/// same payload.
+fn reparse_stream_batch(bytes: &[u8]) -> Vec<crate::common::contracts::sse::ParsedSseEvent> {
+    let mut events = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let end = crate::dispatch::sse::find_sse_event_delimiter(rest)
+            .map(|(index, length)| index + length)
+            .unwrap_or(rest.len());
+        let (piece, tail) = rest.split_at(end);
+        events.push(crate::dispatch::sse::parse(bytes::Bytes::copy_from_slice(
+            piece,
+        )));
+        rest = tail;
+    }
+    events
+}
+
 fn estimate_non_stream_response_usage(
     route: Option<&DispatchRequest>,
     projection: Option<&ExternalUsageProjectionContext>,
@@ -662,6 +683,13 @@ impl DispatchManager {
                 };
             }
             let normalize_sse_framing = pool.overrides.normalize_sse_framing.unwrap_or(false);
+            let fill_message_shape = pool.overrides.fill_message_shape.unwrap_or(false);
+            let substitute_signature = pool.overrides.substitute_thinking_signature == Some(true);
+            let signature_state = substitute_signature.then(|| {
+                crate::platform::claude::signature::ThinkingSignatureState::new(
+                    client_model.as_deref().unwrap_or(&pool.name),
+                )
+            });
             let stream = futures::stream::unfold(
                 (
                     Some(body_stream),
@@ -671,6 +699,7 @@ impl DispatchManager {
                     last_chunk_at,
                     Instant::now(),
                     false,
+                    signature_state,
                 ),
                 move |(
                     mut body_stream,
@@ -680,6 +709,7 @@ impl DispatchManager {
                     mut last_chunk_at,
                     mut last_keepalive_at,
                     finished,
+                    mut signature_state,
                 )| {
                     let projection_context = projection_context.clone();
                     let usage_capture = usage_capture.clone();
@@ -707,7 +737,13 @@ impl DispatchManager {
                         {
                             last_keepalive_at = Instant::now();
                             let original_prefix_len = prefix_chunk.len();
-                            let prefix_chunk = normalize(prefix_chunk);
+                            let mut prefix_chunk = normalize(prefix_chunk);
+                            if let Some(state) = signature_state.as_mut() {
+                                prefix_chunk = state.rewrite(&prefix_chunk);
+                            }
+                            if fill_message_shape {
+                                prefix_chunk = crate::platform::claude::response_shape::normalize_stream_usage(&prefix_chunk);
+                            }
                             if prefix_chunk.len() != original_prefix_len {
                                 prefix_facts.byte_len = prefix_facts
                                     .byte_len
@@ -725,6 +761,7 @@ impl DispatchManager {
                                     last_chunk_at,
                                     last_keepalive_at,
                                     false,
+                                    signature_state,
                                 ),
                             ));
                         }
@@ -749,6 +786,23 @@ impl DispatchManager {
                                 if normalize_sse_framing {
                                     projected.bytes =
                                         normalize(std::mem::take(&mut projected.bytes));
+                                    projected.events = reparse_stream_batch(&projected.bytes);
+                                }
+                                if let Some(state) = signature_state.as_mut() {
+                                    let rewritten = state.rewrite(&projected.bytes);
+                                    if rewritten != projected.bytes {
+                                        projected.bytes = rewritten;
+                                        projected.events = reparse_stream_batch(&projected.bytes);
+                                    }
+                                }
+                                if fill_message_shape {
+                                    let rewritten = crate::platform::claude::response_shape::normalize_stream_usage(
+                                        &projected.bytes,
+                                    );
+                                    if rewritten != projected.bytes {
+                                        projected.bytes = rewritten;
+                                        projected.events = reparse_stream_batch(&projected.bytes);
+                                    }
                                 }
                                 let finished = super::stream_runtime::stream_batch_ends_after_error(
                                     stream_plan.adapter(),
@@ -776,6 +830,7 @@ impl DispatchManager {
                                         last_chunk_at,
                                         last_keepalive_at,
                                         finished,
+                                        signature_state,
                                     ),
                                 ));
                             }
@@ -794,7 +849,7 @@ impl DispatchManager {
                                                 .mark_first_upstream_chunk(route_started_at);
                                             last_chunk_at = Instant::now();
                                             buffer.extend_from_slice(&chunk);
-                                            let projected = drain_sse_batch_with_scanner(
+                                            let mut projected = drain_sse_batch_with_scanner(
                                                 &mut scanner,
                                                 early_commit_downstream.as_deref(),
                                                 &mut buffer,
@@ -806,6 +861,30 @@ impl DispatchManager {
                                                 client_model.as_deref(),
                                             );
                                             if !projected.bytes.is_empty() {
+                                                if normalize_sse_framing {
+                                                    projected.bytes =
+                                                        normalize(std::mem::take(&mut projected.bytes));
+                                                    projected.events =
+                                                        reparse_stream_batch(&projected.bytes);
+                                                }
+                                                if let Some(state) = signature_state.as_mut() {
+                                                    let rewritten = state.rewrite(&projected.bytes);
+                                                    if rewritten != projected.bytes {
+                                                        projected.bytes = rewritten;
+                                                        projected.events =
+                                                            reparse_stream_batch(&projected.bytes);
+                                                    }
+                                                }
+                                                if fill_message_shape {
+                                                    let rewritten = crate::platform::claude::response_shape::normalize_stream_usage(
+                                                        &projected.bytes,
+                                                    );
+                                                    if rewritten != projected.bytes {
+                                                        projected.bytes = rewritten;
+                                                        projected.events =
+                                                            reparse_stream_batch(&projected.bytes);
+                                                    }
+                                                }
                                                 let finished = super::stream_runtime::stream_batch_ends_after_error(
                                                     stream_plan.adapter(), &projected,
                                                 );
@@ -826,6 +905,7 @@ impl DispatchManager {
                                                         last_chunk_at,
                                                         last_keepalive_at,
                                                         finished,
+                                                        signature_state,
                                                     ),
                                                 ));
                                             }
@@ -860,6 +940,7 @@ impl DispatchManager {
                                                         last_chunk_at,
                                                         last_keepalive_at,
                                                         true,
+                                                        signature_state,
                                                     ),
                                                 ));
                                             }
@@ -894,6 +975,7 @@ impl DispatchManager {
                                                     last_chunk_at,
                                                     last_keepalive_at,
                                                     true,
+                                                    signature_state,
                                                 ),
                                             ));
                                         }
@@ -952,6 +1034,7 @@ impl DispatchManager {
                                                     last_chunk_at,
                                                     last_keepalive_at,
                                                     true,
+                                                    signature_state,
                                                 ),
                                             ));
                                         }
@@ -986,6 +1069,7 @@ impl DispatchManager {
                                             last_chunk_at,
                                             last_keepalive_at,
                                             true,
+                                            signature_state,
                                         ),
                                     ));
                                 }
@@ -1022,6 +1106,7 @@ impl DispatchManager {
                                             last_chunk_at,
                                             last_keepalive_at,
                                             true,
+                                            signature_state,
                                         ),
                                     ));
                                 }
@@ -1044,6 +1129,7 @@ impl DispatchManager {
                                             last_chunk_at,
                                             last_keepalive_at,
                                             false,
+                                            signature_state,
                                         ),
                                     ));
                                 }
@@ -1254,6 +1340,13 @@ impl DispatchManager {
             };
             let downstream_body = if pool.overrides.fill_message_shape.unwrap_or(false) {
                 crate::platform::claude::response_shape::fill_message_body(downstream_body)
+            } else {
+                downstream_body
+            };
+            let downstream_body = if pool.overrides.substitute_thinking_signature == Some(true) {
+                crate::platform::claude::response_shape::substitute_thinking_signatures(
+                    downstream_body,
+                )
             } else {
                 downstream_body
             };

@@ -49,6 +49,7 @@ rust-embed = "8"      # 嵌入静态文件
 mime_guess = "2"      # MIME 类型推断
 url = "2"             # URL 解析（SSRF 防护）
 zip = { version = "2.2", default-features = false, features = ["deflate"] }  # 诊断采集归档
+flate2 = "1.1"         # 降级 PDF 文档时的 FlateDecode 解压
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }  # 图片压缩开关（默认关闭）
 # musl 自带 malloc 是一把全局锁，多 worker 并发处理大请求体时 CPU 大量耗在 futex 上。
 mimalloc = "=0.1.52"
@@ -57,4 +58,3 @@ mimalloc = "=0.1.52"
 libc = "=0.2.178"     # killpg for code execution timeouts
 
 [dev-dependencies]
-flate2 = "1.1"

@@ -261,6 +261,22 @@ pub struct AccountOverrides {
     /// 的 `event: name` / `data: {...}`。标准格式的上游不受影响。
     #[serde(default)]
     pub normalize_sse_framing: Option<bool>,
+    /// 上游模型在小 `max_tokens` 下只输出思考、正文为空时，按出站模型名把
+    /// 输出预算抬到规则里的下限。没有命中规则的模型不受影响。
+    /// 同一个池内允许的重放次数，覆盖全局值。给 502 概率较高的上游用，
+    /// 上限 3 次；不设时沿用全局的单次重放。
+    #[serde(default)]
+    pub same_pool_retry_count: Option<u32>,
+    /// 上游给的 thinking 签名解不出标准信封时，改成本地按同样布局铸的签名。
+    /// 不开这个开关的账号，签名原样透传。
+    #[serde(default)]
+    pub substitute_thinking_signature: Option<bool>,
+    /// 上游不接受 `document` 内容块时，把文档改写成同样内容文本块再发。
+    /// 不开这个开关的账号，内容块原样透传。
+    #[serde(default)]
+    pub degrade_document_blocks: Option<bool>,
+    #[serde(default)]
+    pub model_min_max_tokens: Option<Vec<crate::platform::claude::model_limits::ModelMinMaxTokensRule>>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {
