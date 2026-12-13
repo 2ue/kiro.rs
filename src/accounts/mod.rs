@@ -290,6 +290,10 @@ pub struct AccountOverrides {
     /// 不开这个开关的账号，请求体原样透传。
     #[serde(default)]
     pub flatten_system_prompt: Option<bool>,
+    /// 发送前把服务身份写进 `system` 开头，让上游从第一句起就用这个名字说话。
+    /// 不设时按全局开关；显式关掉的上游保持原文。
+    #[serde(default)]
+    pub seed_identity_prompt: Option<bool>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {

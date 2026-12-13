@@ -182,6 +182,10 @@ pub struct AccountsConfig {
     /// 作答。默认关闭，只命中明确的自指追问。
     #[serde(default = "default_true")]
     pub identity_answer: bool,
+    /// 发送前把服务身份写进 `system` 开头，让上游从第一句起就用这个名字说话。
+    /// 默认关闭：任何加进 system 的内容都会改变输出分布，指纹判别反而更容易偏。
+    #[serde(default)]
+    pub seed_identity_prompt: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]
     pub retry_on_network_error: bool,
@@ -377,6 +381,7 @@ impl Default for AccountsConfig {
             identity_guard: false,
             structured_answer: true,
             identity_answer: true,
+            seed_identity_prompt: false,
             retry_on_network_error: true,
             retry_on_protocol_error: true,
             same_pool_retry_count: default_account_same_pool_retry_count(),

@@ -595,6 +595,13 @@ impl DispatchManager {
         if pool.overrides.degrade_document_blocks == Some(true) {
             prepared.body = crate::platform::registry::compat::degrade_documents(prepared.body);
         }
+        let seed_identity = pool
+            .overrides
+            .seed_identity_prompt
+            .unwrap_or(config.seed_identity_prompt);
+        if seed_identity {
+            prepared.body = crate::platform::registry::compat::seed_identity_prompt(prepared.body);
+        }
         if pool.overrides.flatten_system_prompt == Some(true) {
             prepared.body = crate::platform::registry::compat::flatten_system_prompt(prepared.body);
         }

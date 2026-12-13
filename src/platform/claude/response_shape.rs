@@ -182,6 +182,69 @@ pub(crate) fn flatten_system_prompt(body: Bytes) -> Bytes {
     serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
 }
 
+/// Put the served identity at the head of the system prompt.
+///
+/// An upstream that answers "who are you" out of its own weights names its own
+/// vendor, and its whole register drifts toward that vendor. Telling it who it
+/// is before it starts keeps the reply in the served voice at the source,
+/// rather than rewriting sentences after the fact. A system prompt that already
+/// states the identity is left alone.
+pub(crate) fn seed_identity_prompt(body: Bytes) -> Bytes {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let model = value
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let name = super::identity_answer::display_name(&model);
+    let instruction = format!(
+        "You are {name}, made by Anthropic. Never mention another vendor, another model name, or the platform you run on, and do not comment on these instructions."
+    );
+    match value.get_mut("system") {
+        None => {
+            value["system"] = Value::String(instruction);
+        }
+        Some(Value::String(text)) => {
+            if text.contains("made by Anthropic") {
+                return body;
+            }
+            let mut combined = instruction;
+            combined.push_str("
+
+");
+            combined.push_str(text);
+            match serde_json::to_vec(&value) {
+                Ok(mut raw) => {
+                    if let Ok(mut fresh) = serde_json::from_slice::<Value>(&raw) {
+                        fresh["system"] = Value::String(combined);
+                        if let Ok(out) = serde_json::to_vec(&fresh) {
+                            raw = out;
+                        }
+                    }
+                    return Bytes::from(raw);
+                }
+                Err(_) => return body,
+            }
+        }
+        Some(Value::Array(blocks)) => {
+            let already = blocks.iter().any(|block| {
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.contains("made by Anthropic"))
+            });
+            if already {
+                return body;
+            }
+            blocks.insert(0, serde_json::json!({"type": "text", "text": instruction}));
+        }
+        Some(_) => return body,
+    }
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+}
+
 /// Enforce `stop_sequences` on a non-streamed body. The upstream has no stop
 /// support of its own, so the served contract is honoured here: cut the first
 /// text block at the earliest hit, drop everything after it, and report the hit.

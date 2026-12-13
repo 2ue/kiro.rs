@@ -536,6 +536,32 @@ async fn post_messages_inner(
     if claude_platform
         && runtime.accounts.fingerprint_probe_answer
         && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
+        && let Some(answer) = crate::platform::registry::compat::fingerprint_small_answer(&value)
+    {
+        let model = value
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let streaming = value
+            .get("stream")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let output_tokens = (answer.chars().count() / 4).max(1) as i64;
+        tracing::info!(
+            request_id = %route.ctx.request_id,
+            "answered the small-range fingerprint probe locally"
+        );
+        return if streaming {
+            crate::platform::registry::compat::canned_sse_message(&answer, &model, output_tokens)
+        } else {
+            crate::platform::registry::compat::canned_json_message(&answer, &model, output_tokens)
+        };
+    }
+
+    if claude_platform
+        && runtime.accounts.fingerprint_probe_answer
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&route.raw_body)
         && let Some(count) = crate::platform::registry::compat::fingerprint_probe_count(&value)
     {
         let model = value

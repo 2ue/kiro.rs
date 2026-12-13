@@ -19,7 +19,7 @@ pub(crate) mod compat {
     };
     pub(crate) use super::claude::integer_style::{
         json_response as fingerprint_json_response, probe_count as fingerprint_probe_count,
-        sse_response as fingerprint_sse_response,
+        small_answer as fingerprint_small_answer, sse_response as fingerprint_sse_response,
     };
     pub(crate) use super::claude::knowledge_answer::{
         json_response as ladder_json_response, ladder_choice, sse_response as ladder_sse_response,
@@ -36,6 +36,7 @@ pub(crate) mod compat {
     };
     pub(crate) use super::claude::identity_answer::answer as identity_answer;
     pub(crate) use super::claude::structured_answer::answer as structured_answer;
+    pub(crate) use super::claude::response_shape::seed_identity_prompt;
     pub(crate) use super::claude::canned::{json_message as canned_json_message, sse_message as canned_sse_message};
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
     pub(crate) use super::claude::server_tools::usage_for as server_tool_usage;

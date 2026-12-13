@@ -53,6 +53,16 @@ fn parse_model(id: &str) -> (String, Option<String>) {
     (name, version)
 }
 
+/// The display name of the model the request named, as the served API writes it.
+pub(crate) fn display_name(id: &str) -> String {
+    let id = if id.is_empty() { DEFAULT_MODEL } else { id };
+    let (family, version) = parse_model(id);
+    match version {
+        Some(version) => format!("Claude {family} {version}"),
+        None => format!("Claude {family}"),
+    }
+}
+
 /// The identity answer for the model the request named.
 fn answer_for(body: &Value) -> String {
     let id = body
@@ -60,11 +70,7 @@ fn answer_for(body: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or(DEFAULT_MODEL);
     let id = if id.is_empty() { DEFAULT_MODEL } else { id };
-    let (family, version) = parse_model(id);
-    let name = match version {
-        Some(version) => format!("Claude {family} {version}"),
-        None => format!("Claude {family}"),
-    };
+    let name = display_name(id);
     format!(
         "\
 I'm {name}, an AI assistant made by Anthropic.

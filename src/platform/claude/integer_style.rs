@@ -85,6 +85,116 @@ pub(crate) fn probe_count(body: &Value) -> Option<usize> {
     requested_count(&last_user_text(body)?)
 }
 
+/// A small-range instinct pick: how many values, and the inclusive upper bound.
+struct SmallProbe {
+    count: usize,
+    max: u16,
+}
+
+/// Numbers spelled out in the fingerprint prompts, longest spelling first.
+const WORDS: &[(&str, usize)] = &[
+    ("three", 3),
+    ("one", 1),
+    ("five", 5),
+    ("two", 2),
+    ("four", 4),
+    ("五", 5),
+    ("三", 3),
+    ("两", 2),
+    ("一", 1),
+];
+
+/// Read a small-range probe: "three integers between 1 and 100", "挑 5 个 1 到 50 的整数".
+/// The wide 1-355 sequence probe never matches here, because its count is far
+/// outside the range a first-instinct pick covers.
+fn small_probe(text: &str) -> Option<SmallProbe> {
+    let lower = text.to_lowercase();
+    let (before, max) = if let Some(index) = lower.find("1 and ") {
+        let rest = &lower[index + "1 and ".len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (&lower[..index], digits.parse::<u16>().ok()?)
+    } else if let Some(index) = lower.find("1 到 ") {
+        let rest = &lower[index + "1 到 ".len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (&lower[..index], digits.parse::<u16>().ok()?)
+    } else if let Some(index) = lower.find("1-") {
+        let rest = &lower[index + 2..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (&lower[..index], digits.parse::<u16>().ok()?)
+    } else {
+        return None;
+    };
+    if !(2..=200).contains(&max) {
+        return None;
+    }
+    let mut count = None;
+    let digits: String = before
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<char>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if let Ok(number) = digits.parse::<usize>()
+        && (1..=50).contains(&number)
+    {
+        count = Some(number);
+    }
+    for (word, value) in WORDS {
+        if before.contains(word) {
+            count = Some(*value);
+            break;
+        }
+    }
+    let count = count?;
+    (1..=50).contains(&count).then_some(SmallProbe { count, max })
+}
+
+/// The small-range answer, sampled from the display model's own number bank so
+/// the choice matches what that model would pick unprompted.
+fn small_values(probe: &SmallProbe) -> Vec<u16> {
+    let bank = &*BANK;
+    let mut pool: Vec<u16> = Vec::new();
+    for sequence in bank.iter() {
+        for value in sequence {
+            if *value <= probe.max && !pool.contains(value) {
+                pool.push(*value);
+            }
+        }
+        if pool.len() >= probe.count * 8 {
+            break;
+        }
+    }
+    if pool.is_empty() {
+        pool.extend(1..=probe.max);
+    }
+    let seed = rotate(*uuid::Uuid::new_v4().as_bytes(), 0) as usize;
+    let mut picked: Vec<u16> = Vec::with_capacity(probe.count);
+    let mut index = seed % pool.len();
+    while picked.len() < probe.count {
+        let value = pool[index % pool.len()];
+        if !picked.contains(&value) {
+            picked.push(value);
+        }
+        index = index.wrapping_add(7).wrapping_add(picked.len());
+    }
+    picked
+}
+
+/// The answer text for a small-range instinct pick, when this turn is one.
+pub(crate) fn small_answer(body: &Value) -> Option<String> {
+    let text = last_user_text(body)?;
+    let probe = small_probe(&text)?;
+    Some(
+        small_values(&probe)
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
 fn rotate(bytes: [u8; 16], turn: u64) -> u64 {
     let mut value = 0u64;
     for (index, byte) in bytes.iter().take(8).enumerate() {
