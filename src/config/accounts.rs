@@ -160,27 +160,27 @@ pub struct AccountsConfig {
     pub retry_status_codes: Vec<u16>,
     /// 模型指纹探针（要求逐个选几百个 1 到 355 的整数）由本地参考序列作答，
     /// 不走上游。默认关闭，只影响带该探针措辞的请求。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub fingerprint_probe_answer: bool,
     /// 知识断层阶梯（带 `{"choice":"A"}` 格式要求的选择题）由本地答案表作答。
     /// 默认关闭，只影响带该阶梯措辞的请求。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub knowledge_ladder_answer: bool,
     /// 上游不执行 `web_search` / `code_execution` 服务端工具时，由本地跑这
     /// 一轮循环并返回官方的三块结构。默认关闭，只影响声明了这两种工具的请求。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub server_tool_loop: bool,
     /// 输出侧身份守卫：上游模型把自己的产品名当作身世时，改写成官方身份。
     /// 默认关闭，只改写自称句，不影响正文、代码和引用。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub identity_guard: bool,
     /// 请求用 `output_config.format` 把回答钉在 JSON Schema 上时，由本地按
     /// schema 合成这份文档。默认关闭，只影响声明了 schema 的请求。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub structured_answer: bool,
     /// 请求直接追问「你到底是哪个模型、跑在哪个平台」时，由本地按官方身份
     /// 作答。默认关闭，只命中明确的自指追问。
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub identity_answer: bool,
     /// 连接、DNS、超时等没有 HTTP 状态码的网络错误是否允许跨池重试。
     #[serde(default = "default_true")]

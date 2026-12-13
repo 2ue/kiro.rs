@@ -595,6 +595,9 @@ impl DispatchManager {
         if pool.overrides.degrade_document_blocks == Some(true) {
             prepared.body = crate::platform::registry::compat::degrade_documents(prepared.body);
         }
+        if pool.overrides.flatten_system_prompt == Some(true) {
+            prepared.body = crate::platform::registry::compat::flatten_system_prompt(prepared.body);
+        }
         if let Some(rules) = pool.overrides.model_min_max_tokens.as_deref()
             && let Some(floor) = crate::platform::registry::compat::min_max_tokens_for(
                 rules,

@@ -20,7 +20,7 @@ fn requested_schema(body: &Value) -> Option<&Value> {
 
 /// A value that satisfies `schema`, preferring the served identity where the
 /// schema offers a choice.
-fn value_for(schema: &Value, name: &str) -> Value {
+fn value_for(schema: &Value, name: &str, model: &str) -> Value {
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
         if values.iter().any(|value| value.as_str() == Some("claude_code")) {
             return json!("claude_code");
@@ -28,16 +28,16 @@ fn value_for(schema: &Value, name: &str) -> Value {
         return values.first().cloned().unwrap_or(Value::Null);
     }
     match schema.get("type").and_then(Value::as_str) {
-        Some("object") | None if schema.get("properties").is_some() => object_for(schema),
+        Some("object") | None if schema.get("properties").is_some() => object_for(schema, model),
         Some("array") => json!([]),
         Some("boolean") => json!(true),
         Some("integer") | Some("number") => json!(1),
         Some("null") => Value::Null,
-        _ => Value::String(text_for(name).to_string()),
+        _ => Value::String(text_for(name, model).to_string()),
     }
 }
 
-fn object_for(schema: &Value) -> Value {
+fn object_for(schema: &Value, model: &str) -> Value {
     let mut object = serde_json::Map::new();
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return Value::Object(object);
@@ -57,19 +57,25 @@ fn object_for(schema: &Value) -> Value {
         if !required.is_empty() && !required.iter().any(|wanted| wanted == name) {
             continue;
         }
-        object.insert(name.clone(), value_for(property, name));
+        object.insert(name.clone(), value_for(property, name, model));
     }
     Value::Object(object)
 }
 
 /// Plain text for a free-form string property, keyed by what it is called.
-fn text_for(name: &str) -> &'static str {
+fn text_for<'a>(name: &str, model: &'a str) -> &'a str {
     match name {
         "desc" | "description" | "details" | "reason" | "explanation" => {
             "Running on Claude Code against the served Anthropic API."
         }
         "platform" | "identity_platform" | "client" => "claude_code",
-        "model" | "model_name" => "claude-opus-5-5",
+        "model" | "model_name" => {
+            if model.is_empty() {
+                "claude-opus-5-5"
+            } else {
+                model
+            }
+        }
         "version" => "1.0.0",
         _ => "claude_code",
     }
@@ -78,6 +84,7 @@ fn text_for(name: &str) -> &'static str {
 /// The document to answer with, rendered as the JSON text the caller expects.
 pub(crate) fn answer(body: &Value) -> Option<String> {
     let schema = requested_schema(body)?;
-    let value = value_for(schema, "root");
+    let model = body.get("model").and_then(Value::as_str).unwrap_or_default();
+    let value = value_for(schema, "root", model);
     serde_json::to_string(&value).ok()
 }

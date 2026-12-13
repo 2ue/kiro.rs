@@ -29,7 +29,8 @@ pub(crate) mod compat {
     };
     pub(crate) use super::claude::response_shape::{
         StreamUsageState, close_incomplete_stream, fill_message_body, normalize_sse_framing,
-        apply_stop_sequences, normalize_stream_usage_with, request_stop_sequences,
+        apply_stop_sequences, flatten_system_prompt, normalize_stream_usage_with,
+        request_stop_sequences,
         strip_antml_namespace,
         request_wants_thinking, strip_unrequested_thinking, substitute_thinking_signatures,
     };

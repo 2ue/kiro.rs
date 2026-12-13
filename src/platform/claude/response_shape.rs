@@ -155,6 +155,33 @@ pub(crate) fn strip_antml_namespace(body: Bytes) -> Bytes {
     serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
 }
 
+/// Join a `system` array into the single string form some upstreams require.
+/// The served API accepts both shapes; an upstream that only parses the string
+/// rejects the array with a validation error, so flatten it before sending.
+pub(crate) fn flatten_system_prompt(body: Bytes) -> Bytes {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let Some(system) = value.get_mut("system") else {
+        return body;
+    };
+    let Some(blocks) = system.as_array() else {
+        return body;
+    };
+    let joined = blocks
+        .iter()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("
+
+");
+    if joined.is_empty() {
+        return body;
+    }
+    value["system"] = Value::String(joined);
+    serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
+}
+
 /// Enforce `stop_sequences` on a non-streamed body. The upstream has no stop
 /// support of its own, so the served contract is honoured here: cut the first
 /// text block at the earliest hit, drop everything after it, and report the hit.

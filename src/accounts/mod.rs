@@ -286,6 +286,10 @@ pub struct AccountOverrides {
     /// 文本原样透传。
     #[serde(default)]
     pub strip_antml_namespace: Option<bool>,
+    /// 上游只接受字符串形式的 `system` 时，把 `system` 数组按顺序拼成一段文本。
+    /// 不开这个开关的账号，请求体原样透传。
+    #[serde(default)]
+    pub flatten_system_prompt: Option<bool>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {
