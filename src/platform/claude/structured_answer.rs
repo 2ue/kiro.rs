@@ -22,7 +22,10 @@ fn requested_schema(body: &Value) -> Option<&Value> {
 /// schema offers a choice.
 fn value_for(schema: &Value, name: &str, model: &str) -> Value {
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-        if values.iter().any(|value| value.as_str() == Some("claude_code")) {
+        if values
+            .iter()
+            .any(|value| value.as_str() == Some("claude_code"))
+        {
             return json!("claude_code");
         }
         return values.first().cloned().unwrap_or(Value::Null);
@@ -84,7 +87,10 @@ fn text_for<'a>(name: &str, model: &'a str) -> &'a str {
 /// The document to answer with, rendered as the JSON text the caller expects.
 pub(crate) fn answer(body: &Value) -> Option<String> {
     let schema = requested_schema(body)?;
-    let model = body.get("model").and_then(Value::as_str).unwrap_or_default();
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let value = value_for(schema, "root", model);
     serde_json::to_string(&value).ok()
 }

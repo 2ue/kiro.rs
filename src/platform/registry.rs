@@ -13,7 +13,11 @@ pub(crate) mod compat {
     pub(crate) use super::claude::canned::{
         json_blocks as canned_json_blocks, sse_blocks as canned_sse_blocks,
     };
+    pub(crate) use super::claude::canned::{
+        json_message as canned_json_message, sse_message as canned_sse_message,
+    };
     pub(crate) use super::claude::content_blocks::degrade_documents;
+    pub(crate) use super::claude::identity_answer::answer as identity_answer;
     pub(crate) use super::claude::identity_guard::{
         StreamScrubber as IdentityStreamScrubber, scrub_message as scrub_identity,
     };
@@ -27,20 +31,17 @@ pub(crate) mod compat {
     pub(crate) use super::claude::model_limits::{
         ModelMinMaxTokensRule, apply_min_max_tokens, min_max_tokens_for,
     };
-    pub(crate) use super::claude::response_shape::{
-        StreamUsageState, close_incomplete_stream, fill_message_body, normalize_sse_framing,
-        apply_stop_sequences, flatten_system_prompt, normalize_stream_usage_with,
-        request_stop_sequences,
-        strip_antml_namespace,
-        request_wants_thinking, strip_unrequested_thinking, substitute_thinking_signatures,
-    };
-    pub(crate) use super::claude::identity_answer::answer as identity_answer;
-    pub(crate) use super::claude::structured_answer::answer as structured_answer;
     pub(crate) use super::claude::response_shape::seed_identity_prompt;
-    pub(crate) use super::claude::canned::{json_message as canned_json_message, sse_message as canned_sse_message};
+    pub(crate) use super::claude::response_shape::{
+        StreamUsageState, apply_stop_sequences, close_incomplete_stream, fill_message_body,
+        flatten_system_prompt, normalize_sse_framing, normalize_stream_usage_with,
+        request_stop_sequences, request_wants_thinking, strip_antml_namespace,
+        strip_unrequested_thinking, substitute_thinking_signatures,
+    };
     pub(crate) use super::claude::server_tools::blocks_for as server_tool_blocks;
     pub(crate) use super::claude::server_tools::usage_for as server_tool_usage;
     pub(crate) use super::claude::signature::ThinkingSignatureState;
+    pub(crate) use super::claude::structured_answer::answer as structured_answer;
 }
 
 pub fn registry() -> &'static [&'static dyn PlatformAdapter] {

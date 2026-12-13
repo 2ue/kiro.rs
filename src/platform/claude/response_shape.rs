@@ -172,9 +172,11 @@ pub(crate) fn flatten_system_prompt(body: Bytes) -> Bytes {
         .iter()
         .filter_map(|block| block.get("text").and_then(Value::as_str))
         .collect::<Vec<_>>()
-        .join("
+        .join(
+            "
 
-");
+",
+        );
     if joined.is_empty() {
         return body;
     }
@@ -211,9 +213,11 @@ pub(crate) fn seed_identity_prompt(body: Bytes) -> Bytes {
                 return body;
             }
             let mut combined = instruction;
-            combined.push_str("
+            combined.push_str(
+                "
 
-");
+",
+            );
             combined.push_str(text);
             match serde_json::to_vec(&value) {
                 Ok(mut raw) => {
@@ -405,7 +409,10 @@ impl StreamUsageState {
     fn earliest_stop(&self, text: &str) -> Option<(usize, String)> {
         self.stop_sequences
             .iter()
-            .filter_map(|sequence| text.find(sequence.as_str()).map(|at| (at, sequence.clone())))
+            .filter_map(|sequence| {
+                text.find(sequence.as_str())
+                    .map(|at| (at, sequence.clone()))
+            })
             .min_by(|left, right| left.0.cmp(&right.0).then(right.1.len().cmp(&left.1.len())))
     }
 
@@ -463,7 +470,9 @@ impl StreamUsageState {
         }
         self.held_antml_prefix = combined[cut..].to_string();
         combined.truncate(cut);
-        combined.replace(ANTML_PREFIX, "<").replace("</antml:", "</")
+        combined
+            .replace(ANTML_PREFIX, "<")
+            .replace("</antml:", "</")
     }
 }
 
@@ -559,7 +568,10 @@ fn rewrite_usage_event(
 ) -> Option<Vec<u8>> {
     let (line_start, line_end) = find_data_line(event)?;
     let mut value = serde_json::from_slice::<Value>(&event[line_start..line_end]).ok()?;
-    let event_type = value.get("type").and_then(Value::as_str).map(str::to_string);
+    let event_type = value
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if let Some(index) = value.get("index").and_then(Value::as_u64) {
         match event_type.as_deref() {
             Some("content_block_start") => {

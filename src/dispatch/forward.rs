@@ -763,15 +763,14 @@ impl DispatchManager {
                                 let mut guard = identity_scrubber
                                     .as_ref()
                                     .map(|cell| cell.lock().expect("identity scrubber"));
-                                prefix_chunk =
-                                    {
-                                        let mut tally = usage_tally.lock().expect("usage tally");
-                                        crate::platform::registry::compat::normalize_stream_usage_with(
-                                            &prefix_chunk,
-                                            guard.as_deref_mut(),
-                                            &mut tally,
-                                        )
-                                    };
+                                prefix_chunk = {
+                                    let mut tally = usage_tally.lock().expect("usage tally");
+                                    crate::platform::registry::compat::normalize_stream_usage_with(
+                                        &prefix_chunk,
+                                        guard.as_deref_mut(),
+                                        &mut tally,
+                                    )
+                                };
                             }
                             if prefix_chunk.len() != original_prefix_len {
                                 prefix_facts.byte_len = prefix_facts

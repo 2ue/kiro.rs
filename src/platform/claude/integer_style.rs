@@ -148,7 +148,9 @@ fn small_probe(text: &str) -> Option<SmallProbe> {
         }
     }
     let count = count?;
-    (1..=50).contains(&count).then_some(SmallProbe { count, max })
+    (1..=50)
+        .contains(&count)
+        .then_some(SmallProbe { count, max })
 }
 
 /// The small-range answer, sampled from the display model's own number bank so
