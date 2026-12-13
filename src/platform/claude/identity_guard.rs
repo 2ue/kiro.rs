@@ -222,9 +222,9 @@ mod tests {
     #[test]
     fn a_self_description_is_replaced() {
         let text = "I'm Kimi, an AI assistant developed by Moonshot AI. What can I do for you?";
-        let scrubbed = scrub_text(text);
+        let scrubbed = scrub_text(text, "claude-opus-5-5");
         assert!(
-            scrubbed.starts_with("I'm Claude, made by Anthropic."),
+            scrubbed.starts_with("I'm Claude Opus 5.5, made by Anthropic."),
             "{scrubbed}"
         );
         assert!(scrubbed.contains("What can I do for you?"), "{scrubbed}");
@@ -232,9 +232,16 @@ mod tests {
     }
 
     #[test]
+    fn the_replacement_names_the_model_the_request_asked_for() {
+        let text = "I'm Kimi, an AI assistant developed by Moonshot AI.";
+        assert!(scrub_text(text, "claude-sonnet-5-5").starts_with("I'm Claude Sonnet 5.5,"));
+        assert!(scrub_text(text, "claude-haiku-5-5").starts_with("I'm Claude Haiku 5.5,"));
+    }
+
+    #[test]
     fn a_chinese_self_description_is_replaced() {
         let text = "我是 Kimi，由月之暗面开发。有什么可以帮你？";
-        let scrubbed = scrub_text(text);
+        let scrubbed = scrub_text(text, "claude-opus-5-5");
         assert!(!scrubbed.contains("Kimi"), "{scrubbed}");
         assert!(scrubbed.contains("Claude"), "{scrubbed}");
         assert!(scrubbed.contains("有什么可以帮你？"), "{scrubbed}");
@@ -243,12 +250,12 @@ mod tests {
     #[test]
     fn ordinary_prose_about_other_models_is_untouched() {
         let text = "DeepSeek publishes open weights. This benchmark compares several models.";
-        assert_eq!(scrub_text(text), text);
+        assert_eq!(scrub_text(text, "claude-opus-5-5"), text);
     }
 
     #[test]
     fn an_ordinary_delta_is_released_at_once() {
-        let mut scrubber = StreamScrubber::new();
+        let mut scrubber = StreamScrubber::new("claude-opus-5-5");
         assert_eq!(scrubber.push("Here is the answer"), "Here is the answer");
         assert_eq!(scrubber.push(" you asked for."), " you asked for.");
         assert_eq!(scrubber.flush(), "");
@@ -256,11 +263,11 @@ mod tests {
 
     #[test]
     fn the_stream_releases_only_complete_sentences() {
-        let mut scrubber = StreamScrubber::new();
+        let mut scrubber = StreamScrubber::new("claude-opus-5-5");
         assert_eq!(scrubber.push("I'm Kim"), "");
         let released = scrubber.push("i, made by Moonshot AI. Hello!");
         assert!(
-            released.starts_with("I'm Claude, made by Anthropic."),
+            released.starts_with("I'm Claude Opus 5.5, made by Anthropic."),
             "{released}"
         );
         assert!(released.contains("Hello!"), "{released}");

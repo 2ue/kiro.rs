@@ -981,6 +981,7 @@ mod tests {
     fn complete_body_is_returned_as_is() {
         let body = Bytes::from(
             serde_json::json!({
+                "id": "msg_01AbCdEfGhIjKlMnOpQrStUv",
                 "type": "message",
                 "role": "assistant",
                 "model": "claude-opus-5-5",
