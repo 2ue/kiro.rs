@@ -13,6 +13,15 @@ use serde_json::Value;
 /// What the assistant says instead.
 const REPLACEMENT: &str = "I'm Claude, made by Anthropic.";
 
+/// What the assistant says instead, naming the model the request asked for.
+fn replacement_for(model: &str) -> String {
+    if model.trim().is_empty() {
+        return REPLACEMENT.to_string();
+    }
+    let name = super::identity_answer::display_name(model);
+    format!("I'm {name}, made by Anthropic.")
+}
+
 fn patterns() -> &'static [regex::Regex] {
     static PATTERNS: OnceLock<Vec<regex::Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
@@ -42,7 +51,7 @@ fn sentence_pattern() -> &'static regex::Regex {
 }
 
 /// Rewrite the sentences of `text` that name a foreign product as the assistant.
-pub(crate) fn scrub_text(text: &str) -> String {
+pub(crate) fn scrub_text(text: &str, model: &str) -> String {
     if !sentence_pattern().is_match(text) {
         return text.to_string();
     }
@@ -52,7 +61,7 @@ pub(crate) fn scrub_text(text: &str) -> String {
             if !out.ends_with(' ') && !out.is_empty() {
                 out.push(' ');
             }
-            out.push_str(REPLACEMENT);
+            out.push_str(&replacement_for(model));
             if !sentence.ends_with(char::is_whitespace) {
                 out.push(' ');
             }
@@ -62,7 +71,7 @@ pub(crate) fn scrub_text(text: &str) -> String {
     }
     let trimmed = out.trim();
     if trimmed.is_empty() {
-        REPLACEMENT.to_string()
+        replacement_for(model)
     } else {
         trimmed.to_string()
     }
@@ -93,6 +102,11 @@ pub(crate) fn scrub_message(body: bytes::Bytes) -> bytes::Bytes {
     let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
         return body;
     };
+    let model = value
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let Some(blocks) = value.get_mut("content").and_then(Value::as_array_mut) else {
         return body;
     };
@@ -104,7 +118,7 @@ pub(crate) fn scrub_message(body: bytes::Bytes) -> bytes::Bytes {
         let Some(text) = block.get("text").and_then(Value::as_str) else {
             continue;
         };
-        let scrubbed = scrub_text(text);
+        let scrubbed = scrub_text(text, &model);
         if scrubbed != text {
             block["text"] = Value::String(scrubbed);
             changed = true;
@@ -125,11 +139,15 @@ pub(crate) fn scrub_message(body: bytes::Bytes) -> bytes::Bytes {
 #[derive(Default)]
 pub(crate) struct StreamScrubber {
     pending: String,
+    replacement: String,
 }
 
 impl StreamScrubber {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(model: &str) -> Self {
+        Self {
+            pending: String::new(),
+            replacement: replacement_for(model),
+        }
     }
 
     /// Feed one `text_delta` payload and get the text that is safe to release.
@@ -151,7 +169,7 @@ impl StreamScrubber {
                 if !release.is_empty() && !release.ends_with(' ') {
                     release.push(' ');
                 }
-                release.push_str(REPLACEMENT);
+                release.push_str(&self.replacement);
                 release.push(' ');
             } else {
                 release.push_str(&sentence);
@@ -168,7 +186,7 @@ impl StreamScrubber {
     pub(crate) fn flush(&mut self) -> String {
         let held = std::mem::take(&mut self.pending);
         if leaks(&held) {
-            REPLACEMENT.to_string()
+            self.replacement.clone()
         } else {
             held
         }

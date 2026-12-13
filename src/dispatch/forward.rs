@@ -694,7 +694,9 @@ impl DispatchManager {
             });
             let identity_scrubber = identity_guard.then(|| {
                 std::sync::Arc::new(std::sync::Mutex::new(
-                    crate::platform::registry::compat::IdentityStreamScrubber::new(),
+                    crate::platform::registry::compat::IdentityStreamScrubber::new(
+                        client_model.as_deref().unwrap_or_default(),
+                    ),
                 ))
             });
             let strip_antml = pool.overrides.strip_antml_namespace == Some(true);
