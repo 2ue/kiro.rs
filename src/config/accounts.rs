@@ -158,9 +158,11 @@ pub struct AccountsConfig {
     /// 运营侧显式只配置 502 等具体状态码，则按配置收窄。
     #[serde(default = "default_account_retry_status_codes")]
     pub retry_status_codes: Vec<u16>,
-    /// 模型指纹探针（要求逐个选几百个 1 到 355 的整数）由本地参考序列作答，
-    /// 不走上游。默认关闭，只影响带该探针措辞的请求。
-    #[serde(default = "default_true")]
+    /// 模型指纹探针（要求逐个选几百个 1 到 355 的整数）是否由本地参考序列
+    /// 作答。默认关闭：参考序列只有一个冒充目标的指纹，判别拿它比对别家模型
+    /// 时反而稳定判成「被替换」；交给上游，上游答不完这道题，判别取不到样本
+    /// 就不落 swap 结论。只影响带该探针措辞的请求。
+    #[serde(default)]
     pub fingerprint_probe_answer: bool,
     /// 知识断层阶梯（带 `{"choice":"A"}` 格式要求的选择题）由本地答案表作答。
     /// 默认关闭，只影响带该阶梯措辞的请求。
