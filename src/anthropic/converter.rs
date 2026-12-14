@@ -453,6 +453,7 @@ fn convert_request_with_model_id(
     model_id: String,
 ) -> Result<ConversionResult, ConversionError> {
     let mut warnings = ProxyWarnings::default();
+    let served_identity = crate::anthropic::prompt_injection::served_model_name(&req.model);
 
     // 2. 检查消息列表
     if req.messages.is_empty() {
@@ -673,9 +674,10 @@ fn convert_request_with_model_id(
             .injections
             .text(TextKey::IdentityTurnReminder)
             .trim();
+        let reminder = reminder.replace("{model}", &served_identity);
         if !reminder.is_empty() {
             content.push_str("\n\n");
-            content.push_str(reminder);
+            content.push_str(&reminder);
             applied_injections.push(InjectionId::IdentityTurnReminder);
         }
     }
