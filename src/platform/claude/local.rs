@@ -132,6 +132,7 @@ impl LocalEndpointRenderer for super::ClaudeAdapter {
                 super::features::prompt_injection::apply_to_system(
                     &mut payload.system,
                     context.injections,
+                    &payload.model,
                 );
             }
             let _multimodal_report = if let Some(image_processing) = context.image_processing {
