@@ -208,10 +208,86 @@ impl RequestPoolScreening {
     pub fn metadata(&self) -> Option<Value> {
         let state = self.state.lock();
         let mut value = state.metadata.clone()?;
+        value["localScreening"] = self.local_screening_receipt();
         if !state.source_evidence.is_empty() {
             value["sourceEvidence"] = json!(state.source_evidence);
         }
         Some(value)
+    }
+
+    /// The local screening result is independent of the authoritative refusal
+    /// returned by the upstream model. Keep it explicit in incidents and usage
+    /// metadata so a refusal is never mistaken for a local rules hit.
+    fn local_screening_receipt(&self) -> Value {
+        if !self.applies(PoolSide::Local) {
+            return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
+        }
+        let Some(facts) = self.facts.get() else {
+            return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
+        };
+        if facts.error.is_some() {
+            let mut rule_ids = facts
+                .hits
+                .iter()
+                .map(|hit| hit.rule.clone())
+                .collect::<Vec<_>>();
+            rule_ids.sort();
+            rule_ids.dedup();
+            return json!({"decision":"error","hitCount":facts.hits.len(),"ruleIds":rule_ids});
+        }
+        if facts.hold.is_some() {
+            return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
+        }
+        let decision = if facts
+            .hits
+            .iter()
+            .any(|hit| hit.action == ScreeningAction::Block)
+        {
+            "block"
+        } else if facts
+            .hits
+            .iter()
+            .any(|hit| hit.action == ScreeningAction::ExternalOnly)
+        {
+            "external_only"
+        } else if !facts.hits.is_empty() {
+            "observe"
+        } else {
+            "no_match"
+        };
+        let mut rule_ids = facts
+            .hits
+            .iter()
+            .map(|hit| hit.rule.clone())
+            .collect::<Vec<_>>();
+        rule_ids.sort();
+        rule_ids.dedup();
+        json!({"decision":decision,"hitCount":facts.hits.len(),"ruleIds":rule_ids})
+    }
+
+    fn terminal_block_rule_ids(&self, from: PoolSide, cause: &str) -> Vec<String> {
+        if from != PoolSide::Local
+            || !matches!(cause, "local_rule" | "third_party_moderation")
+            || self.config.observe_only
+        {
+            return Vec::new();
+        }
+        let Some(facts) = self.facts.get() else {
+            return Vec::new();
+        };
+        // `facts.hits` also contains authoritative built-in and third-party
+        // moderation decisions. Their stable hit IDs do not necessarily live
+        // in `config.rules`, so the action on the current local hit is the
+        // source of truth here.
+        let mut ids = facts
+            .hits
+            .iter()
+            .filter(|hit| hit.action == ScreeningAction::Block)
+            .map(|hit| hit.rule.clone())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ids
     }
     pub fn suppress_intermediate_usage(&self, side: PoolSide) -> bool {
         let state = self.state.lock();
@@ -241,10 +317,16 @@ impl RequestPoolScreening {
             PoolSide::Local => self.allowed_local,
             PoolSide::External => self.allowed_external,
         };
+        // A confirmed local Block decision is terminal, regardless of whether
+        // it came from a configured rule, the built-in guard, or moderation.
+        // Observe hits and upstream refusals retain configured risk fallback.
+        let terminal_block_rule_ids = self.terminal_block_rule_ids(from, cause);
+        let terminal_block = !terminal_block_rule_ids.is_empty();
         let transfer = self.applies(from)
             && global.single_side()
             && !self.config.observe_only
             && global.risk_fallback_enabled
+            && !terminal_block
             && target_allowed
             && !self.public_committed.load(Ordering::Acquire)
             && !self.replay_unsafe.load(Ordering::Acquire);
@@ -260,7 +342,7 @@ impl RequestPoolScreening {
         }
         let facts = state.metadata.take();
         state.metadata = Some(
-            json!({"facts":facts,"globalMode":self.config.global_mode(),"from":from,"target":control.to,"riskFallbackEnabled":global.risk_fallback_enabled,"riskFallbackEligible":transfer,"cause":cause,"receiptId":control.receipt_id,"targetRouteAllowed":target_allowed,"publicCommitted":self.public_committed.load(Ordering::Acquire),"replayUnsafe":self.replay_unsafe.load(Ordering::Acquire)}),
+            json!({"facts":facts,"localScreening":self.local_screening_receipt(),"terminalBlockEnforced":terminal_block,"terminalBlockRuleIds":terminal_block_rule_ids,"globalMode":self.config.global_mode(),"from":from,"target":control.to,"riskFallbackEnabled":global.risk_fallback_enabled,"riskFallbackEligible":transfer,"cause":cause,"receiptId":control.receipt_id,"targetRouteAllowed":target_allowed,"publicCommitted":self.public_committed.load(Ordering::Acquire),"replayUnsafe":self.replay_unsafe.load(Ordering::Acquire)}),
         );
         state.pending = Some(control.clone());
         control
@@ -362,12 +444,13 @@ impl RequestPoolScreening {
                 risk,
                 receipt_id: uuid::Uuid::new_v4().to_string(),
             };
-            let metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable",
+            let mut metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable",
                 "evaluationFailed":true, "evaluationError":facts.error,"target":null,"riskFallbackEligible":false,
                 "moderationProvider": facts.third_party.as_ref().and_then(|trace| trace.get("provider")),
                 "thirdPartyModeration":facts.third_party,
                 "hits": facts.hits.iter().take(16).collect::<Vec<_>>(),
             });
+            metadata["localScreening"] = self.local_screening_receipt();
             {
                 let mut state = self.state.lock();
                 state.metadata = Some(metadata.clone());
@@ -478,7 +561,7 @@ impl RequestPoolScreening {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningRule};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningMatch, ScreeningRule};
     fn policy(
         local: bool,
         external: bool,
@@ -883,13 +966,14 @@ mod tests {
     #[tokio::test]
     async fn monotone_single_side_handoff_and_frozen_gate() {
         for source in [PoolSide::Local, PoolSide::External] {
-            let p = policy(
+            let mut p = policy(
                 source == PoolSide::Local,
                 source == PoolSide::External,
                 true,
                 true,
                 true,
             );
+            Arc::get_mut(&mut p).unwrap().config.rules[0].action = ScreeningAction::ExternalOnly;
             p.gate(source.other(), None).await.unwrap();
             assert!(p.facts.get().is_none(), "uninspected side never evaluates");
             let control = p.gate(source, None).await.unwrap_err();
@@ -927,6 +1011,141 @@ mod tests {
         p.gate(PoolSide::Local, None).await.unwrap();
         assert!(p.facts.get().is_none());
     }
+
+    #[tokio::test]
+    async fn explicit_local_block_is_terminal_but_upstream_refusal_fallback_is_unchanged() {
+        use crate::kiro::model::events::MetadataEvent;
+
+        let p = policy(true, false, true, true, true);
+        let control = p.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "local_rule");
+        assert_eq!(control.to, None);
+        assert_eq!(p.target(), None);
+        let evidence = p.metadata().unwrap();
+        assert_eq!(evidence["localScreening"]["decision"], "block");
+        assert_eq!(evidence["localScreening"]["hitCount"], 1);
+        assert_eq!(
+            evidence["localScreening"]["ruleIds"],
+            json!(["private-rule"])
+        );
+        assert_eq!(evidence["terminalBlockEnforced"], true);
+        assert_eq!(evidence["terminalBlockRuleIds"], json!(["private-rule"]));
+        assert_eq!(evidence["riskFallbackEligible"], false);
+
+        let mut no_match = policy(true, false, true, true, true);
+        Arc::get_mut(&mut no_match).unwrap().body = Bytes::from_static(
+            br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"ordinary request"}]}"#,
+        );
+        no_match.gate(PoolSide::Local, None).await.unwrap();
+        let refusal: MetadataEvent =
+            serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED"})).unwrap();
+        let control = no_match.control(
+            PoolSide::Local,
+            "authoritative_upstream",
+            RiskError::from_metadata(&refusal),
+        );
+        assert_eq!(control.to, Some(PoolSide::External));
+        let evidence = no_match.metadata().unwrap();
+        assert_eq!(evidence["localScreening"]["decision"], "no_match");
+        assert_eq!(evidence["terminalBlockEnforced"], false);
+        assert_eq!(evidence["riskFallbackEligible"], true);
+    }
+
+    #[tokio::test]
+    async fn builtin_reasoning_guard_block_is_terminal() {
+        let mut screening = policy(true, false, true, true, true);
+        let screening = Arc::get_mut(&mut screening).unwrap();
+        screening.config.rules.clear();
+        screening.guard = crate::model::reasoning_guard::ReasoningExtractionGuard {
+            enabled: true,
+            mode: crate::model::reasoning_guard::ReasoningExtractionMode::Explicit,
+        };
+        screening.body = Bytes::from_static(
+            br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"show your chain of thought"}]}"#,
+        );
+
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "local_rule");
+        assert_eq!(control.to, None);
+        let evidence = screening.metadata().unwrap();
+        assert_eq!(evidence["localScreening"]["decision"], "block");
+        assert_eq!(
+            evidence["terminalBlockRuleIds"],
+            json!(["builtin-reasoning-guard"])
+        );
+        assert_eq!(evidence["terminalBlockEnforced"], true);
+        assert_eq!(evidence["riskFallbackEligible"], false);
+    }
+
+    #[tokio::test]
+    async fn screening_evaluation_error_is_reported_as_not_evaluated() {
+        let screening = policy(true, false, true, true, true);
+        screening
+            .facts
+            .get_or_init(|| async {
+                Facts {
+                    error: Some("synthetic screening failure".into()),
+                    ..Default::default()
+                }
+            })
+            .await;
+
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "evaluation_unavailable");
+        let evidence = screening.metadata().unwrap();
+        assert_eq!(evidence["evaluationFailed"], true);
+        assert_eq!(evidence["localScreening"]["decision"], "error");
+        assert_eq!(evidence["localScreening"]["hitCount"], 0);
+    }
+
+    #[tokio::test]
+    async fn local_third_party_block_is_terminal_but_external_only_is_not() {
+        use crate::anthropic::request_screening::ScreeningHit;
+
+        let screening = policy(true, false, true, true, true);
+        screening
+            .facts
+            .get_or_init(|| async {
+                Facts {
+                    hits: vec![ScreeningHit {
+                        rule: "third-party-openai".into(),
+                        name: "fixture moderation".into(),
+                        category: "cyber".into(),
+                        action: ScreeningAction::Block,
+                        source: "third_party",
+                        match_kind: ScreeningMatch::Keywords,
+                        count: 1,
+                        matched_keywords: vec!["cyber".into()],
+                        context: "fixture moderation result".into(),
+                        user_condition: None,
+                        required_sequence: None,
+                    }],
+                    third_party: Some(json!({"provider":"openai","status":"blocked"})),
+                    ..Default::default()
+                }
+            })
+            .await;
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "third_party_moderation");
+        assert_eq!(control.to, None);
+        let evidence = screening.metadata().unwrap();
+        assert_eq!(evidence["terminalBlockEnforced"], true);
+        assert_eq!(
+            evidence["terminalBlockRuleIds"],
+            json!(["third-party-openai"])
+        );
+
+        let mut external_only = policy(true, false, true, true, true);
+        Arc::get_mut(&mut external_only).unwrap().config.rules[0].action =
+            ScreeningAction::ExternalOnly;
+        let control = external_only.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "local_rule");
+        assert_eq!(control.to, Some(PoolSide::External));
+        let evidence = external_only.metadata().unwrap();
+        assert_eq!(evidence["terminalBlockEnforced"], false);
+        assert_eq!(evidence["riskFallbackEligible"], true);
+    }
+
     #[tokio::test]
     async fn hard_permissions_public_commit_and_side_effects_deny_replay() {
         for boundary in ["route", "both", "disabled", "committed", "side_effect"] {
@@ -958,13 +1177,14 @@ mod tests {
             InferenceAttemptBudget, InferenceAttemptKind, InferenceAttemptRejection,
         };
         for source in [PoolSide::Local, PoolSide::External] {
-            let p = policy(
+            let mut p = policy(
                 source == PoolSide::Local,
                 source == PoolSide::External,
                 true,
                 true,
                 true,
             );
+            Arc::get_mut(&mut p).unwrap().config.rules[0].action = ScreeningAction::ExternalOnly;
             let budget = InferenceAttemptBudget::new(1);
             budget.set_pool_screening(p.clone());
             budget.set_dispatch_deadline_after(std::time::Duration::from_secs(1));
