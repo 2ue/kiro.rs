@@ -13610,6 +13610,18 @@ fn claude_code_mimic_profile_forces_cli_headers_and_request_id() {
 #[test]
 fn header_overrides_apply_after_auth_but_reject_sensitive_names() {
     let mut pool = test_pool("https://example.com/v1", true);
+    for name in ["x-kiro-user-id", "x-kiro-session-id"] {
+        let mut incoming = HeaderMap::new();
+        incoming.insert(name, HeaderValue::from_static("internal"));
+        assert!(!forward_generic_headers(&incoming).contains_key(name));
+        assert!(
+            normalize_external_pool_header_overrides(HashMap::from([(
+                name.to_string(),
+                "fixed".to_string()
+            )]))
+            .is_err()
+        );
+    }
     pool.header_overrides = normalize_external_pool_header_overrides(HashMap::from([(
         "anthropic-beta".to_string(),
         "claude-code-20250219".to_string(),

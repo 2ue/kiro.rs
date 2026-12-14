@@ -222,6 +222,25 @@ pub(crate) async fn deliver(
     model: String,
     requested_stream: bool,
 ) -> Response {
+    if matches!(
+        response.status(),
+        StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST
+    ) && let Some(charge) = fee
+        .finalized_charge()
+        .filter(|charge| charge.is_screening())
+    {
+        let (mut parts, _) = response.into_parts();
+        parts.headers.remove("x-error-source");
+        parts.headers.remove("x-error-code");
+        parts.headers.remove("x-should-retry");
+        return refusal_response(
+            parts,
+            &model,
+            "Request blocked by the content risk protection policy. Review the request or contact the service operator.",
+            refusal_usage(&fee, charge.billable_output_tokens),
+            requested_stream,
+        );
+    }
     let is_sse = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -407,7 +426,7 @@ pub(crate) async fn deliver(
     {
         return response;
     }
-    let (mut parts, body) = response.into_parts();
+    let (parts, body) = response.into_parts();
     let bytes = match axum::body::to_bytes(body, MAX_ERROR_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -456,44 +475,13 @@ pub(crate) async fn deliver(
         })
     };
     if let (Some(text), Some(charge)) = (text, charge) {
-        let id = parts
-            .headers
-            .get("request-id")
-            .or_else(|| parts.headers.get("x-request-id"))
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("msg_policy_refusal")
-            .to_string();
-        let value = json!({"id":id,"type":"message","role":"assistant","model":model,
-            "content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,
-            "usage":usage(refusal_usage(&fee, charge.billable_output_tokens))});
-        parts.status = StatusCode::OK;
-        parts.headers.remove(header::CONTENT_LENGTH);
-        parts.headers.remove(header::CONTENT_ENCODING);
-        parts.headers.remove(header::RETRY_AFTER);
-        if requested_stream {
-            let events = refusal_events(
-                &id,
-                &model,
-                &text,
-                refusal_usage(&fee, charge.billable_output_tokens),
-                0,
-                true,
-            );
-            parts.headers.insert(
-                header::CONTENT_TYPE,
-                axum::http::HeaderValue::from_static("text/event-stream"),
-            );
-            parts.headers.insert(
-                header::CACHE_CONTROL,
-                axum::http::HeaderValue::from_static("no-cache"),
-            );
-            return Response::from_parts(parts, Body::from(events));
-        }
-        parts.headers.insert(
-            header::CONTENT_TYPE,
-            axum::http::HeaderValue::from_static("application/json"),
+        return refusal_response(
+            parts,
+            &model,
+            &text,
+            refusal_usage(&fee, charge.billable_output_tokens),
+            requested_stream,
         );
-        return Response::from_parts(parts, Json(value).into_response().into_body());
     }
     Response::from_parts(parts, Body::from(bytes))
 }
@@ -520,7 +508,7 @@ async fn billable_http_sse_refusal(
     {
         return response;
     }
-    let (mut parts, body) = response.into_parts();
+    let (parts, body) = response.into_parts();
     let bytes = match axum::body::to_bytes(body, MAX_ERROR_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -556,6 +544,22 @@ async fn billable_http_sse_refusal(
         "Request refused by the upstream ({}): {}",
         risk.code, risk.message
     );
+    refusal_response(
+        parts,
+        model,
+        &text,
+        refusal_usage(fee, charge.billable_output_tokens),
+        requested_stream,
+    )
+}
+
+fn refusal_response(
+    mut parts: http::response::Parts,
+    model: &str,
+    text: &str,
+    billable_usage: CacheUsage,
+    requested_stream: bool,
+) -> Response {
     let id = parts
         .headers
         .get("request-id")
@@ -578,14 +582,7 @@ async fn billable_http_sse_refusal(
         );
         return Response::from_parts(
             parts,
-            Body::from(refusal_events(
-                &id,
-                model,
-                &text,
-                refusal_usage(fee, charge.billable_output_tokens),
-                0,
-                true,
-            )),
+            Body::from(refusal_events(&id, model, text, billable_usage, 0, true)),
         );
     }
     parts.headers.insert(
@@ -594,7 +591,7 @@ async fn billable_http_sse_refusal(
     );
     let value = json!({"id":id,"type":"message","role":"assistant","model":model,
         "content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,
-        "usage":usage(refusal_usage(fee, charge.billable_output_tokens))});
+        "usage":usage(billable_usage)});
     Response::from_parts(parts, Json(value).into_response().into_body())
 }
 

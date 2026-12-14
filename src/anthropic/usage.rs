@@ -2664,13 +2664,32 @@ fn sanitize_error_metadata(
 
     let mut final_bytes = serialized_len(&value);
     if final_bytes > max_bytes {
-        value = Value::Object(Map::from_iter([
-            ("metadataTruncated".to_string(), Value::Bool(true)),
-            (
-                "originalMetadataBytes".to_string(),
-                Value::from(original_bytes as u64),
-            ),
-        ]));
+        // Parallel moderation traces can exceed the diagnostic limit. The
+        // final charge is still needed to reconcile raw and billable usage.
+        let mut settlement = serde_json::json!({"metadataTruncated":true});
+        for key in [
+            "upstreamTokenSurcharge",
+            "handlingFeeAssessment",
+            "screeningRejectionStatus",
+        ] {
+            if let Some(item) = value.get_mut(key) {
+                settlement[key] = item.take();
+            }
+        }
+        let budget = max_bytes.saturating_sub(256);
+        if serialized_len(&settlement) > budget {
+            for key in ["upstreamTokenSurcharge", "handlingFeeAssessment"] {
+                if let Some(item) = settlement.get_mut(key).and_then(Value::as_object_mut) {
+                    item.remove("matchedMarkers");
+                    item.remove("currentAttemptMatchedMarkers");
+                }
+            }
+        }
+        value = if serialized_len(&settlement) <= budget {
+            settlement
+        } else {
+            serde_json::json!({"metadataTruncated":true})
+        };
         final_bytes = serialized_len(&value);
     }
 
@@ -4941,6 +4960,33 @@ mod tests {
             cleaned["requestScreening"]["hits"][0]["context"],
             "bounded evidence"
         );
+        assert!(serialized_len(&cleaned) <= ERROR_DIAGNOSTIC_MAX_METADATA_BYTES);
+    }
+
+    #[test]
+    fn handling_fee_audit_survives_oversized_moderation_traces() {
+        let evidence = json!({
+            "poolScreening": {"stages":vec![vec!["x".repeat(500);8];8]},
+            "requestScreening": {"context":"y".repeat(5100)},
+            "upstreamTokenSurcharge": {
+                "billableOutputTokens":19, "addedOutputTokens":19,
+                "matchedMarkers":vec!["z".repeat(256);32],
+            },
+            "handlingFeeAssessment":{"finalDecision":"charge","chargeableReason":"third_party_moderation"},
+            "screeningRejectionStatus":403,
+        });
+        let cleaned = sanitize_error_metadata(
+            Some(evidence),
+            false,
+            false,
+            false,
+            ERROR_DIAGNOSTIC_MAX_METADATA_BYTES,
+        )
+        .unwrap();
+        assert_eq!(cleaned["metadataTruncated"], true);
+        assert_eq!(cleaned["upstreamTokenSurcharge"]["addedOutputTokens"], 19);
+        assert_eq!(cleaned["handlingFeeAssessment"]["finalDecision"], "charge");
+        assert_eq!(cleaned["screeningRejectionStatus"], 403);
         assert!(serialized_len(&cleaned) <= ERROR_DIAGNOSTIC_MAX_METADATA_BYTES);
     }
 

@@ -11631,6 +11631,9 @@ impl ExternalPoolManager {
                 .defer_usage(route.recorder.clone(), record);
         } else if route.inference_attempt_budget.claim_final_usage() {
             if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+                route
+                    .inference_attempt_budget
+                    .settle_screening_charge(&mut record, &route.pricing_catalog);
                 fee.finalize_without_charge(
                     if route.inference_attempt_budget.policy_interrupted()
                         && status != UsageRecordStatus::Success
@@ -14746,6 +14749,8 @@ fn external_pool_header_override_blocked(lower: &str) -> bool {
             | "sec-websocket-accept"
             | "session_id"
             | "conversation_id"
+            | "x-kiro-user-id"
+            | "x-kiro-session-id"
             | "x-codex-turn-state"
             | "x-codex-turn-metadata"
             | "chatgpt-account-id"
@@ -14771,6 +14776,8 @@ fn should_forward_header(name: &HeaderName) -> bool {
             | "upgrade"
             | "authorization"
             | "x-api-key"
+            | "x-kiro-user-id"
+            | "x-kiro-session-id"
             | "x-goog-api-key"
             | "cookie"
             | "accept-encoding"

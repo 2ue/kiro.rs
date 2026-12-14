@@ -444,10 +444,12 @@ impl RequestRejectionAttribution {
                 .clone()
                 .or_else(|| self.controller.state_for(self.identity).ok())
         };
-        let final_budget = self
+        let budget = self
             .inference_budget
             .as_ref()
-            .and_then(std::sync::Weak::upgrade)
+            .and_then(std::sync::Weak::upgrade);
+        let final_budget = budget
+            .as_ref()
             .filter(|budget| budget.pool_screening().is_some() && budget.snapshot().consumed > 0);
         let Some(sample) = self
             .controller
@@ -469,7 +471,7 @@ impl RequestRejectionAttribution {
         else {
             return false;
         };
-        let record = sampled_request_rejection_usage_record_with_metadata_and_context(
+        let mut record = sampled_request_rejection_usage_record_with_metadata_and_context(
             request_id,
             endpoint,
             Some(sample.request_api_key_id),
@@ -487,6 +489,9 @@ impl RequestRejectionAttribution {
         if let Some(budget) = final_budget {
             budget.defer_pre_usage_rejection(self.recorder.clone(), record);
         } else {
+            if screened && let Some(fee) = budget.as_ref().and_then(|b| b.handling_fee()) {
+                fee.apply_screening_charge(&mut record);
+            }
             self.recorder.record(record);
         }
         true

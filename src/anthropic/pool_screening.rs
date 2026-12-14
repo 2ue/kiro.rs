@@ -94,13 +94,20 @@ impl PoolScreeningControl {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Facts {
     hits: Vec<request_screening::ScreeningHit>,
     guard: bool,
     error: Option<String>,
     hold: Option<String>,
     third_party: Option<Value>,
+}
+
+fn blocking_hit(hit: &request_screening::ScreeningHit) -> bool {
+    matches!(
+        hit.action,
+        ScreeningAction::Block | ScreeningAction::ExternalOnly
+    )
 }
 
 #[derive(Debug)]
@@ -236,6 +243,7 @@ impl RequestPoolScreening {
         };
         let transfer = self.applies(from)
             && global.single_side()
+            && !self.config.observe_only
             && global.risk_fallback_enabled
             && target_allowed
             && !self.public_committed.load(Ordering::Acquire)
@@ -257,73 +265,56 @@ impl RequestPoolScreening {
         state.pending = Some(control.clone());
         control
     }
-    async fn check_moderation(&self, facts: &mut Facts) -> Result<(), String> {
-        let moderation = &self.config.third_party_moderation;
-        if !moderation.enabled
-            || facts.hold.is_some()
-            || facts.hits.iter().any(|hit| {
-                matches!(
-                    hit.action,
-                    ScreeningAction::Block | ScreeningAction::ExternalOnly
-                )
-            })
-        {
-            return Ok(());
-        }
-        let input = request_screening::extract_third_party_input(
-            &self.body,
-            &moderation.scopes,
-            moderation.max_input_chars,
-        )?;
-        if input.is_empty() {
-            return Ok(());
-        }
-        let result = super::third_party_moderation::moderate(moderation, &input)
-            .await
-            .map_err(|error| {
-                let reason = super::third_party_moderation::failure_summary(&error);
-                tracing::warn!(request_id = %self.request_id, provider = ?moderation.provider, %reason, "第三方审核未完成，停止请求");
-                reason
+    async fn evaluate(&self, protection: Option<&Arc<ProtectionContext>>) -> Result<Facts, String> {
+        if let Some(context) = protection {
+            let hold = context.existing_block().await.map_err(|error| {
+                tracing::warn!(request_id = %self.request_id, %error, "会话封禁查询失败");
+                "会话封禁查询失败"
             })?;
-        let action = if result.review {
-            ScreeningAction::Observe
-        } else {
-            moderation.action
-        };
-        facts.third_party = Some(json!({
-            "provider": result.provider,
-            "model": result.model,
-            "flagged": result.flagged,
-            "reviewSuggested": result.review,
-            "categories": result.categories,
-            "scores": result.scores,
-            "action": action,
-            "scope": moderation.scopes,
-        }));
-        if result.flagged || result.review {
-            let categories = if result.categories.is_empty() {
-                vec!["flagged".to_string()]
-            } else {
-                result.categories
-            };
-            facts.hits.insert(
-                0,
-                request_screening::ScreeningHit {
-                    rule: format!("third-party-{}", result.provider),
-                    name: "第三方内容审核".into(),
-                    category: categories.join(", "),
-                    action,
-                    source: "third_party",
-                    match_kind: crate::model::request_screening::ScreeningMatch::Keywords,
-                    count: 1,
-                    matched_keywords: categories,
-                    context: format!("{} · {}", result.provider, result.model),
-                    user_condition: None,
-                    required_sequence: None,
-                },
-            );
+            if hold.is_some() {
+                return Ok(Facts {
+                    hold,
+                    ..Default::default()
+                });
+            }
+        } else if self.config.session_protection.enabled || self.config.moderation_enabled() {
+            return Err("审查记录存储不可用".into());
         }
-        Ok(())
+
+        let mut hits = request_screening::inspect_scoped(
+            &self.body,
+            &self.config,
+            &self.route,
+            self.key.as_deref(),
+            protection.and_then(|p| p.downstream_user()),
+            false,
+        )?;
+        let guard = super::reasoning_guard::matched_clause(&self.body, self.guard);
+        if let Some(clause) = &guard {
+            hits.push(request_screening::reasoning_guard_hit(clause));
+        }
+        if self.config.observe_only {
+            for hit in &mut hits {
+                hit.action = ScreeningAction::Observe;
+            }
+        }
+        let mut facts = Facts {
+            hits,
+            guard: guard.is_some(),
+            ..Default::default()
+        };
+        if self.config.moderation_enabled() && !facts.hits.iter().any(blocking_hit) {
+            let result = super::moderation_pipeline::evaluate(
+                &self.config,
+                &self.body,
+                &self.request_id,
+                &mut facts.hits,
+            )
+            .await;
+            facts.error = result.error;
+            facts.third_party = result.trace;
+        }
+        Ok(facts)
     }
     pub async fn gate(
         &self,
@@ -346,68 +337,12 @@ impl RequestPoolScreening {
         let facts = self
             .facts
             .get_or_init(|| async {
-                if (self.config.session_protection.enabled
-                    || self.config.third_party_moderation.enabled)
-                    && protection.is_none()
-                {
-                    return Facts {
-                        hits: vec![],
-                        guard: false,
-                        error: Some("审查记录存储不可用".into()),
-                        hold: None,
-                        third_party: None,
-                    };
-                }
-                let hold = if let Some(p) = protection {
-                    match p.existing_block().await {
-                        Ok(v) => v,
-                        Err(e) => {
-                            tracing::warn!(request_id = %self.request_id, error = %e, "会话封禁查询失败");
-                            return Facts {
-                                hits: vec![],
-                                guard: false,
-                                error: Some("会话封禁查询失败".into()),
-                                hold: None,
-                                third_party: None,
-                            };
-                        }
-                    }
-                } else {
-                    None
-                };
-                let mut hits = match request_screening::inspect(
-                    &self.body,
-                    &self.config,
-                    &self.route,
-                    self.key.as_deref(),
-                    false,
-                ) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return Facts {
-                            hits: vec![],
-                            guard: false,
-                            error: Some(e),
-                            hold,
-                            third_party: None,
-                        };
-                    }
-                };
-                let guard = super::reasoning_guard::matched_clause(&self.body, self.guard);
-                if let Some(clause) = &guard {
-                    hits.push(request_screening::reasoning_guard_hit(clause));
-                }
-                let mut facts = Facts {
-                    hits,
-                    guard: guard.is_some(),
-                    error: None,
-                    hold,
-                    third_party: None,
-                };
-                if let Err(error) = self.check_moderation(&mut facts).await {
-                    facts.error = Some(error);
-                }
-                facts
+                self.evaluate(protection)
+                    .await
+                    .unwrap_or_else(|error| Facts {
+                        error: Some(error),
+                        ..Default::default()
+                    })
             })
             .await;
         if facts.error.is_some() {
@@ -429,7 +364,8 @@ impl RequestPoolScreening {
             };
             let metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable",
                 "evaluationFailed":true, "evaluationError":facts.error,"target":null,"riskFallbackEligible":false,
-                "moderationProvider": self.config.third_party_moderation.enabled.then_some(self.config.third_party_moderation.provider),
+                "moderationProvider": facts.third_party.as_ref().and_then(|trace| trace.get("provider")),
+                "thirdPartyModeration":facts.third_party,
                 "hits": facts.hits.iter().take(16).collect::<Vec<_>>(),
             });
             {
@@ -452,7 +388,9 @@ impl RequestPoolScreening {
             }
             return Err(control);
         }
-        let risk = if facts.hold.is_some() {
+        let risk = if self.config.observe_only {
+            None
+        } else if facts.hold.is_some() {
             Some((
                 "existing_session_hold",
                 RiskError::blocked_session().with_non_retryable_request(
@@ -461,14 +399,13 @@ impl RequestPoolScreening {
                         .non_retryable_upstream_refusal,
                 ),
             ))
-        } else if facts.hits.iter().any(|h| {
-            matches!(
-                h.action,
-                ScreeningAction::Block | ScreeningAction::ExternalOnly
-            )
-        }) {
+        } else if let Some(hit) = facts.hits.iter().find(|hit| blocking_hit(hit)) {
             Some((
-                "local_rule",
+                if hit.source == "third_party" {
+                    "third_party_moderation"
+                } else {
+                    "local_rule"
+                },
                 RiskError::local_rules(&facts.hits, facts.guard)
                     .with_non_retryable_local_interception(
                         self.config
@@ -483,37 +420,43 @@ impl RequestPoolScreening {
         metadata["globalMode"] = json!(self.config.global_mode());
         metadata["appliedSide"] = json!(side);
         metadata["sessionBlocked"] = json!(facts.hold.is_some());
+        if let Some(id) = &facts.hold {
+            metadata["incidentId"] = json!(id);
+            metadata["action"] = json!(if self.config.observe_only {
+                "observe"
+            } else {
+                "block"
+            });
+        }
         if let Some(third_party) = &facts.third_party {
             metadata["thirdPartyModeration"] = third_party.clone();
         }
         self.state.lock().metadata = Some(metadata);
         if let Some((cause, risk)) = risk {
-            let incident_source = if facts.hits.iter().any(|hit| hit.source == "third_party") {
-                "third_party_moderation"
-            } else {
-                cause
-            };
             let control = self.control(side, cause, risk.clone());
-            if cause == "local_rule"
-                && let Some(p) = protection
+            if let Some(p) = protection
                 && let Err(error) = p.record(
                     &self.request_id,
                     None,
-                    incident_source,
+                    cause,
                     json!({"riskError":risk,"requestScreening":self.metadata(),"poolSide":side}),
-                    p.config.enabled && p.config.block_on_local_rule,
+                    facts.hold.is_none() && p.config.enabled && p.config.block_on_local_rule,
                 ).await
             {
                 tracing::error!(%error, "failed to persist screening block");
             }
             return Err(control);
         }
-        if !facts.hits.is_empty()
+        if (!facts.hits.is_empty() || facts.hold.is_some())
             && let Some(p) = protection
         {
-            let source = match side {
-                PoolSide::Local => "request_screening_observe_local",
-                PoolSide::External => "request_screening_observe_external",
+            let source = if facts.hold.is_some() {
+                "existing_session_hold"
+            } else {
+                match side {
+                    PoolSide::Local => "request_screening_observe_local",
+                    PoolSide::External => "request_screening_observe_external",
+                }
             };
             if let Err(error) = p
                 .record(
@@ -563,6 +506,167 @@ mod tests {
         RequestPoolScreening::new(config,Bytes::from_static(br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"screeningfixture"}]}"#),ReasoningExtractionGuard::default(),"/cc/v1/messages".into(),None,"req_fixture".into(),allowed_local,allowed_external)
     }
     #[tokio::test]
+    async fn shared_key_holds_match_the_distributor_user_and_complete_history_only() {
+        use crate::storage::screening;
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let first = json!([
+            {"role":"user","content":"shared opening"},
+            {"role":"assistant","content":"shared answer"},
+            {"role":"user","content":"the exact blocked turn"}
+        ]);
+        let mut next = first.clone();
+        next[0]["content"] = json!([{"type":"text","text":"shared opening"}]);
+        next.as_array_mut().unwrap().extend([
+            json!({"role":"assistant","content":"answer"}),
+            json!({"role":"user","content":"screeningfixture"}),
+        ]);
+        let make = |key: &str,
+                    user: Option<&str>,
+                    session: Option<&str>,
+                    messages: &Value,
+                    observe: bool| {
+            let mut policy = policy(true, false, true, true, true);
+            let p = Arc::get_mut(&mut policy).unwrap();
+            p.request_id = uuid::Uuid::new_v4().to_string();
+            p.config.observe_only = observe;
+            p.config.session_protection.enabled = true;
+            p.config.session_protection.require_downstream_user = true;
+            p.config.session_protection.match_history_prefix = true;
+            p.body = Bytes::from(json!({"messages":messages}).to_string());
+            let mut headers = http::HeaderMap::new();
+            if let Some(user) = user {
+                headers.insert("x-kiro-user-id", user.parse().unwrap());
+            }
+            if let Some(id) = session {
+                headers.insert("x-kiro-session-id", id.parse().unwrap());
+            }
+            let ctx = ProtectionContext::new(
+                store.pool().clone(),
+                p.config.session_protection.clone(),
+                &headers,
+                p.body.clone(),
+                &p.body,
+                p.route.clone(),
+                Some(key.to_owned()),
+                None,
+                None,
+                "test-hash",
+                &super::super::request_facts::probe_raw_messages_body(&p.body),
+            )
+            .unwrap();
+            (policy, ctx)
+        };
+        let downstream_id = "partner/sub-agent/customer-7";
+        let user = Some(downstream_id);
+        for session in [Some(uuid.as_str()), None] {
+            let (p, ctx) = make("shared", user, session, &first, false);
+            let origin = ctx
+                .record(
+                    &p.request_id,
+                    None,
+                    "upstream_refusal",
+                    json!({"signals":["cyber"]}),
+                    true,
+                )
+                .await
+                .unwrap();
+            for (key, who) in [
+                ("shared", None),
+                ("shared", Some("partner/other/customer-7")),
+                ("other", user),
+            ] {
+                let (_, other) = make(key, who, session, &next, false);
+                assert!(other.existing_block().await.unwrap().is_none());
+                assert_ne!(ctx.downstream_user(), other.downstream_user());
+            }
+            if session.is_none() {
+                let mut prefill = first.clone();
+                prefill
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"role":"assistant","content":"prefill"}));
+                let (_, extension) = make("shared", user, None, &prefill, false);
+                assert!(extension.session_id.is_none());
+                assert_eq!(
+                    extension.existing_block().await.unwrap().as_ref(),
+                    Some(&origin)
+                );
+                assert_eq!(extension.conversation_id(), ctx.conversation_id());
+                let mut branch = next.clone();
+                branch[2]["content"] = json!("different turn");
+                assert!(
+                    make("shared", user, None, &branch, false)
+                        .1
+                        .existing_block()
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    make("shared", user, None, &json!([first[0]]), false)
+                        .1
+                        .session_id
+                        .is_none()
+                );
+            }
+            for observe in [false, true] {
+                let (mut p, ctx) = make("shared", user, session, &next, observe);
+                // A malformed body would fail local parsing if the stored hold didn't short-circuit.
+                Arc::get_mut(&mut p).unwrap().body = Bytes::from_static(b"invalid");
+                let result = p.gate(PoolSide::Local, Some(&ctx)).await;
+                if observe {
+                    result.unwrap();
+                } else {
+                    let control = result.unwrap_err();
+                    assert_eq!(control.cause, "existing_session_hold");
+                    assert_eq!(control.to, Some(PoolSide::External));
+                }
+                let page = screening::search(
+                    store.pool(),
+                    &screening::IncidentQuery {
+                        kind: Some("session".into()),
+                        keyword: p.request_id.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(page["total"], 1);
+                let row = &page["items"][0];
+                assert_eq!(row["sessionBlocked"], true);
+                let data = &row["data"]["requestScreening"];
+                let facts = if observe { data } else { &data["facts"] };
+                assert_eq!(facts["incidentId"], origin);
+                assert_eq!(facts["action"], if observe { "observe" } else { "block" });
+                assert_eq!(facts["hits"], json!([]));
+                assert!(!row.to_string().contains(downstream_id));
+            }
+            assert!(
+                screening::release(store.pool(), &origin, "reviewed")
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                make("shared", user, session, &next, false)
+                    .1
+                    .existing_block()
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn screening_empty_responses_deduplicate_per_account_and_respect_scope() {
         use super::super::inference_attempt_budget::InferenceAttemptBudget;
         use crate::storage::screening;
@@ -592,6 +696,7 @@ mod tests {
                 protection,
                 &headers,
                 p.body.clone(),
+                &p.body,
                 p.route.clone(),
                 Some("empty-test".into()),
                 None,
@@ -693,6 +798,7 @@ mod tests {
                 mutable.config.session_protection.clone(),
                 &HeaderMap::new(),
                 mutable.body.clone(),
+                &mutable.body,
                 mutable.route.clone(),
                 Some("sample-key".into()),
                 None,

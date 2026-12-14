@@ -6602,6 +6602,10 @@ impl CredentialUsageContext {
             return;
         }
         if let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee() {
+            self.request
+                .latency
+                .inference_attempt_budget
+                .settle_screening_charge(&mut record, &self.request.pricing_catalog);
             // An early policy abort proves a risk observation, not a clean
             // upstream terminal. It and every other final non-billable result
             // must seal NoCharge before a public adapter sees the response.
@@ -7414,7 +7418,7 @@ fn prepare_usage_context_with_inference_attempt_budget(
         downstream_stop_reason: Arc::new(Mutex::new(None)),
         conversation_id: inference_attempt_budget
             .protection()
-            .and_then(|p| p.session_id.clone())
+            .and_then(|p| p.conversation_id().cloned())
             .or(conversation_id),
         request_api_key_id,
         prompt_cache_scope_conversation_id: stable_conversation_id,
