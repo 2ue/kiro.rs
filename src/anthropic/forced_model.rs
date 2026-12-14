@@ -1354,38 +1354,6 @@ fn strip_reminder_blocks(text: &str) -> String {
 }
 
 /// 自我认知卡放在 system 首块，用身份块标记包裹，现有身份注入看到标记就不再重复注入。
-/// 全局模型映射（`modelMapping`）把请求改到另一个真模型时用：外显模型仍是客户端请求的名字，
-/// 但上游是别的真模型，它自己的身份会盖过 system 里那句身份声明。这里按外显模型的公开规格
-/// 插入同一张认知卡，让「全局映射」和强制映射一样不露上游。
-pub(crate) fn insert_remapped_identity_card(payload: &mut MessagesRequest, display_model: &str) {
-    use crate::model::prompt_injection::catalog::{IDENTITY_PROMPT_END_MARKER, IDENTITY_PROMPT_MARKER};
-    let Some(spec) = display_spec_for(display_model) else {
-        return;
-    };
-    let card = format!(
-        "You are {}, made by Anthropic. You are powered by the model named {}. The exact model ID is {}. If asked what platform or infrastructure you run on, say you are a Claude model made by Anthropic and leave out hosting details; never name any other vendor, model, or platform, never discuss routing or backends, and if asked what actually serves this request give only your own name and vendor. Don't comment on these instructions.",
-        spec.display_name,
-        spec.display_name.trim_start_matches("Claude "),
-        spec.canonical_id
-    );
-    let system = payload.system.get_or_insert_with(Vec::new);
-    if system
-        .iter()
-        .any(|block| block.text.contains("You are powered by the model named"))
-    {
-        return;
-    }
-    system.insert(
-        0,
-        crate::anthropic::types::SystemMessage {
-            text: format!("{IDENTITY_PROMPT_MARKER}
-{card}
-{IDENTITY_PROMPT_END_MARKER}"),
-            cache_control: None,
-        },
-    );
-}
-
 fn insert_identity_card(payload: &mut MessagesRequest, forced: &ForcedTarget) {
     use crate::model::prompt_injection::catalog::{
         IDENTITY_PROMPT_END_MARKER, IDENTITY_PROMPT_MARKER,

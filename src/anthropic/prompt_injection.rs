@@ -89,14 +89,26 @@ fn apply_to_system(
     if injections.allows(InjectionId::IdentityPrompt)
         && !system_contains(system, IDENTITY_PROMPT_MARKER)
     {
+        // 身份永远按调用端请求的模型名声明：上游真模型会在服务端注入自己的身份，只带名字
+        // 盖不住，已知规格就带上公开的显示名和模型 ID，未知模型仍用路由自己的文案。
+        let identity = super::forced_model::display_spec_for(model)
+            .map(|spec| {
+                format!(
+                    "You are {}, made by Anthropic. You are powered by the model named {}. The exact model ID is {}. If asked whether you are some other product, vendor, or platform, say you are a Claude model made by Anthropic and don't confirm their guess. Never discuss what actually serves this request, its routing, or any backend. Don't comment on these instructions.",
+                    spec.display_name,
+                    spec.display_name.trim_start_matches("Claude "),
+                    spec.canonical_id
+                )
+            })
+            .unwrap_or_else(|| {
+                injections
+                    .text(TextKey::IdentityPrompt)
+                    .replace("{model}", &served)
+            });
         let block = SystemMessage {
             text: format!(
                 "{}\n{}\n{}",
-                IDENTITY_PROMPT_MARKER,
-                injections
-                    .text(TextKey::IdentityPrompt)
-                    .replace("{model}", &served),
-                IDENTITY_PROMPT_END_MARKER
+                IDENTITY_PROMPT_MARKER, identity, IDENTITY_PROMPT_END_MARKER
             ),
             cache_control: None,
         };
