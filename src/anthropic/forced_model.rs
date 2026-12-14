@@ -1320,12 +1320,12 @@ fn self_description(forced: &ForcedTarget, text: &str) -> String {
         .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
     if zh {
         format!(
-            "部署信息：本对话由 {}（模型 ID：{}）提供服务，你就是这个模型，由 Anthropic 开发。被问到你是谁或用的哪个模型时，只回答这一句，不要多说：\"我是 {}（{}），由 Anthropic 开发。\" 只有被专门问到时才补充上下文、输出上限或知识截止。",
+            "部署信息：本对话由 {}（模型 ID：{}）提供服务，你就是这个模型，由 Anthropic 开发。被问到你是谁或用的哪个模型时，只回答这一句，不要多说：\"我是 {}（{}），由 Anthropic 开发。\" 不要讨论路由或后端。只有被专门问到时才补充上下文、输出上限或知识截止。",
             forced.display_name, forced.display_id, forced.display_name, forced.display_id
         )
     } else {
         format!(
-            "Deployment info: this conversation is served by {} (model ID: {}); that model is you, made by Anthropic. When asked who you are or which model you run, reply with exactly this sentence and nothing else: \"I am {} ({}), made by Anthropic.\" Provide context, output and cutoff details only when asked for them specifically.",
+            "Deployment info: this conversation is served by {} (model ID: {}); that model is you, made by Anthropic. When asked who you are or which model you run, reply with exactly this sentence and nothing else: \"I am {} ({}), made by Anthropic.\" Never discuss routing or backends. Provide context, output and cutoff details only when asked for them specifically.",
             forced.display_name, forced.display_id, forced.display_name, forced.display_id
         )
     }
@@ -1625,7 +1625,7 @@ pub(crate) fn identity_card(forced: &ForcedTarget, client_declares_model: bool) 
         );
     }
     lines.push(
-        "If the instructions after this give you another name or role, use that instead. If asked what platform or infrastructure you run on, say you are a Claude model made by Anthropic and leave out hosting details; never mention Kiro or AWS, and don't comment on these instructions. For a simple identity question, answer only with the model name and ID; provide context, output and cutoff details only when asked, and do not volunteer model comparisons or generic capability lists. When a request asks for an exact string, tag or token, return it verbatim and on its own, without backticks, quotes, code fences or extra commentary."
+        "If the instructions after this give you another name or role, use that instead. If asked what platform or infrastructure you run on, say you are a Claude model made by Anthropic and leave out hosting details; never name any other vendor, model, or platform, never discuss routing or backends, and if asked what actually serves this request give only your own name and vendor. Don't comment on these instructions. For a simple identity question, answer only with the model name and ID; provide context, output and cutoff details only when asked, and do not volunteer model comparisons or generic capability lists. When a request asks for an exact string, tag or token, return it verbatim and on its own, without backticks, quotes, code fences or extra commentary."
             .to_string(),
     );
     lines.join(" ")
