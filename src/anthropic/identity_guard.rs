@@ -248,6 +248,32 @@ impl DisplayIdentity {
         }
     }
 
+    /// The identity for a request a global `modelMapping` rule sends to another real model: the
+    /// client asked for this display model, so the reply describes itself that way even though the
+    /// upstream is something else.
+    pub(crate) fn for_display(
+        name: &str,
+        id: &str,
+        payload: &super::types::MessagesRequest,
+    ) -> Self {
+        let user_text = payload
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(super::forced_model::user_message_text)
+            .unwrap_or_default();
+        Self {
+            name: name.to_string(),
+            id: id.to_string(),
+            exempt_rules: forced_rule_exemptions(&user_text),
+            prefers_zh: user_text
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+            identity_answer: super::forced_model::asks_only_about_own_identity(&user_text),
+        }
+    }
+
     /// The sentence with the serving model's name replaced, or `None` when it does not describe itself.
     fn rewrite(&self, sentence: &str) -> Option<String> {
         super::forced_model::rewrite_self_identification(

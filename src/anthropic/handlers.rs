@@ -6916,10 +6916,28 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .and_then(|resolution| resolution.upstream_model.as_deref())
         .unwrap_or(&payload.model);
-    let display_identity = model_resolution
-        .as_ref()
-        .and_then(|resolution| resolution.forced.as_ref())
-        .map(|forced| super::identity_guard::DisplayIdentity::for_forced(forced, payload));
+    let display_identity = model_resolution.as_ref().and_then(|resolution| {
+        resolution
+            .forced
+            .as_ref()
+            .map(|forced| super::identity_guard::DisplayIdentity::for_forced(forced, payload))
+            .or_else(|| {
+                resolution.is_remapped().then(|| {
+                    match super::forced_model::display_spec_for(&payload.model) {
+                        Some(spec) => super::identity_guard::DisplayIdentity::for_display(
+                            spec.display_name,
+                            spec.canonical_id,
+                            payload,
+                        ),
+                        None => super::identity_guard::DisplayIdentity::for_display(
+                            &payload.model,
+                            &payload.model,
+                            payload,
+                        ),
+                    }
+                })
+            })
+    });
     let prompt_cache_supported = state
         .model_capabilities
         .supports_prompt_caching_for(prompt_cache_model)
@@ -9786,6 +9804,22 @@ async fn post_messages_inner_impl(
         external.refresh_payload(&external_payload);
     }
     super::prompt_injection::apply_to_messages_request(&local_injections, &mut payload);
+    // 全局模型映射（modelMapping）把请求改到另一个真模型时，上游自己的身份会盖过 system 里的
+    // 身份声明；这里按外显模型的公开规格补一张认知卡，让全局映射与强制映射一样不露上游。
+    if forced_target.is_none() {
+        let client_model = payload.model.clone();
+        let canonical = crate::model::model_identity::canonical_model_id(&client_model);
+        let remapped = runtime_config.model_mapping.enabled
+            && runtime_config.model_mapping.rules.iter().any(|rule| {
+                rule.enabled
+                    && (rule.source == client_model
+                        || crate::model::model_identity::canonical_model_id(&rule.source)
+                            == canonical)
+            });
+        if remapped {
+            super::forced_model::insert_remapped_identity_card(&mut payload, &client_model);
+        }
+    }
     restore_local_thinking_intent(&mut payload, &thinking_intent, forced_target.as_ref());
     let client_model = thinking_intent.model().to_string();
     if let Err(message) = super::thinking_policy::apply_parsed_for_model(
