@@ -5102,6 +5102,7 @@ mod tests {
     #[test]
     fn identity_turn_reminder_is_appended_last_and_switches_on_its_own() {
         use crate::model::prompt_injection::catalog::DEFAULT_IDENTITY_TURN_REMINDER;
+        let expected = DEFAULT_IDENTITY_TURN_REMINDER.replace("{model}", "Claude Sonnet 4");
         let req = base_tool_choice_request(serde_json::json!({"type": "auto"}));
         let baseline = convert_request_with_options(&req, ConverterOptions::default()).unwrap();
 
@@ -5116,7 +5117,7 @@ mod tests {
         let result = convert_request_with_options(&req, options).unwrap();
         let content = current_message_content(&result);
         assert!(
-            content.ends_with(DEFAULT_IDENTITY_TURN_REMINDER),
+            content.ends_with(&expected),
             "identity reminder must be the last instruction in the turn: {content}"
         );
         assert!(content.contains("<language_reminder>"));
@@ -5142,11 +5143,7 @@ mod tests {
         let result = convert_request_with_options(&req, only_identity).unwrap();
         assert_eq!(
             current_message_content(&result),
-            format!(
-                "{}\n\n{}",
-                current_message_content(&baseline),
-                DEFAULT_IDENTITY_TURN_REMINDER
-            )
+            format!("{}\n\n{}", current_message_content(&baseline), expected)
         );
 
         let result = convert_request_with_options(&req, ConverterOptions::default()).unwrap();

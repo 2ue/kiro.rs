@@ -93,7 +93,9 @@ fn apply_to_system(
             text: format!(
                 "{}\n{}\n{}",
                 IDENTITY_PROMPT_MARKER,
-                injections.text(TextKey::IdentityPrompt).replace("{model}", &served),
+                injections
+                    .text(TextKey::IdentityPrompt)
+                    .replace("{model}", &served),
                 IDENTITY_PROMPT_END_MARKER
             ),
             cache_control: None,
@@ -261,11 +263,10 @@ mod tests {
         );
         let system = req.system.expect("system");
         assert_eq!(system.len(), 3);
+        let expected = DEFAULT_IDENTITY_PROMPT.replace("{model}", "Claude Sonnet 4.5");
         assert_eq!(
             system[0].text,
-            format!(
-                "{IDENTITY_PROMPT_MARKER}\n{DEFAULT_IDENTITY_PROMPT}\n{IDENTITY_PROMPT_END_MARKER}"
-            )
+            format!("{IDENTITY_PROMPT_MARKER}\n{expected}\n{IDENTITY_PROMPT_END_MARKER}")
         );
         assert!(system[1].text.starts_with(PROMPT_STEERING_MARKER));
         let language = system[1]
