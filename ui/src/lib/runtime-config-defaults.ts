@@ -1,4 +1,4 @@
-import { canonicalModelId } from './model-identity.js'
+import { canonicalModelId } from './model-identity.ts'
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import { defaultGlobalScreeningPolicy } from './request-screening-policy.ts'
 import type {
@@ -999,6 +999,22 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   requestScreening: {
     ...(screeningTemplates as unknown as RuntimeConfig['requestScreening']),
     globalPolicy: defaultGlobalScreeningPolicy(),
+    thirdPartyModeration: {
+      enabled: false,
+      provider: 'open_ai',
+      baseUrl: 'https://api.openai.com',
+      model: 'omni-moderation-latest',
+      apiKeyConfigured: false,
+      aliyunAccessKeyConfigured: false,
+      aliyunAccessKeyIdMasked: '',
+      aliyunAccessKeySecretConfigured: false,
+      aliyunRegion: 'cn-shanghai',
+      scopes: ['current_user'],
+      action: 'block',
+      timeoutMs: 5000,
+      maxInputChars: 12000,
+      blockThresholdPercent: 65,
+    },
   },
   exposeProxyWarnings: false,
   auditLogRetentionEnabled: false,

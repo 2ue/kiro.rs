@@ -12608,6 +12608,53 @@ fn successful_external_html_response_is_protocol_error() {
 }
 
 #[test]
+fn external_review_reason_is_structured_and_independent_of_enforcement() {
+    for (value, expected) in [
+        (
+            json!({"error":{"type":"CONTENT_FILTERED"}}),
+            "CONTENT_FILTERED",
+        ),
+        (
+            json!({"type":"error","error":{"code":"content_filter"}}),
+            "CONTENT_FILTERED",
+        ),
+        (json!({"error":{"category":" Cyber "}}), "CYBER"),
+        (json!({"error":{"code":"REFUSAL"}}), "refusal"),
+    ] {
+        assert_eq!(external_review_reason(&value), Some(expected));
+        assert!(ExternalAuthoritativeRefusal::from_upstream_error_json(&value).is_none());
+    }
+    for value in [
+        json!({"error":{"type":"network_error","message":"timeout"}}),
+        json!({"error":{"message":"quoted CONTENT_FILTERED or CYBER"}}),
+        json!({"role":"assistant","error":{"type":"CYBER"}}),
+        json!({"type":"message","content":"CYBER","error":{"code":"content_filter"}}),
+        json!({"choices":[{"message":{"content":"content_filter"}}],"error":{"category":"CYBER"}}),
+        json!({"source":"local","error":{"type":"content_filtered"}}),
+        json!({"error":{"source":"LOCAL","code":"CYBER"}}),
+        external_stream_read_error_value("req_local"),
+    ] {
+        assert_eq!(external_review_reason(&value), None, "{value}");
+    }
+    let body = Bytes::from_static(br#"{"error":{"type":"content_filtered"}}"#);
+    assert!(!success_response_looks_like_error_body(&body));
+    let projection =
+        process_non_stream_response_usage_with_repair(body, None, None, Vec::<String>::new(), None);
+    let summary = ExternalDeliverySummary::from_capture(&projection.usage_capture);
+    assert_eq!(summary.review_reason, Some("CONTENT_FILTERED"));
+    assert!(summary.stop_reason.is_none());
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+        enforce_delivery_billing: true,
+        ..Default::default()
+    }));
+    let event = b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"Cyber\"}}\n\n";
+    settle_external_sse_delivery(event, Some(&capture));
+    let summary = ExternalDeliverySummary::from_capture(&capture.lock());
+    assert_eq!(summary.review_reason, Some("CYBER"));
+    assert!(summary.stop_reason.is_none());
+}
+
+#[test]
 fn successful_external_error_body_is_treated_as_protocol_error() {
     let body = Bytes::from_static(
         br#"{"type":"error","error":{"type":"api_error","message":"raw pool failure"}}"#,

@@ -400,6 +400,7 @@ where
                 if let Some(error) = external_authoritative_refusal_before_output(
                     &event,
                     route,
+                    pool,
                     outbound_model.clone(),
                 ) {
                     return Err(error);
@@ -538,6 +539,12 @@ fn early_commit_upstream_chunk(
             ))
         }
         None => {
+            route.inference_attempt_budget.record_empty_response(
+                crate::anthropic::pool_screening::PoolSide::External,
+                None,
+                "stream_pre_output_eof",
+                Some((pool.id, &pool.name)),
+            );
             tracing::warn!(
                 request_id = %route.request_id,
                 error_id = %route.error_id,

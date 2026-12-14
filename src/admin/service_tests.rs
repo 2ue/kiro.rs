@@ -4,6 +4,44 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn import_discovery_covers_oauth_and_respects_manual_filters() {
+    use crate::model::model_support::ModelFilterMode;
+    for method in ["api_key", "social", "idc", "external_idp"] {
+        let mut credential = KiroCredentials {
+            auth_method: Some(method.into()),
+            ..Default::default()
+        };
+        assert!(!should_discover_import_models(&credential, false));
+        assert!(should_discover_import_models(&credential, true));
+        credential.supported_models.push("manual".into());
+        assert!(!should_discover_import_models(&credential, true));
+        credential.supported_models.clear();
+        credential.model_filter_mode = ModelFilterMode::Denylist;
+        assert!(!should_discover_import_models(&credential, true));
+    }
+}
+
+#[test]
+fn single_credential_discovery_defaults_to_api_keys_and_honors_explicit_opt_in() {
+    let api_key: AddCredentialRequest =
+        serde_json::from_value(serde_json::json!({"kiroApiKey":"ksk_example"})).unwrap();
+    let oauth: AddCredentialRequest = serde_json::from_value(serde_json::json!({
+        "authMethod":"social",
+        "refreshToken":"refresh-example"
+    }))
+    .unwrap();
+    let explicit_oauth: AddCredentialRequest = serde_json::from_value(serde_json::json!({
+        "authMethod":"social",
+        "refreshToken":"refresh-example",
+        "autoDiscoverSupportedModels":true
+    }))
+    .unwrap();
+    assert!(single_add_auto_discover_supported_models(&api_key));
+    assert!(!single_add_auto_discover_supported_models(&oauth));
+    assert!(single_add_auto_discover_supported_models(&explicit_oauth));
+}
+
 fn cleanup_request() -> UsageCleanupRequest {
     UsageCleanupRequest {
         mode: UsageCleanupMode::SoftDelete,
@@ -58,6 +96,25 @@ fn runtime_config_audit_detail_redacts_secret_values_and_bounds_arrays() {
     assert_eq!(keys["redacted"], true);
     assert!(!detail.to_string().contains("old-secret"));
     assert!(!detail.to_string().contains("key-24"));
+}
+
+#[test]
+fn moderation_admin_audit_and_debug_output_do_not_leak_credentials() {
+    let before = Config::default();
+    let mut after = before.clone();
+    let provider = &mut after.request_screening.third_party_moderation;
+    provider.api_key = "private-moderation-key".into();
+    provider.aliyun_access_key_id = "private-access-id".into();
+    provider.aliyun_access_key_secret = "private-access-secret".into();
+    let detail = AdminService::runtime_config_audit_detail(&before, &after);
+    let rendered = format!("{:?}{detail}", after.request_screening);
+    for secret in [
+        "private-moderation-key",
+        "private-access-id",
+        "private-access-secret",
+    ] {
+        assert!(!rendered.contains(secret));
+    }
 }
 
 #[test]

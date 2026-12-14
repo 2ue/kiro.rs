@@ -100,6 +100,7 @@ struct Facts {
     guard: bool,
     error: Option<String>,
     hold: Option<String>,
+    third_party: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -256,6 +257,74 @@ impl RequestPoolScreening {
         state.pending = Some(control.clone());
         control
     }
+    async fn check_moderation(&self, facts: &mut Facts) -> Result<(), String> {
+        let moderation = &self.config.third_party_moderation;
+        if !moderation.enabled
+            || facts.hold.is_some()
+            || facts.hits.iter().any(|hit| {
+                matches!(
+                    hit.action,
+                    ScreeningAction::Block | ScreeningAction::ExternalOnly
+                )
+            })
+        {
+            return Ok(());
+        }
+        let input = request_screening::extract_third_party_input(
+            &self.body,
+            &moderation.scopes,
+            moderation.max_input_chars,
+        )?;
+        if input.is_empty() {
+            return Ok(());
+        }
+        let result = super::third_party_moderation::moderate(moderation, &input)
+            .await
+            .map_err(|error| {
+                let reason = super::third_party_moderation::failure_summary(&error);
+                tracing::warn!(request_id = %self.request_id, provider = ?moderation.provider, %reason, "第三方审核未完成，停止请求");
+                reason
+            })?;
+        let action = if result.review {
+            ScreeningAction::Observe
+        } else {
+            moderation.action
+        };
+        facts.third_party = Some(json!({
+            "provider": result.provider,
+            "model": result.model,
+            "flagged": result.flagged,
+            "reviewSuggested": result.review,
+            "categories": result.categories,
+            "scores": result.scores,
+            "action": action,
+            "scope": moderation.scopes,
+        }));
+        if result.flagged || result.review {
+            let categories = if result.categories.is_empty() {
+                vec!["flagged".to_string()]
+            } else {
+                result.categories
+            };
+            facts.hits.insert(
+                0,
+                request_screening::ScreeningHit {
+                    rule: format!("third-party-{}", result.provider),
+                    name: "第三方内容审核".into(),
+                    category: categories.join(", "),
+                    action,
+                    source: "third_party",
+                    match_kind: crate::model::request_screening::ScreeningMatch::Keywords,
+                    count: 1,
+                    matched_keywords: categories,
+                    context: format!("{} · {}", result.provider, result.model),
+                    user_condition: None,
+                    required_sequence: None,
+                },
+            );
+        }
+        Ok(())
+    }
     pub async fn gate(
         &self,
         side: PoolSide,
@@ -277,23 +346,29 @@ impl RequestPoolScreening {
         let facts = self
             .facts
             .get_or_init(|| async {
-                if self.config.session_protection.enabled && protection.is_none() {
+                if (self.config.session_protection.enabled
+                    || self.config.third_party_moderation.enabled)
+                    && protection.is_none()
+                {
                     return Facts {
                         hits: vec![],
                         guard: false,
-                        error: Some("session protection storage unavailable".into()),
+                        error: Some("审查记录存储不可用".into()),
                         hold: None,
+                        third_party: None,
                     };
                 }
                 let hold = if let Some(p) = protection {
                     match p.existing_block().await {
                         Ok(v) => v,
                         Err(e) => {
+                            tracing::warn!(request_id = %self.request_id, error = %e, "会话封禁查询失败");
                             return Facts {
                                 hits: vec![],
                                 guard: false,
-                                error: Some(format!("session lookup: {e}")),
+                                error: Some("会话封禁查询失败".into()),
                                 hold: None,
+                                third_party: None,
                             };
                         }
                     }
@@ -314,6 +389,7 @@ impl RequestPoolScreening {
                             guard: false,
                             error: Some(e),
                             hold,
+                            third_party: None,
                         };
                     }
                 };
@@ -321,12 +397,17 @@ impl RequestPoolScreening {
                 if let Some(clause) = &guard {
                     hits.push(request_screening::reasoning_guard_hit(clause));
                 }
-                Facts {
+                let mut facts = Facts {
                     hits,
                     guard: guard.is_some(),
                     error: None,
                     hold,
+                    third_party: None,
+                };
+                if let Err(error) = self.check_moderation(&mut facts).await {
+                    facts.error = Some(error);
                 }
+                facts
             })
             .await;
         if facts.error.is_some() {
@@ -346,11 +427,29 @@ impl RequestPoolScreening {
                 risk,
                 receipt_id: uuid::Uuid::new_v4().to_string(),
             };
-            let mut state = self.state.lock();
-            state.metadata = Some(
-                json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable","evaluationError":facts.error,"target":null,"riskFallbackEligible":false}),
-            );
-            state.pending = Some(control.clone());
+            let metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable",
+                "evaluationFailed":true, "evaluationError":facts.error,"target":null,"riskFallbackEligible":false,
+                "moderationProvider": self.config.third_party_moderation.enabled.then_some(self.config.third_party_moderation.provider),
+                "hits": facts.hits.iter().take(16).collect::<Vec<_>>(),
+            });
+            {
+                let mut state = self.state.lock();
+                state.metadata = Some(metadata.clone());
+                state.pending = Some(control.clone());
+            }
+            if let Some(p) = protection
+                && let Err(error) = p
+                    .record(
+                        &self.request_id,
+                        None,
+                        "screening_error",
+                        json!({"requestScreening":metadata,"poolSide":side}),
+                        false,
+                    )
+                    .await
+            {
+                tracing::error!(%error, "failed to persist screening error");
+            }
             return Err(control);
         }
         let risk = if facts.hold.is_some() {
@@ -384,15 +483,50 @@ impl RequestPoolScreening {
         metadata["globalMode"] = json!(self.config.global_mode());
         metadata["appliedSide"] = json!(side);
         metadata["sessionBlocked"] = json!(facts.hold.is_some());
+        if let Some(third_party) = &facts.third_party {
+            metadata["thirdPartyModeration"] = third_party.clone();
+        }
         self.state.lock().metadata = Some(metadata);
         if let Some((cause, risk)) = risk {
+            let incident_source = if facts.hits.iter().any(|hit| hit.source == "third_party") {
+                "third_party_moderation"
+            } else {
+                cause
+            };
             let control = self.control(side, cause, risk.clone());
             if cause == "local_rule"
                 && let Some(p) = protection
+                && let Err(error) = p.record(
+                    &self.request_id,
+                    None,
+                    incident_source,
+                    json!({"riskError":risk,"requestScreening":self.metadata(),"poolSide":side}),
+                    p.config.enabled && p.config.block_on_local_rule,
+                ).await
             {
-                let _=p.record(&self.request_id,None,"local_rule",json!({"riskError":risk,"requestScreening":self.metadata(),"poolSide":side}),p.config.enabled && p.config.block_on_local_rule).await;
+                tracing::error!(%error, "failed to persist screening block");
             }
             return Err(control);
+        }
+        if !facts.hits.is_empty()
+            && let Some(p) = protection
+        {
+            let source = match side {
+                PoolSide::Local => "request_screening_observe_local",
+                PoolSide::External => "request_screening_observe_external",
+            };
+            if let Err(error) = p
+                .record(
+                    &self.request_id,
+                    None,
+                    source,
+                    json!({"requestScreening":self.metadata(),"poolSide":side}),
+                    false,
+                )
+                .await
+            {
+                tracing::error!(%error, "failed to persist screening observation");
+            }
         }
         Ok(())
     }
@@ -428,6 +562,218 @@ mod tests {
         };
         RequestPoolScreening::new(config,Bytes::from_static(br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"screeningfixture"}]}"#),ReasoningExtractionGuard::default(),"/cc/v1/messages".into(),None,"req_fixture".into(),allowed_local,allowed_external)
     }
+    #[tokio::test]
+    async fn screening_empty_responses_deduplicate_per_account_and_respect_scope() {
+        use super::super::inference_attempt_budget::InferenceAttemptBudget;
+        use crate::storage::screening;
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        for (local, external, expected) in [
+            (false, false, 0),
+            (true, false, 1),
+            (false, true, 2),
+            (true, true, 3),
+        ] {
+            let p = policy(local, external, false, true, true);
+            let budget = InferenceAttemptBudget::new(4);
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut headers = http::HeaderMap::new();
+            headers.insert("x-kiro-session-id", session.parse().unwrap());
+            let mut protection = p.config.session_protection.clone();
+            protection.enabled = true;
+            let ctx = ProtectionContext::new(
+                store.pool().clone(),
+                protection,
+                &headers,
+                p.body.clone(),
+                p.route.clone(),
+                Some("empty-test".into()),
+                None,
+                None,
+                "test-hash",
+                &super::super::request_facts::probe_raw_messages_body(&p.body),
+            )
+            .unwrap();
+            budget.set_protection(ctx);
+            budget.set_pool_screening(p);
+            for _ in 0..2 {
+                budget.record_empty_response(PoolSide::Local, Some(7), "usage_only", None);
+                for pool in [11, 12] {
+                    budget.record_empty_response(
+                        PoolSide::External,
+                        None,
+                        "empty_delivery",
+                        Some((pool, "fixture pool")),
+                    );
+                }
+            }
+            crate::kiro::token_manager::storage_task::drain_best_effort_storage_tasks(
+                std::time::Duration::from_secs(4),
+            )
+            .await;
+            let page = screening::search(
+                store.pool(),
+                &screening::IncidentQuery {
+                    keyword: budget.request_id().to_string(),
+                    signal: Some("empty_response".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(page["total"], expected, "{local} {external}");
+            assert_eq!(page["summary"]["blocked"], 0);
+            assert!(!budget.policy_interrupted());
+            assert!(budget.handling_fee().is_none());
+            for item in page["items"].as_array().unwrap() {
+                assert_eq!(item["data"]["model"], "fixture");
+                assert_eq!(item["kind"], "upstream");
+                if item["side"] == "external" {
+                    assert_eq!(item["data"]["externalPoolName"], "fixture pool");
+                }
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn moderation_respects_scope_local_prechecks_and_request_retries() {
+        use axum::{Json, Router, http::HeaderMap, routing::post};
+        use std::sync::atomic::AtomicUsize;
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let app = Router::new().route(
+            "/v1/moderations",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                let count = counter.clone();
+                async move {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(headers["authorization"], "Bearer test-key");
+                    assert_eq!(body["input"], "screeningfixture");
+                    if body["model"] == "bad-response" {
+                        return Json(json!({"results":[{}]}));
+                    }
+                    if body["model"] == "slow-response" {
+                        std::future::pending::<()>().await;
+                    }
+                    Json(json!({"results":[{"flagged":true,"categories":{"hate":true}}]}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let make_policy = |local, external, fallback, local_action, third_action, model: &str| {
+            let mut p = policy(local, external, fallback, true, true);
+            let mutable = Arc::get_mut(&mut p).unwrap();
+            mutable.request_id = uuid::Uuid::new_v4().to_string();
+            mutable.config.rules[0].action = local_action;
+            let moderation = &mut mutable.config.third_party_moderation;
+            moderation.enabled = true;
+            moderation.api_key = "test-key".into();
+            moderation.action = third_action;
+            moderation.base_url = base_url.clone();
+            moderation.model = model.into();
+            let protection = ProtectionContext::new(
+                store.pool().clone(),
+                mutable.config.session_protection.clone(),
+                &HeaderMap::new(),
+                mutable.body.clone(),
+                mutable.route.clone(),
+                Some("sample-key".into()),
+                None,
+                None,
+                "test-hash",
+                &super::super::request_facts::probe_raw_messages_body(&mutable.body),
+            )
+            .unwrap();
+            (p, protection)
+        };
+        use ScreeningAction::{Block, Observe, Off};
+        let (p, ctx) = make_policy(true, false, true, Block, Block, "normal");
+        p.gate(PoolSide::External, Some(&ctx)).await.unwrap();
+        assert!(p.facts.get().is_none());
+        let control = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
+        assert_eq!(control.to, Some(PoolSide::External));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let (p, ctx) = make_policy(true, true, false, Off, Observe, "normal");
+        let (local, external) = tokio::join!(
+            p.gate(PoolSide::Local, Some(&ctx)),
+            p.gate(PoolSide::External, Some(&ctx))
+        );
+        local.unwrap();
+        external.unwrap();
+        p.gate(PoolSide::Local, Some(&ctx)).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(p.metadata().unwrap()["hits"][0]["source"], "third_party");
+        let (p, ctx) = make_policy(false, true, true, Observe, Block, "normal");
+        p.gate(PoolSide::Local, Some(&ctx)).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        let control = p.gate(PoolSide::External, Some(&ctx)).await.unwrap_err();
+        assert_eq!(control.to, Some(PoolSide::Local));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            p.metadata().unwrap()["facts"]["thirdPartyModeration"]["categories"][0],
+            "hate"
+        );
+        let (p, ctx) = make_policy(true, false, true, Off, Block, "bad-response");
+        let error = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
+        assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.to, None);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert_eq!(
+            p.metadata().unwrap()["evaluationError"],
+            "第三方审核未返回有效的判定结果"
+        );
+        let (mut p, ctx) = make_policy(true, false, true, Off, Block, "slow-response");
+        let config = &mut Arc::get_mut(&mut p).unwrap().config;
+        config.rules.clear();
+        config.third_party_moderation.timeout_ms = 250;
+        for _ in 0..2 {
+            let error = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
+            assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(error.to, None);
+            assert_eq!(p.metadata().unwrap()["evaluationError"], "第三方审核超时");
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        let (mut p, ctx) = make_policy(true, false, true, Off, Block, "normal");
+        Arc::get_mut(&mut p)
+            .unwrap()
+            .config
+            .third_party_moderation
+            .max_input_chars = 2;
+        let error = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
+        assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.to, None);
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        let items = crate::storage::screening::list(store.pool(), 50, None)
+            .await
+            .unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|item| item["source"] == "third_party_moderation")
+        );
+        assert!(items.iter().any(|item| item["source"] == "screening_error"));
+        assert!(!json!(items).to_string().contains("test-key"));
+        task.abort();
+        store.drop_test_schema().await.unwrap();
+    }
+
     #[tokio::test]
     async fn monotone_single_side_handoff_and_frozen_gate() {
         for source in [PoolSide::Local, PoolSide::External] {

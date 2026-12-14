@@ -219,7 +219,7 @@ static REPEATS: LazyLock<Mutex<HashMap<[u8; 32], RepeatEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
-    let key = serde_json::to_string(config).map_err(|e| e.to_string())?;
+    let key = serde_json::to_string(&config.rules).map_err(|e| e.to_string())?;
     if let Some((_, value)) = CACHE.lock().iter().find(|(cached, _)| *cached == key) {
         return Ok(value.clone());
     }
@@ -965,6 +965,69 @@ pub(crate) fn inspect(
     Ok(hits)
 }
 
+pub(crate) fn extract_third_party_input(
+    body: &[u8],
+    scopes: &[ScreeningScope],
+    max_chars: usize,
+) -> Result<String, String> {
+    let request = serde_json::from_slice::<Request<'_>>(body)
+        .map_err(|_| "审核请求必须是含messages数组的JSON".to_string())?;
+    let current = request.messages.iter().rposition(|message| {
+        message.role == "user" && !super::screening_input::is_tool_result_only(message.content)
+    });
+    let mut sections = Vec::new();
+    if scopes.contains(&ScreeningScope::System) {
+        let value = text(request.system, false);
+        if !value.trim().is_empty() {
+            sections.push(("system", value));
+        }
+    }
+    if scopes.contains(&ScreeningScope::UserHistory) {
+        sections.extend(
+            request
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(index, message)| Some(*index) != current && message.role == "user")
+                .map(|(_, message)| ("user_history", text(Some(message.content), false)))
+                .filter(|(_, value)| !value.trim().is_empty()),
+        );
+    }
+    if scopes.contains(&ScreeningScope::ToolResults) {
+        sections.extend(
+            request
+                .messages
+                .iter()
+                .filter(|message| message.role == "user")
+                .map(|message| ("tool_result", text(Some(message.content), true)))
+                .filter(|(_, value)| !value.trim().is_empty()),
+        );
+    }
+    if scopes.contains(&ScreeningScope::CurrentUser)
+        && let Some(index) = current
+    {
+        let value = text(Some(request.messages[index].content), false);
+        if !value.trim().is_empty() {
+            sections.push(("current_user", value));
+        }
+    }
+    let input = if sections.len() == 1 {
+        sections.remove(0).1
+    } else {
+        sections
+            .into_iter()
+            .map(|(scope, value)| format!("[{scope}]\n{value}"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    if input.chars().count() > max_chars {
+        return Err(format!(
+            "审核文本超过配置上限{max_chars}个字符，未截断或发送"
+        ));
+    }
+    Ok(input)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PreviewRequest {
@@ -1015,6 +1078,60 @@ mod tests {
             true,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn third_party_input_uses_only_the_configured_message_scopes() {
+        let body = json!({
+            "system":"system audit text",
+            "messages":[
+                {"role":"user","content":"historical user text"},
+                {"role":"assistant","content":"assistant response"},
+                {"role":"user","content":[{"type":"tool_result","content":"tool output"}]},
+                {"role":"user","content":"current user text"}
+            ]
+        });
+        let current_only = super::extract_third_party_input(
+            body.to_string().as_bytes(),
+            &[ScreeningScope::CurrentUser],
+            500,
+        )
+        .unwrap();
+        assert!(current_only.contains("current user text"));
+        assert!(!current_only.contains("system audit text"));
+        assert!(!current_only.contains("historical user text"));
+        assert!(!current_only.contains("tool output"));
+
+        let all_scopes = super::extract_third_party_input(
+            body.to_string().as_bytes(),
+            &[
+                ScreeningScope::System,
+                ScreeningScope::CurrentUser,
+                ScreeningScope::UserHistory,
+                ScreeningScope::ToolResults,
+            ],
+            500,
+        )
+        .unwrap();
+        for text in [
+            "system audit text",
+            "historical user text",
+            "current user text",
+            "tool output",
+        ] {
+            assert!(
+                all_scopes.contains(text),
+                "missing selected scope text {text}"
+            );
+        }
+        assert!(
+            super::extract_third_party_input(
+                body.to_string().as_bytes(),
+                &[ScreeningScope::CurrentUser],
+                1,
+            )
+            .is_err()
+        );
     }
 
     #[test]

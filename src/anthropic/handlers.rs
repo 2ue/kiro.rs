@@ -1096,6 +1096,7 @@ struct RequestRuntimeConfig {
     force_hide_thinking: bool,
     reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     request_screening: crate::model::config::RequestScreeningConfig,
+    screening_rules_hash: std::sync::OnceLock<String>,
     thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     prompt_cache_simulation_mode: PromptCacheSimulationMode,
     prompt_cache_target_read_ratio: f64,
@@ -1154,6 +1155,15 @@ struct RequestRuntimeConfig {
 }
 
 impl RequestRuntimeConfig {
+    fn screening_rules_hash(&self) -> &str {
+        self.screening_rules_hash.get_or_init(|| {
+            use sha2::{Digest, Sha256};
+            let rules =
+                serde_json::to_value(self.request_screening.response_view()).unwrap_or_default();
+            hex::encode(Sha256::digest(rules.to_string().as_bytes()))
+        })
+    }
+
     /// `endpoint` 上生效的路由功能。
     fn route_features_for(&self, endpoint: &str) -> RouteFeatureSet {
         self.route_features.resolve(endpoint)
@@ -1196,6 +1206,7 @@ impl RequestRuntimeConfig {
             force_hide_thinking: state.force_hide_thinking,
             reasoning_extraction_guard: state.reasoning_extraction_guard,
             request_screening: state.request_screening.clone(),
+            screening_rules_hash: Default::default(),
             thinking_policy: state.thinking_policy.clone(),
             prompt_cache_simulation_mode: state.prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: state.prompt_cache_target_read_ratio,
@@ -1283,6 +1294,7 @@ impl RequestRuntimeConfig {
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
             request_screening: config.request_screening.clone(),
+            screening_rules_hash: Default::default(),
             thinking_policy: config.thinking_policy.clone(),
             prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: if config.prompt_cache_target_read_ratio.is_finite() {
@@ -3819,7 +3831,13 @@ impl RequestUsageContext {
             self.merge_error_metadata(Some(json!({"handlingFeeAssessment":fee})));
         }
         match protection
-            .upstream(&self.request_id, credential_id, credential_label, metadata)
+            .upstream(
+                &self.request_id,
+                credential_id,
+                credential_label,
+                metadata,
+                budget.screening_evidence(),
+            )
             .await
         {
             Ok(incident) => self.merge_error_metadata(Some(
@@ -6307,6 +6325,26 @@ impl CredentialUsageContext {
         let billing_override = *self.request.billing_override.lock();
         let empty_delivery = billing_override.is_some() && !delivery.has_answer();
         let empty_success = status == UsageRecordStatus::Success && empty_delivery;
+        if empty_success
+            && self.credential_id.is_some()
+            && self.request.downstream_stop_reason.lock().as_deref() != Some("refusal")
+            && self
+                .request
+                .error_metadata
+                .lock()
+                .as_ref()
+                .is_none_or(|data| data.get("upstreamRefusal").is_none())
+        {
+            self.request
+                .latency
+                .inference_attempt_budget
+                .record_empty_response(
+                    super::pool_screening::PoolSide::Local,
+                    self.credential_id,
+                    "empty_delivery",
+                    None,
+                );
+        }
         let status = if empty_success {
             UsageRecordStatus::Error
         } else {
@@ -7266,7 +7304,11 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .unwrap_or(0);
     let request_id = inference_attempt_budget.forced_dispatch.get().map_or_else(
         || inference_attempt_budget.request_id().to_string(),
-        |plan| plan.request_id.get_or_init(envelope::request_id).clone(),
+        |plan| {
+            plan.request_id
+                .get_or_init(|| inference_attempt_budget.request_id().to_string())
+                .clone()
+        },
     );
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
@@ -10051,7 +10093,7 @@ async fn post_messages_inner_impl(
         return envelope::error_response(StatusCode::BAD_REQUEST, "invalid_request_error", message);
     }
     if let Some(external) = external_fallback.as_ref() {
-        let request_id = envelope::request_id();
+        let request_id = inference_attempt_budget.request_id().to_string();
         let direct_model_resolution = Some(external_request_model_resolution(&client_model));
         if let Some(response) = external
             .direct_policy_response(&request_id, direct_model_resolution)
@@ -10094,7 +10136,7 @@ async fn post_messages_inner_impl(
         Err(response) => {
             if let Some(external_response) = maybe_forward_external_after_local_error(
                 external_fallback.as_ref(),
-                &envelope::request_id(),
+                inference_attempt_budget.request_id(),
                 &format!("模型不支持: {}", payload.model),
                 Vec::new(),
             )
@@ -10157,7 +10199,8 @@ async fn post_messages_inner_impl(
             return response;
         }
         if inference_attempt_budget.policy_stopped() {
-            return inference_attempt_budget.policy_error_response(&envelope::request_id());
+            return inference_attempt_budget
+                .policy_error_response(inference_attempt_budget.request_id());
         }
     }
 
@@ -12766,6 +12809,7 @@ impl NonStreamProtection<'_> {
                         self.completion.credential_id(),
                         self.credential_label.clone(),
                         metadata,
+                        self.budget.screening_evidence(),
                     )
                     .await
             {
@@ -13888,6 +13932,25 @@ fn finish_stream_error(
     terminal_reason: StreamTerminalReason,
 ) -> Vec<Result<Bytes, Infallible>> {
     let detail = state.ctx.stream_error_detail();
+    if state.downstream_committed
+        && !state.ctx.has_delivered_answer()
+        && !state.ctx.has_emitted_content()
+        && let Some((_, detail)) = &detail
+        && is_empty_turn_detail(detail)
+    {
+        let request = &state.usage_guard.context().request;
+        if !request.delivered.lock().has_answer() {
+            request
+                .latency
+                .inference_attempt_budget
+                .record_empty_response(
+                    super::pool_screening::PoolSide::Local,
+                    Some(state.completion.credential_id()),
+                    detail,
+                    None,
+                );
+        }
+    }
     let reason = match terminal_reason {
         StreamTerminalReason::UpstreamIdleTimeout => StreamRetryReason::IdleTimeout,
         StreamTerminalReason::FirstOutputTimeout => StreamRetryReason::FirstOutputTimeout,
@@ -14196,6 +14259,18 @@ async fn retry_non_stream_empty_turn(
     completion: &crate::kiro::provider::KiroApiCompletion,
     detail: &str,
 ) -> Option<NonStreamRetryOutcome> {
+    if is_empty_turn_detail(detail) {
+        retry
+            .usage_context
+            .latency
+            .inference_attempt_budget
+            .record_empty_response(
+                super::pool_screening::PoolSide::Local,
+                Some(completion.credential_id()),
+                detail,
+                None,
+            );
+    }
     let config = retry.stream_retry_config;
     let reason = if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
         StreamRetryReason::UsageOnly
@@ -14375,6 +14450,22 @@ async fn retry_stream_before_downstream_commit_inner(
     reason: StreamRetryReason,
     detail: String,
 ) -> StreamRetryOutcome {
+    if !state.downstream_committed
+        && (reason == StreamRetryReason::UsageOnly || is_empty_turn_detail(&detail))
+    {
+        state
+            .usage_guard
+            .context()
+            .request
+            .latency
+            .inference_attempt_budget
+            .record_empty_response(
+                super::pool_screening::PoolSide::Local,
+                Some(state.completion.credential_id()),
+                &detail,
+                None,
+            );
+    }
     if state
         .usage_guard
         .context()
@@ -17269,6 +17360,20 @@ async fn handle_non_stream_request(
                 .refusal_metadata(event)
         });
         let has_nonempty_output = non_stream_has_output(&upstream_events);
+        let usage_only = !has_nonempty_output
+            && refusal_metadata.is_none()
+            && non_stream_events_are_usage_only(&upstream_events);
+        if usage_only {
+            usage_context
+                .latency
+                .inference_attempt_budget
+                .record_empty_response(
+                    super::pool_screening::PoolSide::Local,
+                    Some(completion.credential_id()),
+                    super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL,
+                    None,
+                );
+        }
         if let Some(metadata) = refusal_metadata.filter(|_| !has_nonempty_output) {
             let scenario = if metadata.model_access_restricted() {
                 EmptyResponseScenario::ModelAccessRestricted

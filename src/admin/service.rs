@@ -990,6 +990,43 @@ impl AdminService {
     pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
+    pub(super) fn change_screening_rule(
+        &self,
+        incident_id: &str,
+        change: super::screening_handlers::RuleChange,
+    ) -> Result<String, AdminServiceError> {
+        let action = change.action();
+        let mut rule_id = String::new();
+        let mut validation_error = None;
+        self.token_manager
+            .try_update_runtime_config(|config| {
+                rule_id = change
+                    .apply(&mut config.request_screening)
+                    .and_then(|id| {
+                        config
+                            .request_screening
+                            .validate()
+                            .map_err(anyhow::Error::msg)?;
+                        Ok(id)
+                    })
+                    .inspect_err(|error| validation_error = Some(error.to_string()))?;
+                Ok(())
+            })
+            .map_err(|_| match validation_error {
+                Some(msg) => AdminServiceError::Conflict(msg),
+                None => AdminServiceError::InternalError("规则保存失败，配置未生效".into()),
+            })?;
+        self.audit(
+            "change_screening_rule",
+            "request_screening",
+            Some(rule_id.clone()),
+            true,
+            None,
+            json!({"incidentId":incident_id,"action":action}),
+        );
+        Ok(rule_id)
+    }
+
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,
@@ -2386,6 +2423,8 @@ impl AdminService {
                     segment,
                     "apiKey"
                         | "apiKeys"
+                        | "aliyunAccessKeyId"
+                        | "aliyunAccessKeySecret"
                         | "adminApiKey"
                         | "countTokensApiKey"
                         | "accessToken"
@@ -3869,7 +3908,7 @@ impl AdminService {
         &self,
         req: AddCredentialRequest,
     ) -> Result<AddCredentialResponse, AdminServiceError> {
-        let auto_discover_supported_models = req.auto_discover_supported_models.unwrap_or(true);
+        let auto_discover_supported_models = single_add_auto_discover_supported_models(&req);
         self.add_credential_with_model_discovery(req, auto_discover_supported_models)
             .await
     }
@@ -4204,45 +4243,38 @@ impl AdminService {
         let warmup_remaining = req.warmup_remaining;
         let enable_overage_after_import = req.enable_overage_after_import.unwrap_or(false);
         let disabled = req.disabled.unwrap_or(false);
-        let mut new_cred = self.credential_from_request(req, disabled)?;
+        let new_cred = self.credential_from_request(req, disabled)?;
         self.reject_duplicate_credential_before_auxiliary_calls(&new_cred)?;
         let _in_flight = self.claim_credential_import(&new_cred)?;
-        let mut api_key_supported_models_autodiscovered = false;
-
-        if auto_discover_supported_models
-            && new_cred.is_api_key_credential()
-            && new_cred.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
-            && new_cred.supported_models.is_empty()
-        {
-            match self
-                .discover_supported_models_for_external_credential(new_cred.clone())
-                .await
-            {
-                Ok(supported_models) if !supported_models.is_empty() => {
-                    tracing::info!(
-                        supported_models_count = supported_models.len(),
-                        "API Key 凭据已自动发现支持模型"
-                    );
-                    new_cred.supported_models = supported_models;
-                    api_key_supported_models_autodiscovered = true;
-                }
-                Ok(_) => {
-                    tracing::warn!("API Key 凭据自动发现支持模型返回空列表，继续使用原始白名单");
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "API Key 凭据自动发现支持模型失败，继续使用原始白名单: {}",
-                        err
-                    );
-                }
-            }
-        }
-        let new_cred_is_api_key = new_cred.is_api_key_credential();
-        let new_cred_supported_models_count = new_cred.supported_models.len();
-
+        let mut warning = None;
         let credential_id = self
             .token_manager
-            .add_credential(new_cred)
+            .add_credential_with_setup(new_cred, |validated| async {
+                if !should_discover_import_models(&validated, auto_discover_supported_models) {
+                    return None;
+                }
+                let result = self
+                    .kiro_provider
+                    .list_available_models_before_insert(validated)
+                    .await;
+                let failure = match result {
+                    Ok(models) => {
+                        let models = Self::normalize_discovered_supported_models(
+                            models.into_iter().map(|model| model.model_id).collect(),
+                        );
+                        if !models.is_empty() {
+                            return Some(models);
+                        }
+                        "上游返回的模型目录为空"
+                    }
+                    Err(_) => "查询上游模型目录失败",
+                };
+                tracing::warn!(reason = failure, "导入账号未能自动发现模型");
+                warning = Some(format!(
+                    "{failure}，未写入账号准入模型，将沿用现有订阅等级限制。请手动同步支持模型"
+                ));
+                None
+            })
             .await
             .map_err(|e| self.classify_add_error(e))?;
         if let Some(warmup_remaining) = warmup_remaining {
@@ -4251,20 +4283,6 @@ impl AdminService {
                 .map_err(|e| self.classify_error(e, credential_id))?;
         }
 
-        let mut warning = None;
-        if api_key_supported_models_autodiscovered {
-            tracing::info!(
-                credential_id = credential_id,
-                supported_models_count = new_cred_supported_models_count,
-                "API Key 凭据支持模型已自动写入"
-            );
-        } else if auto_discover_supported_models
-            && new_cred_is_api_key
-            && new_cred_supported_models_count == 0
-        {
-            warning =
-                Some("API Key 凭据未自动发现支持模型，请在保存后手动同步支持模型".to_string());
-        }
         if enable_overage_after_import {
             if let Err(err) = self
                 .set_credential_overage(
@@ -7643,7 +7661,7 @@ impl AdminService {
             extract_thinking: config.extract_thinking,
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
-            request_screening: config.request_screening.clone(),
+            request_screening: config.request_screening.response_view(),
             thinking_policy: config.thinking_policy.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings,
             audit_log_retention_enabled: config.audit_log_retention_enabled,
@@ -10052,6 +10070,17 @@ fn resolve_add_credential_auth_method(req: &AddCredentialRequest) -> String {
     .map(|kind| kind.as_str())
     .unwrap_or("social")
     .to_string()
+}
+
+fn single_add_auto_discover_supported_models(req: &AddCredentialRequest) -> bool {
+    req.auto_discover_supported_models
+        .unwrap_or_else(|| resolve_add_credential_auth_method(req) == "api_key")
+}
+
+fn should_discover_import_models(credential: &KiroCredentials, enabled: bool) -> bool {
+    enabled
+        && credential.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
+        && credential.supported_models.is_empty()
 }
 
 fn is_duplicate_credential_error(err: &AdminServiceError) -> bool {

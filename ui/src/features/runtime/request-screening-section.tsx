@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
 import { api } from '@/api/http'
-import { ScreeningIncidents } from './screening-incidents'
+import { Link } from 'react-router-dom'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
 import { canFallbackOnScreeningRisk, changeGlobalScreeningPolicy, defaultGlobalScreeningPolicy, screeningMode } from '@/lib/request-screening-policy'
-import type { GlobalScreeningPolicy, RequestScreeningConfig, ScreeningRule, ScreeningScope, UpstreamHandlingFeeReason } from '@/types/api'
+import type { GlobalScreeningPolicy, RequestScreeningConfig, ScreeningRule, ScreeningScope, ThirdPartyModerationConfig, ThirdPartyModerationProvider, UpstreamHandlingFeeReason } from '@/types/api'
 
 const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boolean)
 function fullRule(rule: Partial<ScreeningRule>): ScreeningRule {
@@ -16,8 +16,12 @@ function Field({ label, value, onChange, hint }: { label: string; value: string;
   useEffect(() => setDraft(value), [value])
   return <label className="block min-w-0 space-y-1.5"><span className="text-sm font-medium">{label}</span><textarea aria-label={label} className="min-h-24 w-full rounded-md border bg-background p-2 font-mono text-xs" value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onChange(draft)} />{hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}</label>
 }
-export function RequestScreeningSection({ value, onChange }: { value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
+export function RequestScreeningSection({ value, onChange, initialRule }: { initialRule?: string; value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
   const rules = (value?.rules ?? emptyRuntimeConfig.requestScreening.rules).map(fullRule)
+  const moderation: ThirdPartyModerationConfig = {
+    ...emptyRuntimeConfig.requestScreening.thirdPartyModeration,
+    ...value.thirdPartyModeration,
+  }
   const global = value.globalPolicy
   const mode = screeningMode(global)
   const modeLabels = { legacy: '沿用原策略，尚未配置全局范围', off: '本机内容审查已关闭', local_only: '仅检查本地账号', external_only: '仅检查外部池', both: '本地账号和外部池均检查' }
@@ -43,7 +47,20 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
       : current.filter(item => item !== reason)
     onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, chargeableReasons } } })
   }
-  const [selected, select] = useState(rules[0]?.id ?? '')
+  const updateModeration = (patch: Partial<ThirdPartyModerationConfig>) =>
+    onChange({ ...value, rules, thirdPartyModeration: { ...moderation, ...patch } })
+  const localPreviewConfig = (nextRules: ScreeningRule[]) => {
+    const { thirdPartyModeration: _thirdPartyModeration, ...localConfig } = value
+    return { ...localConfig, rules: nextRules }
+  }
+  const [selected, select] = useState(initialRule ?? rules[0]?.id ?? '')
+  const hasLinkedRule = Boolean(initialRule && rules.some(item => item.id === initialRule))
+  useEffect(() => {
+    if (!initialRule || !hasLinkedRule) return
+    select(initialRule)
+    const frame = requestAnimationFrame(() => document.getElementById('screening-rule-' + initialRule)?.scrollIntoView({ block: 'center' }))
+    return () => cancelAnimationFrame(frame)
+  }, [initialRule, hasLinkedRule])
   const [sample, setSample] = useState('{"model":"claude-sonnet-4-6","max_tokens":32,"messages":[{"role":"user","content":"你好"}]}')
   const [endpoint, setEndpoint] = useState('/cc/v1/messages')
   const [keyId, setKeyId] = useState('')
@@ -63,7 +80,7 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
         const parsed = JSON.parse(paste)
         const incoming: ScreeningRule[] = (Array.isArray(parsed) ? parsed : parsed.rules ?? [parsed]).map(fullRule)
         const merged = [...rules.filter(r => !incoming.some(n => n.id === r.id)), ...incoming]
-        await api.post('/config/request-screening/preview', { config: { ...value, rules: merged }, body: { messages: [] }, endpoint })
+        await api.post('/config/request-screening/preview', { config: localPreviewConfig(merged), body: { messages: [] }, endpoint })
         setPendingImport(incoming)
       } else if (rule) {
         const entries = [...new Set(lines(paste))]
@@ -76,8 +93,8 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
     } catch (e) { toast.error('粘贴导入失败：' + String(e)) }
   }
   const applyImport = () => { if (!pendingImport) return; onChange({ ...value, rules: [...rules.filter(r => !pendingImport.some(n => n.id === r.id)), ...pendingImport] }); select(pendingImport[0]?.id ?? ''); setPendingImport(null); setPaste('') }
-  const exportRules = () => { const blob = new Blob([JSON.stringify({ ...value, rules }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
-  const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: { ...value, rules }, body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
+  const exportRules = () => { const blob = new Blob([JSON.stringify(localPreviewConfig(rules), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
+  const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: localPreviewConfig(rules), body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
   return <div className="min-w-0 space-y-5">
     <section className="space-y-3 rounded-lg border p-3" aria-label="本机内容审查全局范围">
       <h3 className="font-semibold">本机内容审查与会话风险处置</h3>
@@ -99,7 +116,81 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
         {rules.some(r => r.action === 'external_only') && <p className="text-xs leading-5 text-muted-foreground">存在旧版“仅外部池”动作。新全局策略下按拦截处理，是否转移由上述单侧范围和 fallback 开关共同决定；原动作值仍保留。</p>}
       </>}
     </section>
-    <p className="text-sm leading-6 text-muted-foreground">规则可新增、编辑和删除，点击页面底部“保存配置”后对新请求生效。默认模板均关闭。仅记录不拒绝、不触发风险转池或会话封控；拦截按全局范围和 fallback 配置处理。命中记录沿用usage保留周期，保存有限关键词与上下文。命中表示内容或行为特征，不证明蒸馏或上游处罚原因。</p>
+    <section className="space-y-4 rounded-lg border p-4" aria-label="第三方内容审核">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="font-semibold">第三方审核兜底</h3>
+          <p className="max-w-3xl text-sm leading-6 text-muted-foreground">先运行本地规则，拦截后不再调用审核服务。未拦截的请求（含仅记录）按顶部设置的账号池和下方文本范围送审。</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm"><Switch aria-label="启用第三方审核" disabled={!global && !moderation.enabled} checked={moderation.enabled} onCheckedChange={enabled => updateModeration({ enabled })} /><span>启用</span></label>
+      </div>
+      {!global && <p className="text-sm text-muted-foreground">请先在上方配置全局检查范围，再启用第三方审核。</p>}
+      {global && mode === 'off' && moderation.enabled && <p className="text-sm text-muted-foreground">当前没有启用检查的账号池，第三方审核暂不执行。</p>}
+      <fieldset disabled={!moderation.enabled} className="grid gap-4 md:grid-cols-2">
+        <label className="block space-y-1.5 text-sm">
+          <span className="font-medium">审核服务</span>
+          <Select value={moderation.provider} onValueChange={provider => {
+            const next = provider as ThirdPartyModerationProvider
+            const defaults: Record<ThirdPartyModerationProvider, { baseUrl: string; model: string; maxInputChars: number }> = {
+              open_ai: { baseUrl: 'https://api.openai.com', model: 'omni-moderation-latest', maxInputChars: 12000 },
+              type_safe: { baseUrl: 'https://api.typesafe.ai', model: 'jev-latest', maxInputChars: 12000 },
+              aliyun_guardrails: { baseUrl: '', model: 'query_security_check_pro', maxInputChars: 12000 },
+              qwen3_guard: { baseUrl: 'http://127.0.0.1:8000/v1', model: 'Qwen/Qwen3Guard-Gen-4B', maxInputChars: 12000 },
+            }
+            if (next !== moderation.provider) updateModeration({
+              provider: next, ...defaults[next],
+              apiKey: '', apiKeyConfigured: false, clearApiKey: true,
+              aliyunAccessKeyId: '', aliyunAccessKeySecret: '', aliyunAccessKeyIdMasked: '',
+              aliyunAccessKeyConfigured: false, aliyunAccessKeySecretConfigured: false, clearAliyunAccessKey: true,
+            })
+          }}>
+            <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+              <SelectItem value="open_ai">OpenAI 内容审核</SelectItem>
+              <SelectItem value="type_safe">TypeSafe</SelectItem>
+              <SelectItem value="aliyun_guardrails">阿里云 AI 安全围栏</SelectItem>
+              <SelectItem value="qwen3_guard">自建 Qwen3Guard</SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
+        {moderation.provider !== 'aliyun_guardrails' ? <>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">服务地址</span><Input value={moderation.baseUrl} onChange={event => updateModeration({ baseUrl: event.target.value, apiKey: '', clearApiKey: true, apiKeyConfigured: false })} placeholder="https://..." /></label>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">模型</span><Input value={moderation.model} onChange={event => updateModeration({ model: event.target.value })} /></label>
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium">API Key {moderation.apiKeyConfigured && <span className="text-muted-foreground">· 已配置，留空保持当前值</span>}</span>
+            <Input type="password" autoComplete="new-password" value={moderation.apiKey ?? ''} onChange={event => updateModeration({ apiKey: event.target.value, clearApiKey: false })} placeholder={moderation.apiKeyConfigured ? '输入新 Key 以替换' : '填写服务 API Key'} />
+            {moderation.apiKeyConfigured && <Button type="button" variant="outline" size="sm" onClick={() => updateModeration({ apiKey: '', clearApiKey: true, apiKeyConfigured: false })}>清除 API Key</Button>}
+          </label>
+        </> : <>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">输入检测服务</span>
+            <Select value={moderation.model} onValueChange={model => updateModeration({ model })}>
+              <SelectTrigger aria-label="输入检测服务"><SelectValue /></SelectTrigger>
+              <SelectContent>{['query_security_check_pro', 'query_security_check', 'query_security_check_cb'].map(service =>
+                <SelectItem key={service} value={service}>{service}</SelectItem>)}</SelectContent>
+            </Select>
+          </label>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">阿里云地域</span><Select value={moderation.aliyunRegion} onValueChange={aliyunRegion => updateModeration({ aliyunRegion })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cn-shanghai">上海</SelectItem><SelectItem value="cn-beijing">北京</SelectItem><SelectItem value="cn-shenzhen">深圳</SelectItem><SelectItem value="ap-southeast-1">新加坡</SelectItem></SelectContent></Select></label>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">AccessKey ID {moderation.aliyunAccessKeyConfigured && <span className="text-muted-foreground">· 已配置，留空保持当前值</span>}</span><Input value={moderation.aliyunAccessKeyId ?? ''} onChange={event => updateModeration({ aliyunAccessKeyId: event.target.value, clearAliyunAccessKey: false })} placeholder={moderation.aliyunAccessKeyIdMasked || '填写 AccessKey ID'} /></label>
+          <label className="block space-y-1.5 text-sm"><span className="font-medium">AccessKey Secret</span><Input type="password" autoComplete="new-password" value={moderation.aliyunAccessKeySecret ?? ''} onChange={event => updateModeration({ aliyunAccessKeySecret: event.target.value, clearAliyunAccessKey: false })} placeholder={moderation.aliyunAccessKeySecretConfigured ? '已配置，输入新 Secret 以替换' : '填写 AccessKey Secret'} /></label>
+          {moderation.aliyunAccessKeyConfigured && <Button type="button" variant="outline" size="sm" onClick={() => updateModeration({ aliyunAccessKeyId: '', aliyunAccessKeySecret: '', clearAliyunAccessKey: true, aliyunAccessKeyIdMasked: '', aliyunAccessKeyConfigured: false, aliyunAccessKeySecretConfigured: false })}>清除阿里云凭据</Button>}
+        </>}
+        <div className="space-y-2 text-sm md:col-span-2">
+          <span className="font-medium">发送给审核服务的内容范围</span>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {([['system', '系统提示'], ['current_user', '当前用户'], ['user_history', '用户历史'], ['tool_results', '工具结果']] as const).map(([scope, label]) => (
+              <label key={scope} className="flex items-center gap-2"><Checkbox checked={moderation.scopes.includes(scope)} onCheckedChange={checked => updateModeration({ scopes: checked ? [...moderation.scopes, scope] : moderation.scopes.filter(item => item !== scope) })} /><span>{label}</span></label>
+            ))}
+          </div>
+        </div>
+        <label className="block space-y-1.5 text-sm"><span className="font-medium">审核命中后动作</span><Select value={moderation.action} onValueChange={action => updateModeration({ action: action as ThirdPartyModerationConfig['action'] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="block">拦截</SelectItem><SelectItem value="observe">仅记录</SelectItem></SelectContent></Select></label>
+        {moderation.provider !== 'aliyun_guardrails' && <label className="block space-y-1.5 text-sm"><span className="font-medium">阈值（1–100%）</span><Input type="number" min={1} max={100} value={moderation.blockThresholdPercent} onChange={event => updateModeration({ blockThresholdPercent: Number(event.target.value) })} /></label>}
+        <label className="block space-y-1.5 text-sm"><span className="font-medium">输入上限（字符）</span><Input type="number" min={1} max={64000} value={moderation.maxInputChars} onChange={event => updateModeration({ maxInputChars: Number(event.target.value) })} /></label>
+        <label className="block space-y-1.5 text-sm"><span className="font-medium">超时（毫秒）</span><Input type="number" min={1} max={30000} value={moderation.timeoutMs} onChange={event => updateModeration({ timeoutMs: Number(event.target.value) })} /></label>
+      </fieldset>
+      <p className="text-xs leading-5 text-muted-foreground">更换服务或地址后请重新填写密钥。超过输入上限、超时或服务异常时返回 503。风险转池由全局策略控制。
+        {moderation.provider === 'aliyun_guardrails' && '阿里云按服务建议判定，watch 仅记录，block 和 mask 按命中动作处理。每 2,000 字符分一块送审，长文本可能产生多次调用费用。'}
+        {moderation.provider === 'qwen3_guard' && '请填写自建服务实际发布的模型名。无需鉴权时可留空 API Key。Unsafe 按 100% 计算，Controversial 按 50% 计算。'}</p>
+    </section>
+    <p className="text-sm leading-6 text-muted-foreground">规则可新增、编辑和删除，点击页面底部“保存配置”后对新请求生效。默认模板均关闭。仅记录不拒绝、不触发风险转池或会话封控；拦截按全局范围和 fallback 配置处理。审查记录会单独保存命中证据和请求原文。上游拒答、空回等信号仅供排查，需人工核实。</p>
     <section className="space-y-3 rounded-lg border p-3">
       <h3 className="font-semibold">上游封控与会话保护</h3>
       <div className="space-y-3 rounded-md border p-3">
@@ -127,7 +218,10 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
       {([['enabled', '启用会话保护与账号处置（子开关）'], ['disableSelectedModelAccount', 'selected model cannot continue：禁用号池账号并打标'], ['blockContentFilteredSession', 'CONTENT_FILTERED：封禁会话'], ['blockCyberSession', 'CYBER：封禁会话'], ['blockModelAccessRestrictedSession', '模型访问受限（完整提示或错误码）：封禁会话'], ['disableModelAccessRestrictedAccount', '模型访问受限：禁用号池账号并打标'], ['blockOnLocalRule', '本地 block 规则命中：同时封禁会话']] as const).map(([key, label]) => <label key={key} className="flex items-center justify-between gap-3 text-sm"><span>{label}</span><Switch aria-label={label} checked={protection[key]} onCheckedChange={checked => onChange({ ...value, rules, sessionProtection: { ...protection, [key]: checked } })} /></label>)}
       <p className="text-xs leading-5 text-muted-foreground">会话封禁持续生效，需人工说明理由后解封。按鉴权 Key 和客户端明确提供的会话 UUID 关联；可通过 x-kiro-session-id 或 metadata.session_id / metadata.user_id 传递。缺少稳定会话标识时保存缺失状态并停止本次请求继续换号，不能宣称后续整个会话已被封禁。开启后保护存储不可用时返回503，不向上游发送。</p>
     </section>
-    <ScreeningIncidents />
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+      <p className="text-sm text-muted-foreground">查看命中证据、疑似漏检和人工复核记录。离开前请先保存草稿。</p>
+      <Button variant="outline" asChild><Link to="/screening-records">查看请求筛查记录</Link></Button>
+    </div>
     <div className="flex flex-wrap gap-2"><Button onClick={add} disabled={rules.length >= 64}>新增规则</Button>
       <Select onValueChange={template}><SelectTrigger className="w-full sm:w-64" aria-label="添加规则模板"><SelectValue placeholder="从参考模板添加" /></SelectTrigger><SelectContent>{emptyRuntimeConfig.requestScreening.rules.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent></Select>
       <span className="self-center text-xs text-muted-foreground">{rules.length}/64 条；模板包含破限、角色/酒馆、NSFW、思考索取、测试与重复行为</span></div>
@@ -139,13 +233,13 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
       {pendingImport && <div className="mt-3 space-y-2 rounded-md bg-muted p-3 text-sm"><p>待导入 {pendingImport.length} 条：新增 {pendingImport.filter(n => !rules.some(r => r.id === n.id)).length} 条，同ID替换 {pendingImport.filter(n => rules.some(r => r.id === n.id)).length} 条。</p><p className="break-words">{pendingImport.map(r => r.name).join('、')}</p><Button onClick={applyImport}>确认导入到草稿</Button><Button variant="ghost" onClick={() => setPendingImport(null)}>取消导入</Button></div>}
     </details>
     <div className="grid min-w-0 gap-4 xl:grid-cols-[16rem_minmax(0,1fr)]">
-      <div role="list" aria-label="筛查规则列表" className="max-h-[32rem] min-w-0 space-y-1 overflow-y-auto rounded-lg border p-2">{rules.map(r => <button type="button" role="listitem" key={r.id} onClick={() => select(r.id)} className={`block w-full rounded-md p-2 text-left text-sm ${rule?.id === r.id ? 'bg-primary/10' : 'hover:bg-muted'}`}><span className="block break-words font-medium">{r.name}</span><span className="text-xs text-muted-foreground">{r.category} · {r.action === 'off' ? '关闭' : r.action === 'observe' ? '仅记录' : r.action === 'external_only' ? global ? '拦截（旧动作兼容）' : '仅外部池（旧策略）' : '拦截'}</span></button>)}</div>
+      <div role="list" aria-label="筛查规则列表" className="max-h-[32rem] min-w-0 space-y-1 overflow-y-auto rounded-lg border p-2">{rules.map(r => <button type="button" role="listitem" id={'screening-rule-' + r.id} aria-current={rule?.id === r.id} key={r.id} onClick={() => select(r.id)} className={`block w-full rounded-md p-2 text-left text-sm ${rule?.id === r.id ? 'bg-primary/10' : 'hover:bg-muted'}`}><span className="block break-words font-medium">{r.name}</span><span className="text-xs text-muted-foreground">{r.category} · {r.action === 'off' ? '关闭' : r.action === 'observe' ? '仅记录' : r.action === 'external_only' ? global ? '拦截（旧动作兼容）' : '仅外部池（旧策略）' : '拦截'}</span></button>)}</div>
       {rule ? <div key={rule.id} className="min-w-0 space-y-4 rounded-lg border p-3">
         <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-sm">规则名称<Input aria-label="规则名称" value={rule.name} onChange={e => change({ name: e.target.value })} /></label><label className="space-y-1 text-sm">类别<Input aria-label="规则类别" value={rule.category} onChange={e => change({ category: e.target.value })} /></label></div>
         <p className="break-all text-xs text-muted-foreground">ID：{rule.id}（日志关联标识）</p>
         <div className="grid gap-3 sm:grid-cols-2"><div><div className="mb-1 text-sm">动作</div><Select value={rule.action} onValueChange={v => change({ action: v as ScreeningRule['action'] })}><SelectTrigger aria-label="规则动作"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">关闭</SelectItem><SelectItem value="observe">仅记录</SelectItem><SelectItem value="block">拦截</SelectItem>{rule.action === 'external_only' && <SelectItem value="external_only">{global ? '拦截（保留旧动作值）' : '仅外部池（保留旧策略）'}</SelectItem>}</SelectContent></Select></div>
           <div><div className="mb-1 text-sm">判断方式</div><Select value={rule.matchType} onValueChange={v => change({ matchType: v as ScreeningRule['matchType'], ...(v === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20 } : {}) })}><SelectTrigger aria-label="判断方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="keywords">关键词组合</SelectItem><SelectItem value="regex">正则表达式</SelectItem><SelectItem value="repeated_request">同Key相同当前请求重复</SelectItem></SelectContent></Select></div></div>
-        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={rule.matchType === 'repeated_request' && scope !== 'current_user'} checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">各范围分别检测，关键词不会跨消息拼接。明确破限指令应覆盖System、当前用户和历史用户；工具结果常含网页、文件和日志，需按规则判断。工具定义与assistant历史不在这些范围内。</p>
+        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', '系统提示'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={rule.matchType === 'repeated_request' && scope !== 'current_user'} checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">各范围分别检测，关键词不会跨消息拼接。明确破限指令应覆盖System、当前用户和历史用户；工具结果常含网页、文件和日志，需按规则判断。工具定义与assistant历史不在这些范围内。</p>
           {rule.requireEmptySystem && rule.scopes.includes('system') && <p className="text-xs text-amber-600">当前规则要求System为空，因此勾选System范围不会产生有效检测。</p>}
           {rule.maxMessages === 1 && rule.scopes.includes('user_history') && <p className="text-xs text-amber-600">当前规则只允许1条消息，无法检测多轮历史；扩大范围不会取消这个结构条件。</p>}
           {rule.action === 'block' && rule.scopes.includes('tool_results') && <p className="text-xs text-muted-foreground">工具结果命中也会拒绝整个请求；“忽略引用/否定/讨论”只做文本判断，不能可靠识别所有资料上下文。</p>}

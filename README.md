@@ -20,6 +20,7 @@
 - **流式响应**: 支持 SSE (Server-Sent Events) 流式输出
 - **Token 自动刷新**: 自动管理和刷新 OAuth Token
 - **多凭据支持**: 支持配置多个凭据，按优先级自动故障转移
+- **[请求筛查与审查记录](docs/request-screening.md)** 支持分别检查本地账号和外部池，本地规则先执行，可接入 OpenAI、TypeSafe、阿里云 AI 安全围栏或自建 Qwen3Guard。
 - **负载均衡**: 支持 `priority`（按优先级）和 `balanced`（优先级内均衡分配）两种模式
 - **智能重试**: 单凭据最多重试 3 次，单请求最多重试 9 次
 - **数据库持久化**: 运行配置、凭据、凭据运行态、usage 记录和模型价格使用 PgSQL；会话绑定、冷却、限流、并发 lease、刷新锁和余额缓存使用 Redis
@@ -146,7 +147,9 @@ curl http://127.0.0.1:8990/api/admin/credentials/import \
   -d '{"duplicateMode": "skip", "continueOnError": true, "credentials": [{"kiroApiKey": "ksk_xxxxxxxx|eu-central-1"}]}'
 ```
 
-导入时会先刷新一次 Token 验证凭据，再写入 PgSQL。字段说明见 [凭据字段](#凭据字段)，地域说明见 [Region 配置](#region-配置)。只使用一个 Kiro API Key 时，也可以设置 `KIRO_API_KEY` 环境变量，服务启动时自动导入。
+勾选「自动发现模型限制」或传入 `"autoDiscoverSupportedModels": true`，服务会在账号加入调度池前查询支持的模型，填充空白准入列表。已有手工列表与禁用模式保持原样。默认值与查询失败时的处理见 [账号模型准入](docs/request-screening.md#导入账号并填写准入模型)。
+
+导入 OAuth 账号时会先刷新一次 Token 验证凭据，再写入 PgSQL。字段说明见 [凭据字段](#凭据字段)，地域说明见 [Region 配置](#region-配置)。只使用一个 Kiro API Key 时，也可以设置 `KIRO_API_KEY` 环境变量，服务启动时自动导入。
 
 ### 4. 启动
 
@@ -658,6 +661,8 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:8990 bash scripts/dev-ui.sh ui
   - `GET /api/admin/credentials/:id/balance` - 获取凭据余额
   - `POST /api/admin/credentials/:id/test` - 测试指定凭据的模型调用
   - `GET /api/admin/usage-records-paged` - 分页查询 Usage 记录
+  - `POST /api/admin/screening/incidents/search` - [分页查询规则命中、上游信号和复核状态](docs/request-screening.md#管理接口与数据保留)
+  - `GET /api/admin/screening/incidents/{id}` - 查看审查证据、请求原文和复核历史
   - `POST /api/admin/usage-records/clear` - 软删除当前 Usage 展示记录
   - `GET /api/admin/model-pricing` - 获取模型价格目录
   - `POST /api/admin/model-pricing/sync` - 手动同步模型价格目录

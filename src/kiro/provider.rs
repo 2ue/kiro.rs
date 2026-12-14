@@ -14129,6 +14129,17 @@ impl KiroProvider {
         Ok(())
     }
 
+    /// Import already refreshed the credential. Refreshing it twice may rotate
+    /// the refresh token again before the first database write.
+    pub(crate) async fn list_available_models_before_insert(
+        &self,
+        credentials: KiroCredentials,
+    ) -> anyhow::Result<Vec<KiroAvailableModel>> {
+        let version = self.token_manager.runtime_config().effective_kiro_version();
+        let ctx = self.token_manager.detached_call_context(credentials)?;
+        self.list_available_models_for_context(ctx, &version).await
+    }
+
     /// 使用外部临时凭据同步可用模型列表。
     ///
     /// 该方法不把凭据写入调度池，适合 Admin 新增 / 导入 API Key 时先做能力发现，

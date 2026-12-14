@@ -14711,6 +14711,51 @@ fn test_auth_and_api_region_independent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn postgres_import_model_discovery_precedes_scheduling_and_persists_allowlist() {
+    let Some(store) = test_postgres_store().await else {
+        return;
+    };
+    let manager = MultiTokenManager::new_with_stores(
+        Config::default(),
+        vec![],
+        None,
+        None,
+        false,
+        Some(store.clone()),
+        None,
+    )
+    .unwrap();
+    let id = manager
+        .add_credential_with_setup(api_key_credential("catalog-import"), |validated| {
+            assert!(validated.is_api_key_credential());
+            async {
+                assert_eq!(manager.total_count(), 0);
+                assert!(store.load_credentials().await.unwrap().is_empty());
+                Some(vec![
+                    " Claude-Sonnet-4-6 ".into(),
+                    "qwen3-coder-next".into(),
+                    "qwen3-coder-next".into(),
+                ])
+            }
+        })
+        .await
+        .unwrap();
+    let saved = store.load_credentials().await.unwrap().remove(0);
+    assert_eq!(saved.id, Some(id));
+    assert_eq!(
+        saved.supported_models,
+        ["claude-sonnet-4-6", "qwen3-coder-next"]
+    );
+    assert!(saved.supports_model(&[Some("claude-sonnet-4-6")]));
+    assert!(!saved.supports_model(&[Some("not-listed")]));
+    assert_eq!(
+        manager.entries.lock()[0].credentials.supported_models,
+        saved.supported_models
+    );
+    store.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn postgres_add_credential_is_atomic_with_initial_runtime_state() {
     let Some(store) = test_postgres_store().await else {
         eprintln!("跳过 PgSQL TokenManager 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");

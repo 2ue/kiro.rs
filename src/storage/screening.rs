@@ -24,9 +24,14 @@ pub(crate) async fn blocked(
         .bind(key).bind(session).fetch_optional(pool).await?)
 }
 
-pub(crate) async fn record(pool: &PgPool, item: NewIncident, hold: bool) -> anyhow::Result<String> {
-    let mut tx = pool.begin().await?;
+pub(crate) async fn record(
+    pool: &PgPool,
+    mut item: NewIncident,
+    hold: bool,
+) -> anyhow::Result<String> {
     let body_hash = hex::encode(Sha256::digest(item.raw_body.as_bytes()));
+    item.data["bodySha256"] = json!(body_hash);
+    let mut tx = pool.begin().await?;
     sqlx::query("INSERT INTO screening_evidence(body_sha256,raw_body)VALUES($1,$2)ON CONFLICT(body_sha256)DO NOTHING")
         .bind(&body_hash).bind(&item.raw_body).execute(&mut *tx).await?;
     // The deterministic primary key also deduplicates local incidents whose
@@ -61,6 +66,226 @@ pub(crate) async fn list(
         "sessionBlocked":r.try_get::<Option<bool>,_>("session_blocked")?.unwrap_or(false),
         "reviewCount":r.try_get::<i64,_>("review_count")?,
     }))).collect()
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub(crate) struct IncidentQuery {
+    pub page: Option<u32>,
+    pub limit: Option<u32>,
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    pub kind: Option<String>,
+    pub signal: Option<String>,
+    pub side: Option<String>,
+    pub action: Option<String>,
+    pub review: Option<String>,
+    pub field: Option<String>,
+    pub keyword: String,
+}
+
+impl IncidentQuery {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.page.is_some_and(|p| !(1..=1_000_000).contains(&p))
+            || self.limit.is_some_and(|l| !(1..=100).contains(&l))
+            || self
+                .since
+                .zip(self.until)
+                .is_some_and(|(start, end)| start > end)
+        {
+            return Err("页码、每页条数或时间范围无效");
+        }
+        if self.keyword.chars().count() > 200 || self.keyword.contains('\0') {
+            return Err("搜索词最多 200 个字符，不能含空字符");
+        }
+        for (value, valid) in [
+            (
+                &self.kind,
+                &["local", "third_party", "upstream", "error"][..],
+            ),
+            (&self.side, &["local", "external"][..]),
+            (
+                &self.signal,
+                &[
+                    "refusal",
+                    "empty_response",
+                    "content_filtered",
+                    "cyber",
+                    "model_access_restricted",
+                    "selected_model",
+                    "upstream_error_marker",
+                ][..],
+            ),
+            (
+                &self.action,
+                &["block", "observe", "external_only", "transfer"][..],
+            ),
+            (
+                &self.review,
+                &[
+                    "pending",
+                    "reviewed",
+                    "blocked",
+                    "confirm",
+                    "false_positive",
+                    "uncertain",
+                ][..],
+            ),
+            (&self.field, &["all", "rule", "identity", "raw", "note"][..]),
+        ] {
+            if value.as_deref().is_some_and(|s| !valid.contains(&s)) {
+                return Err("筛查记录过滤条件无效");
+            }
+        }
+        Ok(())
+    }
+}
+
+// Carry IDs through the count and sort. The raw request joins only when an
+// operator explicitly selects body search. Do not send full evidence in lists.
+pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<Value> {
+    q.validate().map_err(anyhow::Error::msg)?;
+    let limit = i64::from(q.limit.unwrap_or(25));
+    let page = i64::from(q.page.unwrap_or(1));
+    let mut sql = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+        r#"
+        WITH incidents AS (
+            SELECT i.*, COALESCE(NULLIF(i.data#>'{requestScreening,facts}','null'),NULLIF(i.data->'requestScreening','null'),
+                     NULLIF(i.data#>'{poolScreening,facts}','null'),i.data->'poolScreening') AS facts,
+                CASE
+                 WHEN i.source='screening_error' THEN 'error'
+                 WHEN i.source IN ('upstream_refusal','external_upstream_refusal','upstream_empty') THEN 'upstream'
+                 WHEN i.source='third_party_moderation'
+                    OR i.data#>>'{requestScreening,facts,thirdPartyModeration,flagged}'='true'
+                    OR i.data#>>'{requestScreening,thirdPartyModeration,flagged}'='true'
+                    OR i.data#>>'{requestScreening,thirdPartyModeration,reviewSuggested}'='true'
+                    THEN 'third_party'
+                 ELSE 'local' END AS kind,
+                COALESCE(i.data->>'poolSide',i.data#>>'{requestScreening,appliedSide}',i.data#>>'{requestScreening,from}',i.data#>>'{poolScreening,from}',
+                    CASE WHEN i.source='external_upstream_refusal' THEN 'external'
+                         WHEN i.source='upstream_refusal' THEN 'local' END) AS side,
+                COALESCE(i.data->'signals', to_jsonb(array_remove(ARRAY[
+                    CASE WHEN i.source IN ('upstream_refusal','external_upstream_refusal') AND COALESCE(i.data->>'riskKind','') NOT IN ('model_access_restricted','upstream_error_marker') THEN 'refusal' END,
+                    CASE WHEN i.data->>'riskKind' IN ('model_access_restricted','upstream_error_marker','empty_response') THEN i.data->>'riskKind' END,
+                    CASE WHEN upper(i.data#>>'{upstreamRefusal,stopReason}')='CONTENT_FILTERED' AND COALESCE(i.data->>'riskKind','')<>'model_access_restricted' THEN 'content_filtered' END,
+                    CASE WHEN upper(i.data#>>'{upstreamRefusal,stopDetails,refusal,category}')='CYBER' THEN 'cyber' END
+                ],NULL))) AS signals
+            FROM screening_incidents i WHERE TRUE"#,
+    );
+    if let Some(since) = q.since {
+        sql.push(" AND i.created_at >= ").push_bind(since);
+    }
+    if let Some(until) = q.until {
+        sql.push(" AND i.created_at <= ").push_bind(until);
+    }
+    sql.push(r#"
+        ), filtered AS MATERIALIZED (
+            SELECT i.id, i.created_at, i.kind, i.side, i.signals,
+                (SELECT r.verdict FROM screening_reviews r WHERE r.incident_id=i.id AND r.actor='human'
+                   AND r.verdict<>'release' ORDER BY r.id DESC LIMIT 1) AS verdict,
+                EXISTS (SELECT 1 FROM screening_session_blocks b WHERE b.request_key_id=i.request_key_id
+                    AND b.conversation_id=i.conversation_id AND b.released_at IS NULL) AS blocked
+            FROM incidents i WHERE TRUE"#);
+    if let Some(side) = &q.side {
+        sql.push(" AND i.side = ").push_bind(side);
+    }
+    if let Some(signal) = &q.signal {
+        sql.push(" AND i.kind='upstream' AND i.signals ? ")
+            .push_bind(signal);
+    }
+    match q.action.as_deref() {
+        Some("transfer") => {
+            sql.push(" AND COALESCE(i.data#>>'{requestScreening,target}',i.data#>>'{poolScreening,target}') IN ('local','external')");
+        }
+        Some(action) => {
+            sql.push(" AND i.kind IN ('local','third_party') AND i.facts->>'action' = ")
+                .push_bind(action);
+        }
+        None => {}
+    }
+    let term = q.keyword.trim();
+    if !term.is_empty() {
+        let input = match q.field.as_deref().unwrap_or("all") {
+            "raw" => {
+                "(SELECT e.raw_body FROM screening_evidence e WHERE e.body_sha256=i.body_sha256)"
+            }
+            "note" => {
+                "(SELECT string_agg(r.note,' ') FROM screening_reviews r WHERE r.incident_id=i.id)"
+            }
+            "rule" => "concat_ws(' ',i.facts->'hits', i.facts->'thirdPartyModeration')",
+            "identity" => {
+                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
+            }
+            _ => {
+                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.source,i.data->>'model',i.data->>'endpoint',i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',i.facts->'hits',i.facts->'thirdPartyModeration',i.data->'upstreamRefusal',i.data->'matchedErrorMarkers',i.signals,i.data->>'reason',i.data->'riskError',i.data#>>'{requestScreening,evaluationError}',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
+            }
+        };
+        sql.push(" AND strpos(lower(")
+            .push(input)
+            .push("),lower(")
+            .push_bind(term)
+            .push(")) > 0");
+    }
+    sql.push("), selected AS (SELECT * FROM filtered WHERE TRUE");
+    if let Some(kind) = &q.kind {
+        sql.push(" AND kind = ").push_bind(kind);
+    }
+    match q.review.as_deref() {
+        Some("pending") => {
+            sql.push(" AND verdict IS NULL");
+        }
+        Some("reviewed") => {
+            sql.push(" AND verdict IS NOT NULL");
+        }
+        Some("blocked") => {
+            sql.push(" AND blocked");
+        }
+        Some(verdict) => {
+            sql.push(" AND verdict = ").push_bind(verdict);
+        }
+        None => {}
+    }
+    sql.push("), page AS (SELECT * FROM selected ORDER BY created_at DESC,id DESC LIMIT ").push_bind(limit)
+        .push(" OFFSET ").push_bind((page-1)*limit).push(r#")
+        SELECT jsonb_build_object(
+          'total', (SELECT count(*) FROM selected),
+          'summary',(SELECT jsonb_build_object('total',count(*),
+              'pending',count(*) FILTER(WHERE verdict IS NULL),
+              'upstream',count(*) FILTER(WHERE kind='upstream'),
+              'thirdParty',count(*) FILTER(WHERE kind='third_party'),
+              'local',count(*) FILTER(WHERE kind='local'),
+              'errors',count(*) FILTER(WHERE kind='error'),
+              'blocked',count(*) FILTER(WHERE blocked)) FROM filtered),
+          'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+              'id',i.id,'requestId',i.request_id,'requestKeyId',i.request_key_id,
+              'credentialId',i.credential_id,'conversationId',i.conversation_id,'source',i.source,
+              'credentialName',COALESCE(c.data->>'name',c.data->>'email',i.data->>'credentialLabel'),
+              'kind',p.kind,'side',p.side,'signals',p.signals,'verdict',p.verdict,
+              'sessionBlocked',p.blocked,'createdAt',i.created_at,
+              'data',jsonb_strip_nulls(jsonb_build_object(
+                 'model',i.data->'model','stream',i.data->'stream','endpoint',i.data->'endpoint',
+                 'requestKeyName',i.data->'requestKeyName','externalPoolName',i.data->'externalPoolName',
+                 'externalPoolId',i.data->'externalPoolId','riskKind',i.data->'riskKind',
+                 'reason',i.data->'reason','matchedErrorMarkers',i.data->'matchedErrorMarkers',
+                 'stopReason',i.data#>'{upstreamRefusal,stopReason}',
+                 'category',i.data#>'{upstreamRefusal,stopDetails,refusal,category}',
+                 'requestScreening',CASE WHEN jsonb_typeof(i.data->'requestScreening')='object'
+                    THEN (i.data->'requestScreening') - 'sourceEvidence'
+                    WHEN jsonb_typeof(i.data->'poolScreening')='object'
+                    THEN (i.data->'poolScreening') - 'sourceEvidence' END
+              ))) ORDER BY p.created_at DESC,p.id DESC)
+              FROM page p JOIN screening_incidents i ON i.id=p.id
+              LEFT JOIN credentials c ON c.id=i.credential_id),'[]'::jsonb)
+        ) AS result"#);
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout='8s'")
+        .execute(&mut *tx)
+        .await?;
+    let mut result: Value = sql.build().fetch_one(&mut *tx).await?.try_get("result")?;
+    tx.commit().await?;
+    result["page"] = json!(page);
+    result["limit"] = json!(limit);
+    Ok(result)
 }
 
 pub(crate) async fn detail(pool: &PgPool, id: &str) -> anyhow::Result<Option<Value>> {
@@ -143,6 +368,129 @@ pub(crate) async fn tag_upstream_risk(pool: &PgPool, id: u64, tag: &str) -> anyh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn screening_search_pages_filters_reviews_and_never_returns_raw_bodies() {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let pool = store.pool();
+        let rows = [
+            (
+                "local_rule",
+                json!({"poolSide":"local","requestScreening":{"facts":{"hits":[{"name":"拦截规则","matchedKeywords":["abc%_XYZ"]}],"action":"block"},"target":"external"}}),
+            ),
+            (
+                "request_screening_observe_external",
+                json!({"poolSide":"external","requestScreening":{"action":"observe","thirdPartyModeration":{"provider":"openai","flagged":true}}}),
+            ),
+            (
+                "upstream_refusal",
+                json!({"upstreamRefusal":{"stopDetails":{"refusal":{"category":"CYBER"}},"stopReason":"CONTENT_FILTERED"},"credentialLabel":"QA-credential"}),
+            ),
+            (
+                "upstream_empty",
+                json!({"poolSide":"external","signals":["empty_response"],"riskKind":"empty_response",
+                "requestScreening":null,"poolScreening":{"facts":{"hits":[{"name":"观察字样"}]},"sourceEvidence":[{"private":"上游长错误正文"}]}}),
+            ),
+            (
+                "screening_error",
+                json!({"poolSide":"local","requestScreening":{"evaluationFailed":true}}),
+            ),
+        ];
+        for (i, (source, data)) in rows.into_iter().enumerate() {
+            record(
+                pool,
+                NewIncident {
+                    id: format!("inc_{i}"),
+                    request_id: format!("req_{i}"),
+                    request_key_id: Some(format!("key-{i}")),
+                    conversation_id: Some(format!("chat-{i}")),
+                    credential_id: None,
+                    source: source.into(),
+                    data,
+                    raw_body: format!("原文 只读敏感数据{i}"),
+                },
+                i == 0,
+            )
+            .await
+            .unwrap();
+        }
+        review(pool, "inc_0", "human", "false_positive", "人工复核词", None)
+            .await
+            .unwrap();
+        review(pool, "inc_0", "ai", "confirm", "独立意见", None)
+            .await
+            .unwrap();
+        let run = |v: Value| async move {
+            search(pool, &serde_json::from_value(v).unwrap())
+                .await
+                .unwrap()
+        };
+        let first = run(json!({"limit":2,"page":1})).await;
+        assert_eq!(first["total"], 5);
+        assert_eq!(
+            first["summary"],
+            json!({"total":5,"local":1,"thirdParty":1,"pending":4,"blocked":1,"upstream":2,"errors":1})
+        );
+        assert_eq!(first["items"][0]["id"], "inc_4");
+        assert!(!first.to_string().contains("只读敏感"));
+        assert_eq!(
+            run(json!({"limit":2,"page":3})).await["items"][0]["id"],
+            "inc_0"
+        );
+        assert_eq!(run(json!({"page":3})).await["items"], json!([]));
+        for (query, id) in [
+            (
+                json!({"field":"rule","keyword":"abc%_xyz","side":"local","action":"block"}),
+                "inc_0",
+            ),
+            (
+                json!({"field":"note","keyword":"复核词","review":"false_positive"}),
+                "inc_0",
+            ),
+            (json!({"action":"transfer","review":"blocked"}), "inc_0"),
+            (
+                json!({"kind":"third_party","action":"observe","keyword":"openai"}),
+                "inc_1",
+            ),
+            (
+                json!({"kind":"upstream","signal":"content_filtered","side":"local"}),
+                "inc_2",
+            ),
+            (
+                json!({"signal":"cyber","review":"pending","keyword":"qa-credential"}),
+                "inc_2",
+            ),
+            (
+                json!({"field":"raw","keyword":"只读敏感数据3","signal":"empty_response"}),
+                "inc_3",
+            ),
+            (json!({"field":"identity","keyword":"key-4"}), "inc_4"),
+            (json!({"field":"rule","keyword":"观察字样"}), "inc_3"),
+        ] {
+            let result = run(query.clone()).await;
+            assert_eq!(result["total"], 1, "{query}");
+            assert_eq!(result["items"][0]["id"], id);
+            assert!(!result.to_string().contains("只读敏感"));
+            assert!(!result.to_string().contains("上游长错误正文"));
+        }
+        assert_eq!(run(json!({"keyword":"只读敏感"})).await["total"], 0);
+        assert_eq!(run(json!({"keyword":"' OR TRUE --"})).await["total"], 0);
+        assert_eq!(
+            run(json!({"until":"2000-01-01T00:00:00Z"})).await["total"],
+            0
+        );
+        assert!(release(pool, "inc_0", "确认解除").await.unwrap());
+        assert_eq!(run(json!({"review":"blocked"})).await["total"], 0);
+        assert_eq!(run(json!({"review":"false_positive"})).await["total"], 1);
+        store.drop_test_schema().await.unwrap();
+    }
 
     #[tokio::test]
     async fn screening_account_tag_preserves_legacy_null_and_existing_tags() {

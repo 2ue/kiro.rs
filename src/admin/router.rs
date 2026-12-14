@@ -366,8 +366,16 @@ pub fn create_admin_router(state: AdminState) -> Router {
         )
         .route("/screening/incidents", get(super::screening_handlers::list))
         .route(
+            "/screening/incidents/search",
+            post(super::screening_handlers::search),
+        )
+        .route(
             "/screening/incidents/{id}",
             get(super::screening_handlers::detail),
+        )
+        .route(
+            "/screening/incidents/{id}/rule",
+            post(super::screening_handlers::change_rule),
         )
         .route(
             "/screening/incidents/{id}/review",

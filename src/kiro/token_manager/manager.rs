@@ -16198,20 +16198,23 @@ impl MultiTokenManager {
         Ok(resolved.effective_proxy(self.proxy.as_ref()))
     }
 
-    /// 添加新凭据（Admin API）
-    ///
-    /// # 流程
-    /// 1. 验证凭据基本字段（API Key: kiroApiKey 不为空; OAuth: refreshToken 不为空）
-    /// 2. 基于 kiroApiKey 或 refreshToken 的 SHA-256 哈希检测重复
-    /// 3. OAuth: 尝试刷新 Token 验证凭据有效性; API Key: 跳过
-    /// 4. 分配新 ID（PgSQL 模式由数据库序列生成；测试无 PgSQL 时回退内存 max + 1）
-    /// 5. 添加到 entries 列表
-    /// 6. 行级持久化到 PgSQL
-    ///
-    /// # 返回
-    /// - `Ok(u64)` - 新凭据 ID
-    /// - `Err(_)` - 验证失败或添加失败
+    #[cfg(test)]
     pub async fn add_credential(&self, new_cred: KiroCredentials) -> anyhow::Result<u64> {
+        self.add_credential_with_setup(new_cred, |_| async { None })
+            .await
+    }
+
+    /// Apply the importer's model policy after validating the token, before
+    /// publishing the account to either the database or the scheduler.
+    pub(crate) async fn add_credential_with_setup<F, Fut>(
+        &self,
+        new_cred: KiroCredentials,
+        setup: F,
+    ) -> anyhow::Result<u64>
+    where
+        F: FnOnce(KiroCredentials) -> Fut,
+        Fut: std::future::Future<Output = Option<Vec<String>>>,
+    {
         let mut new_cred = new_cred;
         new_cred.canonicalize_auth_method();
         new_cred.normalize_api_key_defaults();
@@ -16303,6 +16306,14 @@ impl MultiTokenManager {
         validated_cred.endpoint = new_cred.endpoint;
         validated_cred.normalize_api_key_defaults();
         validated_cred.normalize_external_idp_defaults();
+        validated_cred.model_filter_mode = new_cred.model_filter_mode;
+        validated_cred.supported_models = new_cred.supported_models;
+        if let Some(models) = setup(validated_cred.clone()).await {
+            validated_cred.supported_models = models;
+            validated_cred.normalize_supported_models();
+            validated_cred.model_filter_mode =
+                crate::model::model_support::ModelFilterMode::Allowlist;
+        }
         let initial_disabled = new_cred.disabled;
         let warmup_remaining = self.runtime_config().credential_warmup_requests;
         let initial_runtime_patch = CredentialRuntimeStatePatch {

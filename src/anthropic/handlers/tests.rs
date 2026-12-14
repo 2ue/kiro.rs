@@ -9764,6 +9764,7 @@ fn runtime_config_for_payload_guard(
         force_hide_thinking: false,
         reasoning_extraction_guard: Default::default(),
         request_screening: Default::default(),
+        screening_rules_hash: Default::default(),
         thinking_policy: Default::default(),
         prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
         prompt_cache_target_read_ratio: 0.98,
@@ -24396,6 +24397,96 @@ fn global_pool_screening_external_lookup_unavailable_is_technical_503_in_wire_an
 }
 
 #[test]
+fn screening_local_refusals_and_empty_turns_preserve_evidence_without_enforcement() {
+    use crate::model::request_screening::GlobalScreeningPolicy;
+    use HandlerEventStreamFault::{
+        HeartbeatsThenUsageOnly, UsageOnlyEveryAttempt, ZeroOutputRefusal,
+    };
+    run_handler_fixture_on_large_stack_thread("local-screening-review", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for (fault, stream) in [
+            (ZeroOutputRefusal, false),
+            (ZeroOutputRefusal, true),
+            (UsageOnlyEveryAttempt, false),
+            (UsageOnlyEveryAttempt, true),
+            (HeartbeatsThenUsageOnly, true),
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &upstream.base_url,
+                1,
+                0,
+                |config| {
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: false,
+                    });
+                    config.request_screening.session_protection.enabled = false;
+                    config.kiro_upstream_stream_idle_timeout_secs = 30;
+                    config.stream_keepalive_interval_secs = 1;
+                    config.stream_pre_output_hold_secs = 1;
+                    config.stream_first_output_timeout_secs = 0;
+                },
+                None,
+                Some(store.clone()),
+            );
+            let (status, headers, body) =
+                call_handling_fee_protocol_fixture(app, "/cc/v1/messages", stream).await;
+            let id = headers["request-id"].to_str().unwrap();
+            let usage = usage_record_for_request(&recorder, id);
+            let refusal = matches!(fault, ZeroOutputRefusal);
+            if refusal || matches!(fault, HeartbeatsThenUsageOnly) {
+                assert_eq!(status, StatusCode::OK, "{fault:?} stream={stream} {body}");
+            }
+            assert_eq!(usage.output_tokens, 0, "{fault:?} stream={stream}");
+            crate::kiro::token_manager::storage_task::drain_best_effort_storage_tasks(
+                Duration::from_secs(4),
+            )
+            .await;
+            let page = crate::storage::screening::search(
+                store.pool(),
+                &crate::storage::screening::IncidentQuery {
+                    keyword: id.to_owned(),
+                    field: Some("identity".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                page["total"], 1,
+                "{fault:?} stream={stream} {status} {page}"
+            );
+            let item = &page["items"][0];
+            assert_eq!(item["side"], "local");
+            assert_eq!(item["credentialId"], 1);
+            assert_eq!(item["requestId"], id);
+            assert_eq!(item["sessionBlocked"], false);
+            assert_eq!(item["data"]["stream"], stream);
+            assert_eq!(
+                item["signals"],
+                if refusal {
+                    json!(["cyber", "content_filtered", "refusal"])
+                } else {
+                    json!(["empty_response"])
+                },
+                "{fault:?} stream={stream} {item}"
+            );
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
 fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
     use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
     run_handler_fixture_on_large_stack_thread("global-external-committed-hold", || async {
@@ -24464,13 +24555,24 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
                 scope && action,
                 "{body}"
             );
+            crate::kiro::token_manager::storage_task::drain_best_effort_storage_tasks(
+                std::time::Duration::from_secs(3),
+            )
+            .await;
             let incidents = crate::storage::screening::list(store.pool(), 50, None)
                 .await
                 .unwrap();
-            assert_eq!(incidents.len(), usize::from(scope && action));
+            assert_eq!(incidents.len(), usize::from(scope));
             if let Some(incident) = incidents.first() {
                 assert!(incident["credentialId"].is_null());
                 assert_eq!(incident["requestId"], id);
+                assert_eq!(incident["sessionBlocked"], action);
+                assert_eq!(incident["data"]["poolSide"], "external");
+                assert!(incident["data"]["externalPoolName"].is_string());
+                assert_eq!(
+                    incident["data"]["signals"],
+                    json!(["content_filtered", "refusal"])
+                );
             }
             usage_record_for_request(&recorder, &id);
             drop(external_manager);
@@ -24813,9 +24915,186 @@ fn global_pool_screening_runtime_snapshot_survives_hot_update_barrier() {
     });
 }
 
+fn screening_admin_router(
+    config: Config,
+    store: Arc<PostgresStore>,
+    external_manager: Arc<ExternalPoolManager>,
+) -> (Router, Arc<MultiTokenManager>) {
+    use crate::admin::{AdminService, AdminServiceDependencies, AdminState, create_admin_router};
+    let manager = Arc::new(
+        MultiTokenManager::new_with_postgres_store(
+            config.clone(),
+            vec![],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+        )
+        .unwrap(),
+    );
+    let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+    endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
+    endpoints.insert("cli".into(), Arc::new(crate::kiro::endpoint::CliEndpoint));
+    let provider = Arc::new(KiroProvider::with_proxy(
+        manager.clone(),
+        None,
+        endpoints,
+        "ide".into(),
+    ));
+    let service = AdminService::new(AdminServiceDependencies {
+        token_manager: manager.clone(),
+        known_endpoints: vec![
+            "ide".into(),
+            "cli".into(),
+            "codewhisperer".into(),
+            "runtime".into(),
+            "amazonq".into(),
+        ],
+        usage_recorder: Arc::new(UsageRecorder::new(100)),
+        prompt_cache: Arc::new(PromptCacheTracker::default()),
+        prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+        pricing_catalog: Arc::new(PricingCatalog::new()),
+        model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+        kiro_provider: provider,
+        postgres_store: store.clone(),
+        observability_redis_store: None,
+        request_api_key_store: Arc::new(RequestApiKeyStore::new(["fixture-key"])),
+        request_admission: Arc::new(RequestAdmissionController::new(
+            RequestAdmissionConfig::disabled(),
+        )),
+        external_pool_manager: external_manager.clone(),
+    });
+    let app = create_admin_router(AdminState::new("admin-fixture", service));
+    (app, manager)
+}
+
+#[test]
+fn admin_import_discovers_paginated_models_before_publishing_oauth_and_api_key_accounts() {
+    use crate::model::model_support::ModelFilterMode;
+    use axum::{extract::Query, routing::get};
+    run_storage_mutation_fixture_on_large_stack_thread("import-model-catalog", || async {
+        let tokens = Arc::new(AtomicUsize::new(0));
+        let catalogs = Arc::new(AtomicUsize::new(0));
+        let token_calls = tokens.clone();
+        let catalog_handler = {
+            let calls = catalogs.clone();
+            move |headers: axum::http::HeaderMap, Query(query): Query<HashMap<String, String>>| {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    match headers["authorization"].to_str().unwrap() {
+                        "Bearer fixture-oauth" => {
+                            assert_eq!(headers["tokentype"], "EXTERNAL_IDP");
+                            assert_eq!(query["origin"], "AI_EDITOR");
+                        }
+                        "Bearer ksk_fixture_catalog" => {
+                            assert_eq!(headers["tokentype"], "API_KEY");
+                            assert_eq!(query["origin"], "KIRO_CLI");
+                        }
+                        "Bearer ksk_fixture_empty" => return Json(json!({"models":[]})),
+                        _ => panic!("manual or opted-out accounts must not be queried"),
+                    }
+                    if let Some(cursor) = query.get("nextToken") {
+                        assert_eq!(cursor, "more+/=");
+                        Json(json!({"models":[{"modelId":"model-A"},{"modelId":"model-b"}]}))
+                    } else {
+                        Json(json!({"models":[{"modelId":"model-a"}],"nextToken":"more+/="}))
+                    }
+                }
+            }
+        };
+        let upstream = Router::new()
+            .route("/token", post(move || async move {
+                token_calls.fetch_add(1, Ordering::Relaxed);
+                Json(json!({"access_token":"fixture-oauth","refresh_token":"s".repeat(160),"expires_in":3600}))
+            }))
+            .route("/ListAvailableModels", get(catalog_handler.clone()))
+            .route("/", post(catalog_handler))
+            .route("/getUsageLimits", get(|| async {
+                Json(json!({"subscriptionInfo":{"subscriptionTitle":"KIRO TEST"},"usageBreakdownList":[]}))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let Some((external, store)) = test_external_pool_manager_with_store_for_handlers(
+            &base,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        else {
+            server.abort();
+            return;
+        };
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(base.clone());
+        let (app, manager) = screening_admin_router(config, store.clone(), external.clone());
+        let payload = json!({
+            "autoDiscoverSupportedModels": true,
+            "credentials":[
+                {"authMethod":"external_idp", "clientId":"fixture-test", "refreshToken":"r".repeat(160),
+                 "tokenEndpoint":format!("{base}/token"),"endpoint":"ide",
+                 "profileArn":"arn:aws:codewhisperer:us-east-1:123456789012:profile/REAL"},
+                {"kiroApiKey":"ksk_fixture_catalog"},
+                {"kiroApiKey":"ksk_fixture_manual","supportedModels":["manual"]},
+                {"kiroApiKey":"ksk_fixture_optout","autoDiscoverSupportedModels":false},
+                {"kiroApiKey":"ksk_fixture_empty"}
+            ]
+        });
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/credentials/import")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let result: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["success"], 5, "{result}");
+        let items = result["items"].as_array().unwrap();
+        for (index, item) in items.iter().enumerate() {
+            let id = item["credentialId"].as_u64().unwrap();
+            let stored = store.load_credential(id).await.unwrap().unwrap();
+            let expected: &[&str] = match index {
+                0 | 1 => &["model-a", "model-b"],
+                2 => &["manual"],
+                _ => &[],
+            };
+            assert_eq!(stored.model_filter_mode, ModelFilterMode::Allowlist);
+            assert_eq!(stored.supported_models, expected, "{item}");
+            assert_eq!(
+                manager
+                    .base_snapshot()
+                    .entries
+                    .iter()
+                    .find(|e| e.id == id)
+                    .unwrap()
+                    .supported_models,
+                expected
+            );
+            assert_eq!(item.get("warning").is_some(), index == 4);
+        }
+        assert_eq!(tokens.load(Ordering::Relaxed), 1);
+        assert_eq!(catalogs.load(Ordering::Relaxed), 5);
+        server.abort();
+        drop(manager);
+        drop(external);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
 #[test]
 fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
-    use crate::admin::{AdminService, AdminServiceDependencies, AdminState, create_admin_router};
     use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction};
     run_storage_mutation_fixture_on_large_stack_thread("global-admin-put-wire", || async {
         let external = ExternalMessagesUpstream::start().await;
@@ -24834,48 +25113,8 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
         });
         config.request_screening.rules[0].action = ScreeningAction::Block;
         store.save_runtime_config(&config).await.unwrap();
-        let manager = Arc::new(
-            MultiTokenManager::new_with_postgres_store(
-                config.clone(),
-                vec![],
-                None,
-                None,
-                false,
-                Some(store.clone()),
-            )
-            .unwrap(),
-        );
-        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
-        endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
-        let provider = Arc::new(KiroProvider::with_proxy(
-            manager.clone(),
-            None,
-            endpoints,
-            "ide".into(),
-        ));
-        let service = AdminService::new(AdminServiceDependencies {
-            token_manager: manager.clone(),
-            known_endpoints: vec![
-                "ide".into(),
-                "codewhisperer".into(),
-                "runtime".into(),
-                "amazonq".into(),
-            ],
-            usage_recorder: Arc::new(UsageRecorder::new(100)),
-            prompt_cache: Arc::new(PromptCacheTracker::default()),
-            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-            pricing_catalog: Arc::new(PricingCatalog::new()),
-            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
-            kiro_provider: provider,
-            postgres_store: store.clone(),
-            observability_redis_store: None,
-            request_api_key_store: Arc::new(RequestApiKeyStore::new(["fixture-key"])),
-            request_admission: Arc::new(RequestAdmissionController::new(
-                RequestAdmissionConfig::disabled(),
-            )),
-            external_pool_manager: external_manager.clone(),
-        });
-        let app = create_admin_router(AdminState::new("admin-fixture", service));
+        let (app, manager) =
+            screening_admin_router(config.clone(), store.clone(), external_manager.clone());
         let required = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
         for patch in [
             json!({"requestScreening":null}),
@@ -24979,6 +25218,7 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
         let mut full = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
         full["requestScreening"] = canonical["requestScreening"].clone();
         let response = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("PUT")
@@ -25009,10 +25249,163 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
                 .request_screening,
             loaded.request_screening
         );
+        check_screening_incident_admin_routes(
+            app,
+            store.pool(),
+            &loaded.request_screening.rules[0],
+        )
+        .await;
         drop(manager);
         drop(external_manager);
         store.drop_test_schema().await.unwrap();
     });
+}
+
+async fn check_screening_incident_admin_routes(
+    app: axum::Router,
+    pool: &sqlx::PgPool,
+    rule: &crate::model::request_screening::ScreeningRule,
+) {
+    use crate::storage::screening::{self, NewIncident};
+    let raw = r#"{"messages":[{"role":"user","content":"原文测试 %_ 搜索"}]}"#;
+    let incident = NewIncident {
+        id: "inc_admin".into(),
+        request_id: "req_admin".into(),
+        request_key_id: Some("test-admin".into()),
+        conversation_id: Some(uuid::Uuid::new_v4().to_string()),
+        credential_id: None,
+        source: "local_rule".into(),
+        data: json!({"requestScreening":{"facts":{"action":"block","hits":[{
+            "rule":rule.id, "name":rule.name, "source":"current_user", "matchedKeywords":["关键词"]
+        }]}}}),
+        raw_body: raw.into(),
+    };
+    screening::record(pool, incident, true).await.unwrap();
+    let call = |path: &str, payload: Option<Value>, expected: StatusCode| {
+        let router = app.clone();
+        let method = if payload.is_some() { "POST" } else { "GET" };
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-api-key", "admin-fixture")
+            .header("content-type", "application/json")
+            .body(
+                payload
+                    .map(|v| Body::from(v.to_string()))
+                    .unwrap_or_else(Body::empty),
+            )
+            .unwrap();
+        let private = path.ends_with("/search") || path.ends_with("/inc_admin");
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            if private && status.is_success() {
+                assert_eq!(response.headers()["cache-control"], "no-store");
+            }
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(status, expected, "{}", String::from_utf8_lossy(&bytes));
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    let search = "/screening/incidents/search";
+    let prefix = "/screening/incidents/inc_admin";
+    let rules = "/screening/incidents/inc_admin/rule";
+    call(search, Some(json!({"limit":101})), StatusCode::BAD_REQUEST).await;
+    let result = call(
+        search,
+        Some(json!({"field":"raw","keyword":"%_","review":"pending","page":1})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["total"], 1);
+    assert!(!result.to_string().contains("原文测试"));
+    let detail = call(prefix, None, StatusCode::OK).await;
+    assert_eq!(detail["rawBody"], raw);
+    assert_eq!(detail["sessionBlocked"], true);
+    call(
+        "/screening/incidents/inc_admin/review",
+        Some(json!({"actor":"human","verdict":"false_positive","note":"复核演示"})),
+        StatusCode::OK,
+    )
+    .await;
+    let result = call(
+        search,
+        Some(json!({"field":"note","keyword":"复核演示","review":"false_positive"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["summary"]["blocked"], 1);
+    assert_eq!(result["total"], 1);
+    let mut wrong = rule.clone();
+    wrong.id = "not-hit".into();
+    call(
+        rules,
+        Some(json!({"operation":"remove","expected":wrong})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    call(
+        rules,
+        Some(json!({"operation":"disable","expected":rule})),
+        StatusCode::OK,
+    )
+    .await;
+    call(
+        rules,
+        Some(json!({"operation":"remove","expected":rule})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let updated = call("/config/runtime", None, StatusCode::OK).await;
+    let disabled = &updated["requestScreening"]["rules"][0];
+    assert_eq!(disabled["action"], "off");
+    call(
+        rules,
+        Some(json!({"operation":"remove","expected":disabled})),
+        StatusCode::OK,
+    )
+    .await;
+    call(
+        rules,
+        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        StatusCode::OK,
+    )
+    .await;
+    call(
+        rules,
+        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let updated = call("/config/runtime", None, StatusCode::OK).await;
+    assert_eq!(
+        updated["requestScreening"]["rules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(updated["requestScreening"]["rules"][0]["action"], "observe");
+    assert_eq!(
+        updated["requestScreening"]["rules"][0]["keywordGroups"],
+        json!([["待分析新短语"]])
+    );
+    let result = call(
+        "/screening/incidents/inc_admin/release",
+        Some(json!({"note":"解封演示"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["released"], true);
+    let detail = call(prefix, None, StatusCode::OK).await;
+    assert_eq!(detail["sessionBlocked"], false);
+    assert_eq!(detail["reviews"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        detail["data"]["requestScreening"]["facts"]["hits"][0]["rule"],
+        rule.id
+    );
 }
 
 #[test]

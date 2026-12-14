@@ -3739,12 +3739,35 @@ export interface GlobalScreeningPolicy {
   externalPoolEnabled: boolean
   riskFallbackEnabled: boolean
 }
+export type ThirdPartyModerationProvider = 'open_ai' | 'type_safe' | 'aliyun_guardrails' | 'qwen3_guard'
+export interface ThirdPartyModerationConfig {
+  enabled: boolean
+  provider: ThirdPartyModerationProvider
+  baseUrl: string
+  model: string
+  apiKeyConfigured: boolean
+  aliyunAccessKeyConfigured: boolean
+  aliyunAccessKeyIdMasked: string
+  aliyunAccessKeySecretConfigured: boolean
+  apiKey?: string
+  aliyunAccessKeyId?: string
+  aliyunAccessKeySecret?: string
+  clearApiKey?: boolean
+  clearAliyunAccessKey?: boolean
+  aliyunRegion: string
+  scopes: ScreeningScope[]
+  action: 'block' | 'observe'
+  timeoutMs: number
+  maxInputChars: number
+  blockThresholdPercent: number
+}
 export interface RequestScreeningConfig {
   /** Missing preserves the pre-upgrade policy; it is not an explicit Off. */
   globalPolicy?: GlobalScreeningPolicy
   schemaVersion?: 2
   rules: ScreeningRule[]
   sessionProtection?: SessionProtectionConfig
+  thirdPartyModeration: ThirdPartyModerationConfig
 }
 
 export interface ThinkingDefaults {

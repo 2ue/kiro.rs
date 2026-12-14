@@ -1104,9 +1104,9 @@ pub struct AddCredentialRequest {
     #[serde(default)]
     pub model_filter_mode: crate::model::model_support::ModelFilterMode,
 
-    /// API Key 凭据新增时是否自动请求上游模型列表并写入 supported_models。
+    /// 新增账号时是否自动查询模型并写入空白准入列表。保留手动限制。
     ///
-    /// None 表示使用调用入口的默认行为；单账号新增保持旧行为自动发现，批量导入默认关闭。
+    /// None 表示使用调用入口的默认行为；单账号新增仅 API Key 默认自动发现，批量导入默认关闭。
     #[serde(default, alias = "auto_discover_supported_models")]
     pub auto_discover_supported_models: Option<bool>,
 
@@ -1324,7 +1324,7 @@ pub struct BatchCredentialImportRequest {
     pub duplicate_mode: BatchCredentialImportDuplicateMode,
     #[serde(default)]
     pub continue_on_error: bool,
-    /// 批量导入时是否自动发现 API Key 支持模型并写入模型白名单。默认关闭，避免导入后意外加模型限制。
+    /// 批量导入时是否自动发现账号支持模型并写入模型白名单。默认关闭，避免导入后意外加模型限制。
     #[serde(default)]
     pub auto_discover_supported_models: bool,
     pub credentials: Vec<AddCredentialRequest>,
@@ -2177,7 +2177,7 @@ pub struct RuntimeConfigResponse {
     pub extract_thinking: bool,
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
-    pub request_screening: crate::model::config::RequestScreeningConfig,
+    pub request_screening: crate::model::request_screening::RequestScreeningConfigResponse,
     pub thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     pub expose_proxy_warnings: bool,
     pub audit_log_retention_enabled: bool,

@@ -226,6 +226,7 @@ pub(crate) struct InferenceAttemptBudget {
     thinking_policy_metadata: OnceLock<serde_json::Value>,
     external_only: AtomicBool,
     pool_screening: OnceLock<Arc<super::pool_screening::RequestPoolScreening>>,
+    external_refusal: OnceLock<crate::kiro::model::events::MetadataEvent>,
     policy_stopped: AtomicBool,
     protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
     risk_error: OnceLock<super::risk_error::RiskError>,
@@ -293,6 +294,7 @@ impl InferenceAttemptBudget {
             thinking_policy_metadata: OnceLock::new(),
             external_only: AtomicBool::new(false),
             pool_screening: OnceLock::new(),
+            external_refusal: OnceLock::new(),
             policy_stopped: AtomicBool::new(false),
             protection: OnceLock::new(),
             risk_error: OnceLock::new(),
@@ -702,6 +704,60 @@ impl InferenceAttemptBudget {
         self.protection().map(|p| &p.config)
     }
 
+    pub(crate) fn screening_evidence(&self) -> Option<serde_json::Value> {
+        self.pool_screening()
+            .and_then(|policy| policy.metadata())
+            .or_else(|| self.screening_metadata.get().cloned())
+    }
+
+    /// A missing answer is a review lead only. It must not cause a session
+    /// hold, an account action, a transfer, or a handling fee.
+    pub(crate) fn record_empty_response(
+        &self,
+        side: super::pool_screening::PoolSide,
+        credential: Option<u64>,
+        detail: &str,
+        external: Option<(u64, &str)>,
+    ) {
+        if self.content_policy(side).is_none()
+            || self.policy_interrupted()
+            || self.protection().is_none()
+        {
+            return;
+        }
+        let data = serde_json::json!({
+            "riskKind": "empty_response", "signals":["empty_response"],
+            "inputViolationProven":false, "poolSide":side,
+            "reason":detail.chars().take(240).collect::<String>(),
+            "externalPoolId":external.map(|p| p.0),"externalPoolName":external.map(|p| p.1),
+            "requestScreening":self.screening_evidence(),
+        });
+        self.queue_screening_observation(credential, "upstream_empty", data);
+    }
+
+    fn queue_screening_observation(
+        &self,
+        credential: Option<u64>,
+        source: &'static str,
+        data: serde_json::Value,
+    ) {
+        let Some(context) = self.protection().cloned() else {
+            return;
+        };
+        let request = self.request_id.clone();
+        if !crate::kiro::token_manager::storage_task::spawn_best_effort_storage_task(
+            "screening observation",
+            async move {
+                context
+                    .record(&request, credential, source, data, false)
+                    .await?;
+                Ok(())
+            },
+        ) {
+            tracing::warn!(source,request_id=%self.request_id,"screening observation queue full");
+        }
+    }
+
     pub(crate) fn observe_upstream_refusal(
         &self,
         side: super::pool_screening::PoolSide,
@@ -718,8 +774,70 @@ impl InferenceAttemptBudget {
     pub(crate) fn observe_classified_external_refusal(
         &self,
         metadata: &crate::kiro::model::events::MetadataEvent,
-    ) -> bool {
-        self.apply_upstream_refusal(super::pool_screening::PoolSide::External, metadata)
+        pool_id: u64,
+        pool_name: &str,
+    ) {
+        let side = super::pool_screening::PoolSide::External;
+        if self.content_policy(side).is_none() {
+            return;
+        }
+        if self.apply_upstream_refusal(side, metadata) {
+            let _ = self.external_refusal.set(metadata.clone());
+        } else {
+            self.record_external_refusal(metadata, pool_id, pool_name);
+        }
+    }
+
+    pub(crate) fn record_external_refusal(
+        &self,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+        pool_id: u64,
+        pool_name: &str,
+    ) {
+        if self
+            .content_policy(super::pool_screening::PoolSide::External)
+            .is_none()
+            || self.protection().is_none()
+        {
+            return;
+        }
+        let data = self.external_refusal_data(metadata, pool_id, pool_name);
+        self.queue_screening_observation(None, "external_upstream_refusal", data);
+    }
+
+    fn external_refusal_data(
+        &self,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+        pool_id: u64,
+        pool_name: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "upstreamRefusal": metadata, "poolSide":"external", "inputViolationProven": false,
+            "signals": super::session_protection::refusal_signals(metadata),
+            "matchedErrorMarkers": metadata.matched_error_markers,
+            "localScreeningMiss": !metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "riskKind": if metadata.model_access_restricted() { "model_access_restricted" }
+                else if metadata.upstream_error.is_some() { "upstream_error_marker" } else { "content_refusal" },
+            "poolScreening": self.screening_evidence(),
+            "externalPoolId": pool_id, "externalPoolName": pool_name,
+        })
+    }
+
+    pub(crate) fn external_policy_incident(
+        &self,
+        pool_id: u64,
+        pool_name: &str,
+        risk: &super::risk_error::RiskError,
+        raw: Option<&crate::common::upstream_error::RawUpstreamError>,
+    ) -> serde_json::Value {
+        let mut data = self.external_refusal_data(
+            self.external_refusal.get().unwrap_or(&Default::default()),
+            pool_id,
+            pool_name,
+        );
+        data["riskError"] = serde_json::json!(risk);
+        data["rawUpstreamError"] = serde_json::json!(raw);
+        data
     }
 
     fn apply_upstream_refusal(

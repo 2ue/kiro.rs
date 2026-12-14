@@ -95,6 +95,7 @@ mod stop_sequence;
 mod stream;
 mod structured_output;
 pub(crate) mod thinking_display;
+pub(crate) mod third_party_moderation;
 pub(crate) mod tool_format_debug;
 mod tool_name_restore;
 pub(crate) mod tool_schema_keys;

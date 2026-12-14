@@ -1698,10 +1698,26 @@ struct ExternalForwardResponse {
     outbound_model: Option<String>,
     outbound_body: Bytes,
     billing: Option<ExternalPoolBilling>,
-    empty_delivery: bool,
-    downstream_stop_reason: Option<String>,
+    delivery: ExternalDeliverySummary,
     stream_usage_capture: Option<Arc<SyncMutex<ExternalUsageCapture>>>,
     stream_usage_projection: Option<ExternalUsageProjectionContext>,
+}
+
+#[derive(Default)]
+struct ExternalDeliverySummary {
+    empty: bool,
+    stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
+}
+
+impl ExternalDeliverySummary {
+    fn from_capture(capture: &ExternalUsageCapture) -> Self {
+        Self {
+            empty: !capture.delivery.has_answer(),
+            stop_reason: capture.downstream_stop_reason.clone(),
+            review_reason: capture.review_reason,
+        }
+    }
 }
 
 struct PreparedExternalForwardRequest {
@@ -1886,32 +1902,7 @@ impl ExternalAuthoritativeRefusal {
     const MESSAGE: &'static str = "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).";
 
     fn from_upstream_error_json(value: &serde_json::Value) -> Option<Self> {
-        let object = value.as_object()?;
-        if object
-            .get("type")
-            .is_some_and(|kind| kind.as_str() != Some("error"))
-            || [
-                "content",
-                "choices",
-                "output",
-                "messages",
-                "role",
-                "completion",
-            ]
-            .iter()
-            .any(|key| object.contains_key(*key))
-        {
-            return None;
-        }
-        let error = object.get("error")?.as_object()?;
-        if [object.get("source"), error.get("source")]
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .any(|source| source.eq_ignore_ascii_case("local"))
-        {
-            return None;
-        }
+        let error = external_error_fields(value)?;
         (error.get("type").and_then(serde_json::Value::as_str) == Some("content_filtered")
             && error.get("code").and_then(serde_json::Value::as_str)
                 == Some("session_cannot_continue"))
@@ -1983,6 +1974,7 @@ impl ExternalAuthoritativeRefusal {
 fn external_authoritative_refusal_before_output(
     event: &[u8],
     route: &ExternalRouteRequest,
+    pool: &ExternalPool,
     outbound_model: Option<String>,
 ) -> Option<ExternalForwardError> {
     let text = std::str::from_utf8(event).ok()?;
@@ -1998,10 +1990,16 @@ fn external_authoritative_refusal_before_output(
             continue;
         }
         let Some(refusal) = ExternalAuthoritativeRefusal::from_upstream_error_json(&value) else {
+            observe_external_review_only(
+                &route.inference_attempt_budget,
+                &value,
+                pool.id,
+                &pool.name,
+            );
             continue;
         };
         // Observe the original upstream JSON once. Public projection never enters fee matching.
-        observe_external_policy_fee(&route.inference_attempt_budget, &value);
+        observe_external_policy_fee(&route.inference_attempt_budget, &value, pool.id, &pool.name);
         let raw = RawUpstreamError::from_bytes(
             "external_pool_stream",
             Some(StatusCode::OK.as_u16()),
@@ -2080,7 +2078,93 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
-fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) {
+fn external_error_fields(
+    value: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    let object = value.as_object()?;
+    if object
+        .get("type")
+        .is_some_and(|kind| kind.as_str() != Some("error"))
+        || [
+            "content",
+            "choices",
+            "output",
+            "messages",
+            "role",
+            "completion",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return None;
+    }
+    let error = object.get("error")?.as_object()?;
+    if [object.get("source"), error.get("source")]
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .any(|source| source.eq_ignore_ascii_case("local"))
+    {
+        return None;
+    }
+    Some(error)
+}
+
+fn external_review_reason(value: &serde_json::Value) -> Option<&'static str> {
+    let error = external_error_fields(value)?;
+    ["type", "code", "category"]
+        .into_iter()
+        .filter_map(|key| error.get(key).and_then(serde_json::Value::as_str))
+        .find_map(crate::anthropic::session_protection::review_stop_reason)
+}
+
+fn observe_external_review_only(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
+    if external_error_fields(value).is_none()
+        || budget.protection().is_none()
+        || budget
+            .content_policy(crate::anthropic::pool_screening::PoolSide::External)
+            .is_none()
+    {
+        return;
+    }
+    let event = crate::kiro::model::events::Event::Exception {
+        exception_type: "external_error".into(),
+        message: value.to_string(),
+    };
+    if let Some(metadata) = budget.refusal_metadata(&event) {
+        budget.record_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
+    }
+}
+
+fn record_external_review_reason(
+    budget: &InferenceAttemptBudget,
+    pool_id: u64,
+    pool_name: &str,
+    reason: &'static str,
+) {
+    budget.record_external_refusal(
+        &crate::kiro::model::events::MetadataEvent {
+            stop_reason: Some(reason.into()),
+            ..Default::default()
+        },
+        pool_id,
+        pool_name,
+    );
+}
+
+fn observe_external_policy_fee(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
     // Fee observation and content policy are independent. Only trusted error
     // envelopes arrive here; assistant text is never a risk-marker source.
     if let Some(fee) = budget.handling_fee() {
@@ -2101,7 +2185,9 @@ fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_js
         budget.refusal_metadata(&event)
     };
     if let Some(metadata) = metadata {
-        budget.observe_classified_external_refusal(&metadata);
+        budget.observe_classified_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
     }
 }
 
@@ -2361,6 +2447,7 @@ struct ExternalUsageCapture {
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
     raw: Option<CacheUsage>,
     upstream_usage: UpstreamUsage,
     shaped: Option<CacheUsage>,
@@ -2442,6 +2529,15 @@ fn settle_external_sse_delivery(
         if let Some(mut value) = external_sse_data_value(event) {
             let mut state = capture.lock();
             state.delivery.observe_value(&value);
+            // Some stream modes omit usage capture. Keep review-only hints separate
+            // from the stop reason used to settle billing and route a retry.
+            if state.review_reason.is_none() {
+                state.review_reason = external_review_reason(&value).or_else(|| {
+                    external_stop_reason_from_value(&value)
+                        .as_deref()
+                        .and_then(crate::anthropic::session_protection::review_stop_reason)
+                });
+            }
             state.delivery_tracked = true;
             if value["type"] == "message_start" {
                 state.upstream_start_usage = value.pointer("/message/usage").cloned();
@@ -7660,7 +7756,7 @@ impl ExternalPoolManager {
                         &pool,
                         attempts.clone(),
                         forwarded.billing,
-                        (forwarded.downstream_stop_reason, forwarded.empty_delivery),
+                        forwarded.delivery,
                     );
                     return ExternalPoolForwardOutcome::Response(forwarded.response);
                 }
@@ -7673,12 +7769,15 @@ impl ExternalPoolManager {
                                 "errorType":error_type_for_external_error(&forward_err.err),"rawUpstreamError":forward_err.err.raw_upstream_error,
                             }));
                         }
-                        if let Some(protection) = route.inference_attempt_budget.protection() {
-                            let _ = protection.record(&route.request_id, None, "external_upstream_refusal", json!({
-                                "riskError":control.risk,"poolScreening":route.inference_attempt_budget.pool_screening().and_then(|p|p.metadata()),
-                                "externalPoolId":pool_id,"externalPoolName":pool.name,
-                                "rawUpstreamError":forward_err.err.raw_upstream_error,
-                            }), route.inference_attempt_budget.pool_screening().is_some_and(|p|p.upstream_hold_requested())).await;
+                        let budget = &route.inference_attempt_budget;
+                        if let Some(protection) = budget.protection()
+                            && let Err(error) = protection.record(
+                                &route.request_id, None, "external_upstream_refusal",
+                                budget.external_policy_incident(pool_id, &pool.name, &control.risk, forward_err.err.raw_upstream_error.as_ref()),
+                                budget.pool_screening().is_some_and(|p|p.upstream_hold_requested()),
+                            ).await
+                        {
+                            tracing::error!(%error, request_id=%route.request_id, "external refusal evidence persistence failed");
                         }
                         if control.to.is_none() {
                             self.record_external(
@@ -8264,7 +8363,12 @@ impl ExternalPoolManager {
                 },
             );
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
-                observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                observe_external_policy_fee(
+                    &route.inference_attempt_budget,
+                    &value,
+                    pool.id,
+                    &pool.name,
+                );
             }
             return Err(ExternalForwardError::new(
                 classify_external_error(status, body, headers, config),
@@ -8334,7 +8438,12 @@ impl ExternalPoolManager {
                         if let Some(refusal) =
                             ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                         {
-                            observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                            observe_external_policy_fee(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
                             return Err(ExternalForwardError::new(
                                 refusal.upstream_error(
                                     status,
@@ -8349,6 +8458,15 @@ impl ExternalPoolManager {
                                 ),
                                 outbound_model.clone(),
                             ));
+                        } else if external_stream_payload_is_error(false, &value)
+                            || external_review_reason(&value).is_some()
+                        {
+                            observe_external_review_only(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
                         }
                         break;
                     }
@@ -8824,8 +8942,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing: None,
-                empty_delivery: false,
-                downstream_stop_reason: None,
+                delivery: ExternalDeliverySummary::default(),
                 stream_usage_capture: Some(stream_usage_capture),
                 stream_usage_projection,
             })
@@ -8858,6 +8975,14 @@ impl ExternalPoolManager {
             if response_headers_look_like_sse(&response_headers)
                 && serde_json::from_slice::<serde_json::Value>(&bytes).is_err()
             {
+                if bytes.iter().all(u8::is_ascii_whitespace) {
+                    route.inference_attempt_budget.record_empty_response(
+                        crate::anthropic::pool_screening::PoolSide::External,
+                        None,
+                        "empty_body",
+                        Some((pool.id, &pool.name)),
+                    );
+                }
                 return Err(ExternalForwardError::new(
                     success_protocol_error(
                         &response_headers,
@@ -8881,7 +9006,12 @@ impl ExternalPoolManager {
             }
             if success_response_looks_like_error_body(&bytes) {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                    observe_external_policy_fee(
+                        &route.inference_attempt_budget,
+                        &value,
+                        pool.id,
+                        &pool.name,
+                    );
                     if let Some(refusal) =
                         ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                     {
@@ -8969,8 +9099,7 @@ impl ExternalPoolManager {
                 ));
             }
             let projected = settle_external_non_stream_delivery(projected);
-            let empty_delivery = !projected.usage_capture.delivery.has_answer();
-            let downstream_stop_reason = projected.usage_capture.downstream_stop_reason.clone();
+            let delivery = ExternalDeliverySummary::from_capture(&projected.usage_capture);
             let billing = external_pool_billing_from_capture(route, pool, projected.usage_capture);
             let mut builder = Response::builder().status(status);
             apply_forwarded_response_headers(&mut builder, &response_headers, &route.request_id);
@@ -9018,8 +9147,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing,
-                empty_delivery,
-                downstream_stop_reason,
+                delivery,
                 stream_usage_capture: None,
                 stream_usage_projection: projection_context,
             })
@@ -10932,8 +11060,29 @@ impl ExternalPoolManager {
         pool: &ExternalPool,
         attempts: Vec<ExternalPoolAttempt>,
         billing: Option<ExternalPoolBilling>,
-        (downstream_stop_reason, empty_delivery): (Option<String>, bool),
+        delivery: ExternalDeliverySummary,
     ) {
+        let empty_delivery = delivery.empty;
+        let downstream_stop_reason = delivery.stop_reason;
+        if let Some(reason) = delivery.review_reason.or_else(|| {
+            downstream_stop_reason
+                .as_deref()
+                .and_then(crate::anthropic::session_protection::review_stop_reason)
+        }) {
+            record_external_review_reason(
+                &route.inference_attempt_budget,
+                pool.id,
+                &pool.name,
+                reason,
+            );
+        } else if empty_delivery {
+            route.inference_attempt_budget.record_empty_response(
+                crate::anthropic::pool_screening::PoolSide::External,
+                None,
+                "empty_delivery",
+                Some((pool.id, &pool.name)),
+            );
+        }
         self.reset_pool_auto_disable_failure_counts(pool.id);
         // 成功回灌：此前外部池只有失败信号靠 TTL 过期，成功请求对调度零反馈，
         // 导致质量曲线只降不升。这里补上延迟 EWMA 与失败率衰减。
@@ -11666,10 +11815,23 @@ impl ExternalStreamUsageGuard {
             .usage_capture
             .as_ref()
             .and_then(|capture| capture.lock().raw_upstream_error.clone());
-        if let Err(error)=protection.record(&self.route.request_id,None,"external_upstream_refusal",json!({
-            "riskError":control.risk,"poolScreening":budget.pool_screening().and_then(|p|p.metadata()),
-            "externalPoolId":self.pool.id,"externalPoolName":self.pool.name,"rawUpstreamError":raw,
-        }),budget.pool_screening().is_some_and(|p|p.upstream_hold_requested())).await {
+        if let Err(error) = protection
+            .record(
+                &self.route.request_id,
+                None,
+                "external_upstream_refusal",
+                budget.external_policy_incident(
+                    self.pool.id,
+                    &self.pool.name,
+                    &control.risk,
+                    raw.as_ref(),
+                ),
+                budget
+                    .pool_screening()
+                    .is_some_and(|p| p.upstream_hold_requested()),
+            )
+            .await
+        {
             tracing::error!(%error,request_id=%self.route.request_id,"external stream content incident persistence failed");
         }
     }
@@ -11882,10 +12044,11 @@ impl ExternalStreamUsageGuard {
             self.completed = true;
             return;
         }
-        let downstream_stop_reason = self
+        let delivery = self
             .usage_capture
             .as_ref()
-            .and_then(|capture| capture.lock().downstream_stop_reason.clone());
+            .map(|capture| ExternalDeliverySummary::from_capture(&capture.lock()))
+            .unwrap_or_default();
         let billing = self
             .usage_capture
             .as_ref()
@@ -11949,12 +12112,7 @@ impl ExternalStreamUsageGuard {
             &self.pool,
             self.attempts.clone(),
             billing,
-            (
-                downstream_stop_reason,
-                self.usage_capture
-                    .as_ref()
-                    .is_some_and(|capture| !capture.lock().delivery.has_answer()),
-            ),
+            delivery,
         );
         self.completed = true;
     }
@@ -12399,11 +12557,6 @@ impl Drop for ExternalStreamUsageGuard {
             let request = self.route.request_id.clone();
             let pool_id = self.pool.id;
             let pool_name = self.pool.name.clone();
-            let policy = self
-                .route
-                .inference_attempt_budget
-                .pool_screening()
-                .and_then(|p| p.metadata());
             let hold = self
                 .route
                 .inference_attempt_budget
@@ -12413,10 +12566,16 @@ impl Drop for ExternalStreamUsageGuard {
                 .usage_capture
                 .as_ref()
                 .and_then(|capture| capture.lock().raw_upstream_error.clone());
+            let evidence = self
+                .route
+                .inference_attempt_budget
+                .external_policy_incident(pool_id, &pool_name, &control.risk, raw.as_ref());
             crate::kiro::token_manager::storage_task::spawn_best_effort_storage_task(
                 "external stream content incident cancellation",
                 async move {
-                    protection.record(&request,None,"external_upstream_refusal",json!({"riskError":control.risk,"poolScreening":policy,"externalPoolId":pool_id,"externalPoolName":pool_name,"rawUpstreamError":raw}),hold).await?;
+                    protection
+                        .record(&request, None, "external_upstream_refusal", evidence, hold)
+                        .await?;
                     Ok(())
                 },
             );
@@ -13492,6 +13651,7 @@ where
                 if let Some(error) = external_authoritative_refusal_before_output(
                     &event,
                     route,
+                    pool,
                     outbound_model.clone(),
                 ) {
                     return Err(error);
@@ -13602,6 +13762,12 @@ where
                         ));
                     }
                     None => {
+                        route.inference_attempt_budget.record_empty_response(
+                            crate::anthropic::pool_screening::PoolSide::External,
+                            None,
+                            "stream_pre_output_eof",
+                            Some((pool.id, &pool.name)),
+                        );
                         tracing::warn!(
                             request_id = %route.request_id,
                             error_id = %route.error_id,
@@ -15825,6 +15991,7 @@ fn process_non_stream_response_usage_inner(
     };
     usage_capture.upstream_usage.observe_response(&value);
     usage_capture.downstream_stop_reason = external_stop_reason_from_value(&value);
+    usage_capture.review_reason = external_review_reason(&value);
     usage_capture.upstream_response_model = response_model::body_declared_model(&value);
     let sanitization = sanitize_response_content(&mut value, known_tool_names);
     let sanitized = sanitization.blocks > 0;
@@ -17775,7 +17942,7 @@ fn maybe_mask_external_stream_error_event(
         };
         if external_stream_payload_is_error(explicit_error_event, &value) {
             if let Some(budget) = mask.inference_budget.as_ref() {
-                observe_external_policy_fee(budget, &value);
+                observe_external_policy_fee(budget, &value, mask.pool_id, &mask.pool_name);
             }
             authoritative_refusal = ExternalAuthoritativeRefusal::from_upstream_error_json(&value);
             has_error_payload = true;

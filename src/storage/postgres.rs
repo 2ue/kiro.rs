@@ -13905,6 +13905,7 @@ CREATE TABLE IF NOT EXISTS screening_reviews (
 );
 ALTER TABLE screening_reviews ADD COLUMN IF NOT EXISTS reference TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS screening_reviews_reference_idx ON screening_reviews(reference);
+CREATE INDEX IF NOT EXISTS screening_reviews_incident_idx ON screening_reviews(incident_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS runtime_config (
     id TEXT PRIMARY KEY,

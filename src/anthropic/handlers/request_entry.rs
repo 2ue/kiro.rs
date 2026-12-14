@@ -330,27 +330,23 @@ async fn handle_messages_endpoint_inner(
         .request_screening
         .global_policy
         .is_none_or(|p| p.enabled && (p.local_pool_enabled || p.external_pool_enabled));
+    let screening_pool = state
+        .kiro_provider
+        .as_ref()
+        .and_then(|p| p.screening_pool());
+    let legacy_storage_required = !explicit_global
+        && (runtime_config.request_screening.session_protection.enabled
+            || runtime_config
+                .request_screening
+                .session_protection
+                .handling_fee
+                .configured_positive());
+    let collect_evidence =
+        global_active && (explicit_global || runtime_config.request_screening.enabled());
     let session_protection = if let Some(existing) = inference_attempt_budget.protection() {
         Some(existing.clone())
-    } else if (global_active && runtime_config.request_screening.session_protection.enabled
-        || runtime_config
-            .request_screening
-            .session_protection
-            .handling_fee
-            .configured_positive()
-            && !explicit_global)
-        && (!explicit_global
-            || state
-                .kiro_provider
-                .as_ref()
-                .and_then(|p| p.screening_pool())
-                .is_some())
-    {
-        let Some(pool) = state
-            .kiro_provider
-            .as_ref()
-            .and_then(|p| p.screening_pool())
-        else {
+    } else if legacy_storage_required || (collect_evidence && screening_pool.is_some()) {
+        let Some(pool) = screening_pool else {
             return envelope::error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "api_error",
@@ -386,7 +382,8 @@ async fn handle_messages_endpoint_inner(
             request_api_key_id.clone(),
             key_name,
             ingress_id.clone(),
-            &serde_json::to_value(&runtime_config.request_screening).unwrap_or_default(),
+            runtime_config.screening_rules_hash(),
+            &raw_probe,
         ) {
             Ok(context) => context,
             Err(message) => {
@@ -569,6 +566,19 @@ async fn handle_messages_endpoint_inner(
                 Some(usage_context),
             );
             return response;
+        }
+        if let Some(protection) = &session_protection
+            && let Err(error) = protection
+                .record(
+                    inference_attempt_budget.request_id(),
+                    None,
+                    "request_screening_observe",
+                    json!({"requestScreening":screening_metadata}),
+                    false,
+                )
+                .await
+        {
+            tracing::error!(%error, "failed to persist legacy screening evidence");
         }
     }
     let thinking_policy_input = raw_body.clone();
@@ -970,7 +980,7 @@ async fn screening_external_only_response(
             headers,
             body.clone(),
             endpoint,
-            envelope::request_id(),
+            budget.request_id().to_string(),
             UsageRouteSubtype::ExternalDirectPolicy,
             None,
             Some("request_screening_external_only".into()),
