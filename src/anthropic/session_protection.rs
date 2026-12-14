@@ -81,8 +81,9 @@ pub(crate) struct ProtectionContext {
     pub session_id: Option<String>,
     key_id: Option<String>,
     raw_body: Bytes,
-    body_hash: String,
     rules_hash: String,
+    model: Option<String>,
+    stream: Option<bool>,
     endpoint: String,
     ingress_id: Option<String>,
     user_agent: Option<String>,
@@ -112,7 +113,8 @@ impl ProtectionContext {
         key_id: Option<String>,
         key_name: Option<String>,
         ingress_id: Option<String>,
-        rules: &Value,
+        rules_hash: &str,
+        probe: &super::request_facts::RawMessagesBodyProbe,
     ) -> Result<Arc<Self>, &'static str> {
         let bounded_header = |name| {
             headers
@@ -120,14 +122,20 @@ impl ProtectionContext {
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.chars().take(1024).collect::<String>())
         };
+        let session_id = if config.enabled {
+            explicit_session_id(headers, &body)?
+        } else {
+            explicit_session_id(headers, &body).unwrap_or(None)
+        };
         Ok(Arc::new(Self {
-            session_id: explicit_session_id(headers, &body)?,
+            session_id,
             config,
             pool,
             key_id,
             key_name,
-            body_hash: hex::encode(Sha256::digest(&body)),
-            rules_hash: hex::encode(Sha256::digest(rules.to_string().as_bytes())),
+            model: probe.model.clone(),
+            stream: probe.stream,
+            rules_hash: rules_hash.to_owned(),
             raw_body: body,
             endpoint,
             ingress_id,
@@ -157,15 +165,18 @@ impl ProtectionContext {
         mut data: Value,
         hold: bool,
     ) -> anyhow::Result<String> {
-        let fingerprint = hex::encode(Sha256::digest(
-            format!("{request}/{credential:?}/{source}").as_bytes(),
-        ));
+        let mut identity = format!("{request}/{credential:?}/{source}");
+        if let Some(id) = data["externalPoolId"].as_u64() {
+            identity.push_str(&format!("/{id}/{hold}"));
+        }
+        let fingerprint = hex::encode(Sha256::digest(identity.as_bytes()));
         let id = format!("inc_{:013}_{}", self.created_ms, &fingerprint[..32]);
         let mut reports = self.reports.lock().await;
         if reports.contains(&id) {
             return Ok(id);
         }
-        data["bodySha256"] = json!(self.body_hash);
+        data["model"] = json!(self.model);
+        data["stream"] = json!(self.stream);
         data["rulesSha256"] = json!(self.rules_hash);
         data["endpoint"] = json!(self.endpoint);
         data["ingressId"] = json!(self.ingress_id);
@@ -219,6 +230,7 @@ impl ProtectionContext {
         credential: u64,
         label: Option<String>,
         metadata: &MetadataEvent,
+        screening: Option<Value>,
     ) -> anyhow::Result<String> {
         let hold = self.config.enabled
             && (metadata.session_block_signal(
@@ -231,7 +243,7 @@ impl ProtectionContext {
             self.config.enabled && self.config.disable_selected_model_account,
             self.config.enabled && self.config.disable_model_access_restricted_account,
         );
-        self.record(request,Some(credential),"upstream_refusal",json!({"upstreamRefusal":metadata,
+        self.record(request,Some(credential),"upstream_refusal",json!({"upstreamRefusal":metadata, "requestScreening":screening,
             "riskError":super::risk_error::RiskError::from_metadata(metadata)
                 .with_policy_stop(hold || account_tag.is_some())
                 .with_non_retryable_request(self.config.non_retryable_upstream_refusal),
@@ -239,12 +251,54 @@ impl ProtectionContext {
             "handlingFee":self.handling_fee_assessment(metadata),
             "credentialLabel":label,
             "riskKind":if metadata.model_access_restricted() {"model_access_restricted"} else if metadata.upstream_error.is_some() {"upstream_error_marker"} else {"content_refusal"},
-            "localScreeningMiss":hold && !metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "poolSide":"local",
+            "localScreeningMiss":!metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "signals":refusal_signals(metadata),
             "inputViolationProven":false,
             "origin":if metadata.upstream_error.is_some() {"authoritative_upstream_error"} else {"authoritative_upstream_metadata"},
             "accountDisableRequested":account_tag.is_some(),
             "accountTag":account_tag,"policyOptions":self.config}),hold).await
     }
+}
+
+/// Additional evidence only. Never feed these inferred signals back into the
+/// session, account or handling-fee decision.
+pub(crate) fn review_stop_reason(reason: &str) -> Option<&'static str> {
+    match reason.trim().to_ascii_lowercase().as_str() {
+        "refusal" => Some("refusal"),
+        "content_filter" | "content_filtered" => Some("CONTENT_FILTERED"),
+        "cyber" => Some("CYBER"),
+        _ => None,
+    }
+}
+
+pub(crate) fn refusal_signals(metadata: &MetadataEvent) -> Vec<&'static str> {
+    if metadata.model_access_restricted() {
+        return vec!["model_access_restricted"];
+    }
+    let mut signals = Vec::new();
+    let matched = |term: &str| {
+        metadata
+            .matched_error_markers
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(term))
+    };
+    let reason = metadata.stop_reason.as_deref().and_then(review_stop_reason);
+    if metadata.cyber_refusal() || matched("CYBER") || reason == Some("CYBER") {
+        signals.push("cyber");
+    }
+    if reason == Some("CONTENT_FILTERED") || matched("CONTENT_FILTERED") {
+        signals.push("content_filtered");
+    }
+    if metadata.selected_model_cannot_continue() {
+        signals.push("selected_model");
+    }
+    if metadata.upstream_error.is_some() && signals.is_empty() {
+        signals.push("upstream_error_marker");
+    } else {
+        signals.push("refusal");
+    }
+    signals
 }
 
 #[cfg(test)]

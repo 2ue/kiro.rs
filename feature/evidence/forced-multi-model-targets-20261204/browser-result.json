@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "globalTargets": 8,
+  "overrideRoundtrip": true,
+  "missingHaiku55Disabled": true,
+  "errors": [],
+  "mobileOverflow": false,
+  "upstreamCalls": 0,
+  "scope": "production UI with local mock API"
+}

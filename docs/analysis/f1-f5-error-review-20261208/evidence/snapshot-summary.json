@@ -1,0 +1,1058 @@
+{
+  "windowStartUTC": "2026-12-08T02:30:00+00:00",
+  "windowEndUTC": "2026-12-08T03:30:00+00:00",
+  "capturedAtUTC": "2026-12-08T03:34:23.107544+00:00",
+  "timeBasis": "usage_records.created_at; local entry rejections are sampled",
+  "services": [
+    {
+      "service": "forced-1",
+      "serviceName": "F1",
+      "image": {
+        "version": "0.0.318",
+        "revision": "f0dad674096d13552b1d33ecf90ec7da3bc0ab51"
+      },
+      "statuses": [
+        {
+          "status": "client_dropped",
+          "records": 31,
+          "consumed": 39,
+          "local": 39,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "error",
+          "records": 6,
+          "consumed": 19,
+          "local": 19,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "stream_error",
+          "records": 25,
+          "consumed": 285,
+          "local": 285,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "success",
+          "records": 10043,
+          "consumed": 10239,
+          "local": 10184,
+          "mcp": 55,
+          "external": 0
+        },
+        {
+          "status": "upstream_timeout",
+          "records": 18,
+          "consumed": 18,
+          "local": 18,
+          "mcp": 0,
+          "external": 0
+        }
+      ],
+      "categories": {
+        "local_tool_output_filtered": 21,
+        "downstream_disconnected": 31,
+        "schema_upper_bound": 5,
+        "incomplete_or_invalid_tool_json": 5,
+        "upstream_timeout": 18
+      },
+      "nonSuccess": 80,
+      "exactIdentityUnknown": 31,
+      "ready": {
+        "httpStatus": 200,
+        "status": "ready",
+        "checks": {
+          "dispatchProgressing": true,
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        }
+      },
+      "selectedConfig": {
+        "credentialRetryMaxAttempts": 16,
+        "inferenceUpstreamMaxAttempts": 16,
+        "streamPreOutputHoldSecs": 180,
+        "inferenceFirstOutputTimeoutSecs": 0,
+        "streamFirstOutputTimeoutSecs": 0,
+        "kiroUpstreamResponseTimeoutSecs": 180,
+        "kiroUpstreamStreamIdleTimeoutSecs": 180,
+        "kiroUpstreamStreamRetryEnabled": true,
+        "kiroUpstreamStreamRetryMaxAttempts": 14,
+        "emptyResponsePolicy": {
+          "enabled": true,
+          "scenarios": {
+            "no_frames": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "empty_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "read_error": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "usage_only": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "idle_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "content_refusal": {
+              "action": "return_empty",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": false
+            },
+            "filtered_output": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_tool": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "missing_completion": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "first_output_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "model_access_restricted": {
+              "action": "retry",
+              "maxRetries": 1,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "non_stream_missing_completion": {
+              "action": "error",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            }
+          }
+        },
+        "modelDrivenWebSearch": null,
+        "imageProcessing": {
+          "mode": "safe",
+          "resizeEnabled": false,
+          "resizeMaxBytes": 400000,
+          "resizeJpegQuality": 85,
+          "resizeMaxLongSide": 1568,
+          "safeDownloadRemoteSources": true,
+          "safeMaterializeFileSources": true,
+          "safeNormalizeBase64MediaTypes": true
+        }
+      }
+    },
+    {
+      "service": "forced-2",
+      "serviceName": "F2",
+      "image": {
+        "version": "0.0.317",
+        "revision": "b9552be24d119aba3c22b524805f1d6d7f67995c"
+      },
+      "statuses": [
+        {
+          "status": "client_dropped",
+          "records": 28,
+          "consumed": 28,
+          "local": 28,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "error",
+          "records": 8,
+          "consumed": 9,
+          "local": 9,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "stream_error",
+          "records": 23,
+          "consumed": 254,
+          "local": 254,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "success",
+          "records": 9319,
+          "consumed": 9428,
+          "local": 9412,
+          "mcp": 16,
+          "external": 0
+        },
+        {
+          "status": "upstream_timeout",
+          "records": 21,
+          "consumed": 25,
+          "local": 25,
+          "mcp": 0,
+          "external": 0
+        }
+      ],
+      "categories": {
+        "upstream_timeout": 21,
+        "local_tool_output_filtered": 18,
+        "upstream_payload_limit": 1,
+        "incomplete_or_invalid_tool_json": 4,
+        "downstream_disconnected": 28,
+        "schema_upper_bound": 7,
+        "explicit_upstream_refusal": 1
+      },
+      "nonSuccess": 80,
+      "exactIdentityUnknown": 28,
+      "ready": {
+        "httpStatus": 200,
+        "status": "ready",
+        "checks": {
+          "dispatchProgressing": true,
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        }
+      },
+      "selectedConfig": {
+        "credentialRetryMaxAttempts": 16,
+        "inferenceUpstreamMaxAttempts": 16,
+        "streamPreOutputHoldSecs": 180,
+        "inferenceFirstOutputTimeoutSecs": 0,
+        "streamFirstOutputTimeoutSecs": 0,
+        "kiroUpstreamResponseTimeoutSecs": 180,
+        "kiroUpstreamStreamIdleTimeoutSecs": 180,
+        "kiroUpstreamStreamRetryEnabled": true,
+        "kiroUpstreamStreamRetryMaxAttempts": 14,
+        "emptyResponsePolicy": {
+          "enabled": true,
+          "scenarios": {
+            "no_frames": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "empty_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "read_error": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "usage_only": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "idle_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "content_refusal": {
+              "action": "return_empty",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": false
+            },
+            "filtered_output": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_tool": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "missing_completion": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "first_output_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "model_access_restricted": {
+              "action": "retry",
+              "maxRetries": 1,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "non_stream_missing_completion": {
+              "action": "error",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            }
+          }
+        },
+        "modelDrivenWebSearch": null,
+        "imageProcessing": {
+          "mode": "safe",
+          "resizeEnabled": false,
+          "resizeMaxBytes": 400000,
+          "resizeJpegQuality": 85,
+          "resizeMaxLongSide": 1568,
+          "safeDownloadRemoteSources": true,
+          "safeMaterializeFileSources": true,
+          "safeNormalizeBase64MediaTypes": true
+        }
+      }
+    },
+    {
+      "service": "forced-3",
+      "serviceName": "F3",
+      "image": {
+        "version": "0.0.317",
+        "revision": "b9552be24d119aba3c22b524805f1d6d7f67995c"
+      },
+      "statuses": [
+        {
+          "status": "client_dropped",
+          "records": 33,
+          "consumed": 35,
+          "local": 35,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "error",
+          "records": 13,
+          "consumed": 26,
+          "local": 26,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "stream_error",
+          "records": 18,
+          "consumed": 226,
+          "local": 226,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "success",
+          "records": 9661,
+          "consumed": 9889,
+          "local": 9810,
+          "mcp": 79,
+          "external": 0
+        },
+        {
+          "status": "upstream_timeout",
+          "records": 20,
+          "consumed": 20,
+          "local": 20,
+          "mcp": 0,
+          "external": 0
+        }
+      ],
+      "categories": {
+        "upstream_timeout": 20,
+        "downstream_disconnected": 33,
+        "upstream_read_error": 1,
+        "local_tool_output_filtered": 17,
+        "schema_upper_bound": 12,
+        "incomplete_or_invalid_tool_json": 1
+      },
+      "nonSuccess": 84,
+      "exactIdentityUnknown": 33,
+      "ready": {
+        "httpStatus": 200,
+        "status": "ready",
+        "checks": {
+          "dispatchProgressing": true,
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        }
+      },
+      "selectedConfig": {
+        "credentialRetryMaxAttempts": 16,
+        "inferenceUpstreamMaxAttempts": 16,
+        "streamPreOutputHoldSecs": 180,
+        "inferenceFirstOutputTimeoutSecs": 0,
+        "streamFirstOutputTimeoutSecs": 0,
+        "kiroUpstreamResponseTimeoutSecs": 180,
+        "kiroUpstreamStreamIdleTimeoutSecs": 180,
+        "kiroUpstreamStreamRetryEnabled": true,
+        "kiroUpstreamStreamRetryMaxAttempts": 14,
+        "emptyResponsePolicy": {
+          "enabled": true,
+          "scenarios": {
+            "no_frames": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "empty_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "read_error": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "usage_only": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "idle_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "content_refusal": {
+              "action": "return_empty",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": false
+            },
+            "filtered_output": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_tool": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "missing_completion": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "first_output_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "model_access_restricted": {
+              "action": "retry",
+              "maxRetries": 1,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "non_stream_missing_completion": {
+              "action": "error",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            }
+          }
+        },
+        "modelDrivenWebSearch": null,
+        "imageProcessing": {
+          "mode": "safe",
+          "resizeEnabled": false,
+          "resizeMaxBytes": 400000,
+          "resizeJpegQuality": 85,
+          "resizeMaxLongSide": 1568,
+          "safeDownloadRemoteSources": true,
+          "safeMaterializeFileSources": true,
+          "safeNormalizeBase64MediaTypes": true
+        }
+      }
+    },
+    {
+      "service": "forced-4",
+      "serviceName": "F4",
+      "image": {
+        "version": "0.0.317",
+        "revision": "b9552be24d119aba3c22b524805f1d6d7f67995c"
+      },
+      "statuses": [
+        {
+          "status": "client_dropped",
+          "records": 34,
+          "consumed": 46,
+          "local": 39,
+          "mcp": 7,
+          "external": 0
+        },
+        {
+          "status": "error",
+          "records": 9,
+          "consumed": 9,
+          "local": 9,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "stream_error",
+          "records": 28,
+          "consumed": 226,
+          "local": 226,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "success",
+          "records": 8258,
+          "consumed": 8600,
+          "local": 8512,
+          "mcp": 88,
+          "external": 0
+        },
+        {
+          "status": "upstream_timeout",
+          "records": 16,
+          "consumed": 16,
+          "local": 16,
+          "mcp": 0,
+          "external": 0
+        }
+      ],
+      "categories": {
+        "downstream_disconnected": 34,
+        "upstream_timeout": 16,
+        "incomplete_or_invalid_tool_json": 7,
+        "local_tool_output_filtered": 19,
+        "upstream_payload_limit": 1,
+        "schema_upper_bound": 7,
+        "upstream_read_error": 2,
+        "request_entry_rejection": 1
+      },
+      "nonSuccess": 87,
+      "exactIdentityUnknown": 34,
+      "ready": {
+        "httpStatus": 200,
+        "status": "ready",
+        "checks": {
+          "dispatchProgressing": true,
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        }
+      },
+      "selectedConfig": {
+        "credentialRetryMaxAttempts": 16,
+        "inferenceUpstreamMaxAttempts": 16,
+        "streamPreOutputHoldSecs": 180,
+        "inferenceFirstOutputTimeoutSecs": 0,
+        "streamFirstOutputTimeoutSecs": 0,
+        "kiroUpstreamResponseTimeoutSecs": 180,
+        "kiroUpstreamStreamIdleTimeoutSecs": 180,
+        "kiroUpstreamStreamRetryEnabled": true,
+        "kiroUpstreamStreamRetryMaxAttempts": 14,
+        "emptyResponsePolicy": {
+          "enabled": true,
+          "scenarios": {
+            "no_frames": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "empty_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "read_error": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "usage_only": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "idle_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "content_refusal": {
+              "action": "return_empty",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": false
+            },
+            "filtered_output": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_tool": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "missing_completion": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "first_output_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "model_access_restricted": {
+              "action": "retry",
+              "maxRetries": 1,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "non_stream_missing_completion": {
+              "action": "error",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            }
+          }
+        },
+        "modelDrivenWebSearch": null,
+        "imageProcessing": {
+          "mode": "safe",
+          "resizeEnabled": false,
+          "resizeMaxBytes": 400000,
+          "resizeJpegQuality": 85,
+          "resizeMaxLongSide": 1568,
+          "safeDownloadRemoteSources": true,
+          "safeMaterializeFileSources": true,
+          "safeNormalizeBase64MediaTypes": true
+        }
+      }
+    },
+    {
+      "service": "forced-5",
+      "serviceName": "F5",
+      "image": {
+        "version": "0.0.318",
+        "revision": "f0dad674096d13552b1d33ecf90ec7da3bc0ab51"
+      },
+      "statuses": [
+        {
+          "status": "client_dropped",
+          "records": 27,
+          "consumed": 27,
+          "local": 27,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "error",
+          "records": 10,
+          "consumed": 129,
+          "local": 39,
+          "mcp": 89,
+          "external": 1
+        },
+        {
+          "status": "stream_error",
+          "records": 22,
+          "consumed": 231,
+          "local": 231,
+          "mcp": 0,
+          "external": 0
+        },
+        {
+          "status": "success",
+          "records": 10378,
+          "consumed": 10697,
+          "local": 10599,
+          "mcp": 98,
+          "external": 0
+        },
+        {
+          "status": "upstream_timeout",
+          "records": 33,
+          "consumed": 33,
+          "local": 33,
+          "mcp": 0,
+          "external": 0
+        }
+      ],
+      "categories": {
+        "downstream_disconnected": 27,
+        "upstream_timeout": 33,
+        "upstream_payload_limit": 1,
+        "schema_upper_bound": 3,
+        "local_tool_output_filtered": 16,
+        "request_entry_rejection": 1,
+        "upstream_read_error": 1,
+        "incomplete_or_invalid_tool_json": 5,
+        "external_error_event": 1,
+        "websearch_model_call_failed": 4
+      },
+      "nonSuccess": 92,
+      "exactIdentityUnknown": 27,
+      "ready": {
+        "httpStatus": 200,
+        "status": "ready",
+        "checks": {
+          "dispatchProgressing": true,
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        }
+      },
+      "selectedConfig": {
+        "credentialRetryMaxAttempts": 16,
+        "inferenceUpstreamMaxAttempts": 16,
+        "streamPreOutputHoldSecs": 180,
+        "inferenceFirstOutputTimeoutSecs": 0,
+        "streamFirstOutputTimeoutSecs": 0,
+        "kiroUpstreamResponseTimeoutSecs": 180,
+        "kiroUpstreamStreamIdleTimeoutSecs": 180,
+        "kiroUpstreamStreamRetryEnabled": true,
+        "kiroUpstreamStreamRetryMaxAttempts": 14,
+        "emptyResponsePolicy": {
+          "enabled": true,
+          "scenarios": {
+            "no_frames": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "empty_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "read_error": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "usage_only": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "idle_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "content_refusal": {
+              "action": "return_empty",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": false
+            },
+            "filtered_output": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_body": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "incomplete_tool": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "missing_completion": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "first_output_timeout": {
+              "action": "retry",
+              "maxRetries": 13,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "model_access_restricted": {
+              "action": "retry",
+              "maxRetries": 1,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            },
+            "non_stream_missing_completion": {
+              "action": "error",
+              "maxRetries": 0,
+              "onExhausted": "error",
+              "forceDifferentCredential": true
+            }
+          }
+        },
+        "modelDrivenWebSearch": null,
+        "imageProcessing": {
+          "mode": "safe",
+          "resizeEnabled": true,
+          "resizeMaxBytes": 400000,
+          "resizeJpegQuality": 85,
+          "resizeMaxLongSide": 1568,
+          "safeDownloadRemoteSources": true,
+          "safeMaterializeFileSources": true,
+          "safeNormalizeBase64MediaTypes": true
+        }
+      }
+    }
+  ],
+  "categories": {
+    "local_tool_output_filtered": {
+      "name": "本轮不可用工具被本地过滤",
+      "records": 91,
+      "committed": 8,
+      "uncommitted": 83,
+      "commitUnknown": 0,
+      "consumed": 1223,
+      "localAttempts": 1223,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "downstream_disconnected": {
+      "name": "下游连接断开",
+      "records": 153,
+      "committed": 3,
+      "uncommitted": 150,
+      "commitUnknown": 0,
+      "consumed": 175,
+      "localAttempts": 168,
+      "mcpAttempts": 7,
+      "externalAttempts": 0
+    },
+    "schema_upper_bound": {
+      "name": "工具Schema超出后端上限",
+      "records": 34,
+      "committed": 0,
+      "uncommitted": 34,
+      "commitUnknown": 0,
+      "consumed": 34,
+      "localAttempts": 34,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "incomplete_or_invalid_tool_json": {
+      "name": "工具输入坏JSON或不完整",
+      "records": 22,
+      "committed": 22,
+      "uncommitted": 0,
+      "commitUnknown": 0,
+      "consumed": 22,
+      "localAttempts": 22,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "upstream_timeout": {
+      "name": "上游超时",
+      "records": 108,
+      "committed": 102,
+      "uncommitted": 6,
+      "commitUnknown": 0,
+      "consumed": 112,
+      "localAttempts": 112,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "upstream_payload_limit": {
+      "name": "上游请求体超限",
+      "records": 3,
+      "committed": 0,
+      "uncommitted": 3,
+      "commitUnknown": 0,
+      "consumed": 6,
+      "localAttempts": 6,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "explicit_upstream_refusal": {
+      "name": "上游明确拒答",
+      "records": 1,
+      "committed": 1,
+      "uncommitted": 0,
+      "commitUnknown": 0,
+      "consumed": 1,
+      "localAttempts": 1,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "upstream_read_error": {
+      "name": "上游流读取错误",
+      "records": 4,
+      "committed": 4,
+      "uncommitted": 0,
+      "commitUnknown": 0,
+      "consumed": 4,
+      "localAttempts": 4,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "request_entry_rejection": {
+      "name": "图片入口拒绝",
+      "records": 2,
+      "committed": 0,
+      "uncommitted": 0,
+      "commitUnknown": 2,
+      "consumed": 0,
+      "localAttempts": 0,
+      "mcpAttempts": 0,
+      "externalAttempts": 0
+    },
+    "external_error_event": {
+      "name": "外接上游错误事件",
+      "records": 1,
+      "committed": 0,
+      "uncommitted": 1,
+      "commitUnknown": 0,
+      "consumed": 16,
+      "localAttempts": 15,
+      "mcpAttempts": 0,
+      "externalAttempts": 1
+    },
+    "websearch_model_call_failed": {
+      "name": "WebSearch后续模型调用失败",
+      "records": 4,
+      "committed": 0,
+      "uncommitted": 4,
+      "commitUnknown": 0,
+      "consumed": 108,
+      "localAttempts": 19,
+      "mcpAttempts": 89,
+      "externalAttempts": 0
+    }
+  },
+  "identities": [
+    {
+      "userId": 352,
+      "userName": "业务调用用户甲",
+      "groupId": 249,
+      "groupName": "【自营】华强北kiro",
+      "keyId": 1192,
+      "keyName": "华强北",
+      "nonSuccessRecords": 233
+    },
+    {
+      "userId": 835,
+      "userName": "业务调用用户乙",
+      "groupId": 249,
+      "groupName": "【自营】华强北kiro",
+      "keyId": 1282,
+      "keyName": "A",
+      "nonSuccessRecords": 25
+    },
+    {
+      "userId": 837,
+      "userName": "业务调用用户丙",
+      "groupId": 249,
+      "groupName": "【自营】华强北kiro",
+      "keyId": 1284,
+      "keyName": "0025",
+      "nonSuccessRecords": 8
+    },
+    {
+      "userId": 83,
+      "userName": "业务调用用户丁",
+      "groupId": 249,
+      "groupName": "【自营】华强北kiro",
+      "keyId": 1208,
+      "keyName": "ttt",
+      "nonSuccessRecords": 4
+    }
+  ],
+  "nonSuccess": 423,
+  "exactIdentityKnown": 270,
+  "exactIdentityUnknown": 153,
+  "limitations": [
+    "entry rejections are sampled",
+    "usage success is not independent proof of client execution",
+    "capture is bounded sampling, not full-hour coverage"
+  ]
+}

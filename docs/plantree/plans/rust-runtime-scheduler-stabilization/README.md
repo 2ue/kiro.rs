@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [forced 多模型目标](topics/forced-multi-model-targets.md)
    - [独立于账号库存的价格目录](topics/account-independent-pricing.md)
    - [同账号模型目录对比诊断](topics/model-access-diagnostics.md)
    - [请求筛查转移、审计与统一思考策略](topics/screening-routing-and-thinking-policy.md)
@@ -51,6 +52,7 @@ Authority:
    - [端点轮换与 Kiro 客户端版本生命周期设计](topics/endpoint-rotation-and-client-version-lifecycle.md)
    - [导入账号标签属性](topics/credential-import-tags.md)
    - [账号级 rawUsage 记录依据](topics/upstream-raw-usage-accounting.md)
+   - [模型目录与价格来源](topics/model-catalog-and-pricing-sources.md)
    - [账号模型白名单与黑名单](topics/account-model-filter-modes.md)
    - [Fable 协议兼容及上游/fork 对照](../../../analysis/fable-protocol-compatibility-20261123.md)：已校对，官方按现有 Kiro 合同开放后可沿用目录发现与转换链路，无需预先添加专项改造。
    - [官方 Claude Code / Anthropic 与 Kiro 协议互操作审计](topics/official-claude-code-kiro-protocol-audit-20260928.md)
@@ -62,6 +64,12 @@ Authority:
    - [Issue status governance](indexes/issue-status-governance.md)
 6. History:
    - [Evidence index](history/evidence-index.md)
+
+当前新增：[可编辑请求筛查规则](topics/request-screening-rules.md)。
+
+当前新增：[forced默认思考与显示](topics/forced-thinking-defaults.md)。
+
+已发布 forced-v0.0.302：[账号目标与有序图片路由](topics/forced-account-fallback-vision.md)。
 
 当前新增：[现网请求筛查与规则分析](../../../analysis/k1-request-screening-analysis-20261203.md)。
 
@@ -104,3 +112,5 @@ Out of scope:
 | 项目文档状态漂移、旧分析未归档 | In progress | [Document disposition](indexes/document-disposition.md) |
 | 本地账号 WebSearch/tools/image Wave 1 | WebSearch and tool parsing focused verified; image/model/multi-tool-history follow-up open | [Current issue status index](../../../../feature/issues/current-issue-status-index-20260731.md), [analysis priority queue](../../../../feature/issues/issue-analysis-priority-queue-20260731.md) |
 | issue 状态、索引和 plan-tree 状态容易漂移 | In progress | [Issue status governance](indexes/issue-status-governance.md), [current issue status index](../../../../feature/issues/current-issue-status-index-20260731.md), [analysis priority queue](../../../../feature/issues/issue-analysis-priority-queue-20260731.md) |
+
+已发布 forced-v0.0.302：[账号级目标模型与视觉账号资格](topics/forced-account-target-policy.md)。

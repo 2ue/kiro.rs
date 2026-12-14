@@ -1,0 +1,25 @@
+{
+  "atUTC": "2026-12-08T03:43:11.683861+00:00",
+  "monitorUnits": {
+    "f1-f5-readonly-error-watch-20261205.service": "active",
+    "f1-f5-error-review-20261206.timer": "active",
+    "f2-f4-readonly-error-watch-20261206.service": "active"
+  },
+  "F1F5LatestCompleteWindowEndUTC": "2026-12-08T03:40:00+00:00",
+  "F1F5Watermarks": {
+    "forced-1": "2026-12-08T03:42:28.618063+00:00",
+    "forced-5": "2026-12-08T03:42:28.618063+00:00",
+    "B": "2026-12-08T03:41:28.617377+00:00"
+  },
+  "F2F4Watermarks": {
+    "forced-2": "2026-12-08T03:42:51.373850+00:00",
+    "forced-3": "2026-12-08T03:42:51.373850+00:00",
+    "forced-4": "2026-12-08T03:42:51.373850+00:00"
+  },
+  "nativeSampleDecision": {
+    "forced-1": "disk_below_start_threshold",
+    "forced-5": "no_new_eligible_terminal_error"
+  },
+  "collectorErrors": 0,
+  "collectorCycleAtUTC": "2026-12-08T03:44:04.035261+00:00"
+}

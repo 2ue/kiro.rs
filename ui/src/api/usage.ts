@@ -1,13 +1,16 @@
 import { api } from '@/api/http'
 import type {
+  ForcedKnowledgeEntry,
   SubscriptionModelListsResponse,
   AdminAuditLogPage,
   AccountEventSummaryResponse,
   AdminAuditLogPageQuery,
   ModelCapabilitiesStatus,
+  ForcedModelCatalog,
   SyncModelCapabilitiesRequest,
   ManualModelResponse,
   ModelPricingStatus,
+  UpsertManualModelPriceRequest,
   UpsertManualModelRequest,
   UsageDashboardResponse,
   UsageDashboardAccountsResponse,
@@ -258,8 +261,52 @@ export async function syncModelPricing(): Promise<ModelPricingStatus> {
   return data
 }
 
+export async function upsertManualModelPrice(payload: UpsertManualModelPriceRequest): Promise<ManualModelResponse> {
+  const { data } = await api.post<ManualModelResponse>('/model-pricing/manual', payload)
+  return data
+}
+
+export async function deleteManualModelPrice(model: string): Promise<ManualModelResponse> {
+  const { data } = await api.delete<ManualModelResponse>(`/model-pricing/manual/${encodeURIComponent(model)}`)
+  return data
+}
+
+export interface ForcedModelTargetStatus {
+  model: string
+  upstreamModel?: string | null
+  inCatalog: boolean
+  enabledAccounts: number
+}
+
+/** 强制模型收敛的目标模型在上游目录中的情况和可承接的启用账号数。 */
+export async function getForcedModelTargets(models: string[]): Promise<ForcedModelTargetStatus[]> {
+  const { data } = await api.get<{ targets: ForcedModelTargetStatus[] }>('/forced-model-mapping/targets', {
+    params: { models: models.join(',') },
+  })
+  return data.targets
+}
+
+export interface ForcedModelKnowledgeStatus {
+  builtin: ForcedKnowledgeEntry[]
+  configuredCount: number
+  preview: { text: string; facts: string[]; block: string | null } | null
+}
+
+/** 内置知识条目，以及一段用户文字会命中的条目。 */
+export async function getForcedModelKnowledge(text: string): Promise<ForcedModelKnowledgeStatus> {
+  const { data } = await api.get<ForcedModelKnowledgeStatus>('/forced-model-mapping/knowledge', {
+    params: text.trim() ? { text } : {},
+  })
+  return data
+}
+
 export async function getModelCapabilities(): Promise<ModelCapabilitiesStatus> {
   const { data } = await api.get<ModelCapabilitiesStatus>('/model-capabilities')
+  return data
+}
+
+export async function getForcedModelCatalog(): Promise<ForcedModelCatalog> {
+  const { data } = await api.get<ForcedModelCatalog>('/forced-model-mapping/catalog')
   return data
 }
 

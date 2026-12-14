@@ -260,7 +260,8 @@ async fn call_remote_count_tokens(
 }
 
 /// 本地计算请求的输入 tokens
-fn count_all_tokens_local(
+/// Local estimate only: never calls a configured remote counter, so the result is deterministic.
+pub(crate) fn count_all_tokens_local(
     system: Option<&[SystemMessage]>,
     messages: &[Message],
     tools: Option<&[Tool]>,
@@ -291,6 +292,12 @@ fn count_all_tokens_local(
     }
 
     total.max(1)
+}
+
+/// Local estimate of one message's content: `count_all_tokens_local` is the sum of these plus the
+/// system prompt and tool definitions, so removing a message lowers the total by exactly this.
+pub(crate) fn count_message_tokens_local(message: &Message) -> u64 {
+    count_message_content_tokens(&message.content)
 }
 
 fn count_message_content_tokens(content: &Value) -> u64 {

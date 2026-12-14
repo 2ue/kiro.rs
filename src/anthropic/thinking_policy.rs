@@ -604,4 +604,27 @@ mod tests {
         apply_parsed_for_model(&mut request, &policy, "/cc", intent.model()).unwrap();
         assert!(request.thinking.is_none());
     }
+    #[test]
+    fn forced_mapping_cannot_reopen_disabled_or_preserved_request() {
+        let mapping = crate::model::forced_model_mapping::ForcedModelMappingConfig {
+            enabled: true,
+            default_target: "claude-haiku-4-5".into(),
+            default_thinking_enabled: true,
+            ..Default::default()
+        };
+        for mode in ["follow_user", "force_off"] {
+            let policy: ThinkingPolicyConfig=serde_json::from_value(json!({"defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},"overrides":{"mode":mode,"display":"follow_user"}})).unwrap();
+            let mut request: MessagesRequest=serde_json::from_value(json!({"model":"claude-opus-5-5","max_tokens":4096,"messages":[{"role":"user","content":"hello"}]})).unwrap();
+            apply_parsed(&mut request, &policy, "/v1/messages").unwrap();
+            let intent = ThinkingIntent::capture(&request);
+            crate::anthropic::forced_model::apply_forced_mapping(&mut request, &mapping).unwrap();
+            intent.restore(&mut request);
+            apply_parsed_for_model(&mut request, &policy, "/v1/messages", intent.model()).unwrap();
+            if mode == "force_off" {
+                assert_eq!(request.thinking.unwrap().thinking_type, "disabled");
+            } else {
+                assert!(request.thinking.is_none());
+            }
+        }
+    }
 }

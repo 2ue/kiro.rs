@@ -1,0 +1,128 @@
+{
+  "candidateSha256": "4fba46da57b6ce93660bca11d6a4d7347819eaf16124b08ce78fc97d7e62de29",
+  "cases": [
+    {
+      "kind": "text",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01RZhaAbg7feQvrGyqXBgdjj",
+      "actualModel": "qwen3-coder-next",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "current",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01aCPARYG19r72tEMayeTjW8",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "history",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01BhpPQNAd1JQ4CcvS9vwX64",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "tool_result",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01f7tyfc4irYdDS46xgXa5hf",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "text",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01c2XfRDqftyx7UPKsEdufzV",
+      "actualModel": "qwen3-coder-next",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "current",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_014ythuVrGRHiXmEzF7iNhAW",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "history",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01cvKuVrpehxSbYQNd2dgM15",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    },
+    {
+      "kind": "tool_result",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01CLXUXGbmzVMKa8pra5mXC4",
+      "actualModel": "claude-haiku-4.5",
+      "upstreamCalls": 1
+    }
+  ],
+  "cliVersion": "2.1.280 (Claude Code)",
+  "cli": {
+    "turns": [
+      {
+        "model": "qwen3-coder-next",
+        "hasImage": false
+      },
+      {
+        "model": "claude-haiku-4.5",
+        "hasImage": true
+      }
+    ],
+    "result": "vision-ok",
+    "usage": {
+      "input_tokens": 1433,
+      "cache_creation_input_tokens": 2004,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 20,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 2004
+      },
+      "inference_geo": "",
+      "iterations": [],
+      "speed": "standard"
+    },
+    "rawSha256": "2c5e57bdf1e8a016f25d414495f85bfe283847a7dc96f56c57b4c9daf2d0e0f6"
+  },
+  "partial": {
+    "status": 200,
+    "requestId": "req_01XAaCzTHkhULFVcfEhRkkBV",
+    "upstreamCalls": 1,
+    "preserved": true,
+    "usageStatus": "stream_error",
+    "outputTokens": 3,
+    "estimatedCostUsd": 0.00007500000000000001
+  },
+  "ok": true,
+  "restoredListenerPid": 96526,
+  "cleanupErrors": [],
+  "originalAccounts": 77,
+  "fixtureRemoved": 1,
+  "fakeStopped": true,
+  "finishedAt": "2026-12-05T08:01:52.640Z",
+  "coreGatePassed": true,
+  "burst": {
+    "passed": false,
+    "classification": "local_test_request_rate_limit",
+    "status": 429,
+    "note": "12请求4并发的测试入口遇本地请求速率限制，未记为模型路由失败；不声称burst通过。"
+  }
+}

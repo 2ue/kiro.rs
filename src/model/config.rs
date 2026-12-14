@@ -283,6 +283,14 @@ pub struct BodyConversionConfig {
     #[serde(default = "default_true")]
     pub synthetic_thinking_signatures: bool,
 
+    /// 按官方时间线回包：thinking 块、合成签名与正文的顺序和官方 API 一致。
+    ///
+    /// 强制映射路由本来就按官方时间线回包，这里决定其余路由的 thinking 块是否带官方
+    /// 形态签名；关掉之后响应不带签名，签名协议类检测会直接判 0。保持默认关闭以免改变
+    /// 既有部署的行为，满分配置和运行时页面都会把它打开。
+    #[serde(default)]
+    pub official_thinking_timeline: bool,
+
     /// Anthropic `system` 折叠进 Kiro 会话的方式，见 [`SystemFoldMode`]。
     #[serde(default)]
     pub system_fold: SystemFoldMode,
@@ -340,6 +348,7 @@ impl Default for BodyConversionConfig {
             thinking_prompt_controls: None,
             native_reasoning_fields: true,
             synthetic_thinking_signatures: true,
+            official_thinking_timeline: false,
             system_fold: SystemFoldMode::Pair,
             tool_pairing_repair: true,
             history_placeholder_tools: true,
@@ -5135,6 +5144,14 @@ pub struct RequestApiKeyPolicy {
     /// Usage caps (billed amount, credits, tokens) per period; empty means unlimited.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
+    /// Explicitly trusted internal probe identities are exempt from content
+    /// refusal usage surcharges. Never infer this from request contents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trusted_internal_probe: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl RequestApiKeyPolicy {
@@ -6064,6 +6081,10 @@ pub struct Config {
     /// 模型映射和兜底规则配置。
     #[serde(default)]
     pub model_mapping: ModelMappingConfig,
+
+    /// 强制模型收敛：把 Claude 模型请求统一改发到配置的目标模型，对外保持请求模型。默认关闭。
+    #[serde(default)]
+    pub forced_model_mapping: super::forced_model_mapping::ForcedModelMappingConfig,
 
     /// 是否开启非流式响应的 thinking 块提取（默认 true）
     ///
@@ -7642,6 +7663,7 @@ impl Default for Config {
             kiro_agent_mode_strategy: default_kiro_agent_mode_strategy(),
             model_resolution_mode: default_model_resolution_mode(),
             model_mapping: ModelMappingConfig::default(),
+            forced_model_mapping: Default::default(),
             extract_thinking: default_extract_thinking(),
             force_hide_thinking: false,
             reasoning_extraction_guard: ReasoningExtractionGuard::default(),
@@ -9218,6 +9240,7 @@ mod tests {
                 max_concurrent_requests: 4,
                 ..RequestAdmissionConfig::default()
             }),
+            trusted_internal_probe: false,
         }]);
         file.admin_api_key = Some("sk-admin-file".to_string());
 
@@ -9245,6 +9268,7 @@ mod tests {
             name: "stale-file-entry".to_string(),
             enabled: true,
             request_admission: Some(RequestAdmissionConfig::default()),
+            trusted_internal_probe: false,
         }]);
 
         assert!(!database.fill_missing_access_keys_from(&file));

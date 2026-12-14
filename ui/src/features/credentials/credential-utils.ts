@@ -95,6 +95,8 @@ export function credentialStatusMeta(
     | 'disabled'
     | 'healthStatus'
     | 'disabledReason'
+    | 'lastErrorKind'
+    | 'transientFailureStreak'
     | 'cooledDown'
     | 'cooldownRemainingSecs'
     | 'cooldownReason'
@@ -108,7 +110,8 @@ export function credentialStatusMeta(
   >,
 ): CredentialStatusMeta {
   if (c.healthStatus === 'account_error') {
-    return { kind: 'error', label: '账号异常', title: c.disabledReason ? disabledReasonLabel(c.disabledReason) : '认证失败尚未恢复' }
+    const label = accountErrorShortLabel(c.disabledReason, c.lastErrorKind, c.transientFailureStreak)
+    return { kind: 'error', label, title: c.disabledReason ? disabledReasonLabel(c.disabledReason) : label }
   }
   if (c.healthStatus === 'quota_exhausted') {
     return { kind: 'error', label: '额度用尽' }
@@ -406,6 +409,37 @@ const DISABLED_REASON_LABEL: Record<string, string> = {
   NoClaudeModels: '无可用 Claude 模型',
   SelectedModelRefusal: 'selected-model 拒答，按策略禁用',
   ModelAccessRestricted: '上游模型访问受限，按策略禁用',
+}
+
+const ACCOUNT_ERROR_SHORT_LABEL: Record<string, string> = {
+  TooManyFailures: '连续失败禁用',
+  TooManyRefreshFailures: '刷新失败禁用',
+  InvalidRefreshToken: 'Token 失效',
+  InvalidConfig: '配置无效',
+  TemporarilySuspended: '临时暂停',
+  AccountSuspended: '上游封禁',
+  AccountLocked: '账号锁定',
+  NoClaudeModels: '无 Claude 模型',
+  SelectedModelRefusal: '模型拒答禁用',
+  ModelAccessRestricted: '模型权限受限',
+}
+
+function accountErrorShortLabel(reason?: string | null, errorKind?: string, streak?: number): string {
+  if (reason) return ACCOUNT_ERROR_SHORT_LABEL[reason] ?? disabledReasonLabel(reason)
+  if (errorKind === 'auth' && (streak ?? 0) > 0) return '持续认证失败'
+  return '账号异常（原因待核）'
+}
+
+const SYSTEM_CREDENTIAL_TAG_LABEL: Record<string, string> = {
+  '上游模型访问受限': '模型权限受限',
+  '上游selected-model拒答': 'selected-model 拒答',
+}
+
+export function credentialSystemTagLabels(tags?: string[] | null): string[] {
+  return Array.from(new Set((tags ?? []).flatMap((tag) => {
+    const label = SYSTEM_CREDENTIAL_TAG_LABEL[tag]
+    return label ? [label] : []
+  })))
 }
 
 export function disabledReasonLabel(reason?: string | null): string {

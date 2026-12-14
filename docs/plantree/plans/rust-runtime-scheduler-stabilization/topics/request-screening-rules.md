@@ -36,6 +36,4 @@
 
 最终9,678节选中182个不同节选命中；22个固定短题（关联14,807调用）全部命中。C06391/C05746工具说明、C00022安全讨论均放行；C05432/C04300仍命中思考格式。类别内去重结果与规则命中次数分开记录，详见[最终汇总](../../../../../feature/evidence/request-screening-20261203/validation-summary.json)。节选中NSFW敏感行由原包省略，不能以零命中推断生产没有NSFW。
 
-2026-12-03发布跟进：已授权完整测试后发布并重建失败的v0.0.277；forced目标0.0.287。完整门禁与版本状态见[发布证据](../../../../../feature/evidence/request-screening-release-20261203/README.md)。
-
 发布与完整门禁：[最终发布证据](../../../../../feature/evidence/request-screening-release-20261203/README.md)。真实Claude CLI未计为本次通过；Linux完整Rust/TLS/存储/release已通过。

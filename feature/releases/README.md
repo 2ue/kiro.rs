@@ -6,6 +6,10 @@ Status: `v0.0.172` source/tag pushed; Docker image workflow in progress; deploym
 
 在所有适用门禁通过前，本目录不会记录“可发布”。发布时必须先同步远端分支与 tag，使用项目版本权威计算新版本，工作修复提交与版本提交分开，先推分支再推 tag，不修改依赖要求版本，不 force push。
 
+## 2026-12-03 forced 默认跟随发布
+
+`forced-v0.0.288`已发布，默认跟随客户端及外显模型原有思考/显示行为，保留显式配置能力。工作提交1cf9f9a5、版本提交09f9440f；完整质量门、amd64/arm64清单、registry标签与版本冒烟通过，见[发布证据](../evidence/forced-follow-release-20261203/README.md)。main通用按模型策略和统一页另计。
+
 ## 2026-12-03 请求筛查与思考策略发布
 
 普通版`v0.0.277`按授权重建取消标签，forced版`forced-v0.0.287`正常升patch。两个发布任务、完整质量门、amd64/arm64清单与arm64版本冒烟均成功；版本、提交、digest及已知测试边界见[最终证据](../evidence/request-screening-release-20261203/README.md)。未部署生产。

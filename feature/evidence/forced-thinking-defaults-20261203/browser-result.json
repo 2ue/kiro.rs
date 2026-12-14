@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "checks": [
+    "old config defaults enabled and visible",
+    "save disabled and hidden",
+    "refresh preserves explicit false and hidden",
+    "restore model display and enable",
+    "save summarized display",
+    "390px layout",
+    "no page errors"
+  ],
+  "saved": [
+    {
+      "enabled": false,
+      "display": "omitted"
+    },
+    {
+      "enabled": true,
+      "display": "model"
+    },
+    {
+      "enabled": true,
+      "display": "summarized"
+    }
+  ],
+  "errors": []
+}

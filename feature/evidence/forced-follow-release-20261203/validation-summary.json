@@ -1,0 +1,119 @@
+{
+  "status": "published",
+  "date": "2026-12-03",
+  "releaseModel": "rust-crate",
+  "branch": "forced-main",
+  "baseTag": "forced-v0.0.287",
+  "lastPublished": "0.0.287",
+  "newVersion": "0.0.288",
+  "newTag": "forced-v0.0.288",
+  "workCommit": "1cf9f9a5bd2d776630da8a63b63fb5fd9e17915f",
+  "releaseCommit": "09f9440f0d0c3e70736ee83352186f3d9c876133",
+  "publishRun": 47050476339,
+  "runUrl": "https://github.com/2ue/kiro.rs/actions/runs/47050476339",
+  "defaults": {
+    "defaultThinkingEnabled": false,
+    "defaultThinkingDisplay": "model",
+    "meaning": "follow client and display-model defaults; false is not forced-off"
+  },
+  "local": {
+    "fmt": "passed",
+    "versionCheck": "passed",
+    "frontendTests": 112,
+    "frontendBuild": "passed",
+    "browser": {
+      "passed": true,
+      "checks": [
+        "old config follows client and model by default",
+        "save follow and hidden",
+        "refresh preserves explicit follow and hidden",
+        "restore model display and enable",
+        "save summarized display",
+        "390px layout",
+        "no page errors"
+      ],
+      "saved": [
+        {
+          "enabled": false,
+          "display": "omitted"
+        },
+        {
+          "enabled": true,
+          "display": "model"
+        },
+        {
+          "enabled": true,
+          "display": "summarized"
+        }
+      ],
+      "errors": []
+    }
+  },
+  "unrun": [
+    "real candidate CLI/real upstream/credential import"
+  ],
+  "reason": "19023 held by another checkout; not needed to claim this default-only correction validated",
+  "productionModified": false,
+  "quality": {
+    "status": "all passed",
+    "default": {
+      "passed": 3447,
+      "failed": 0,
+      "ignored": 19,
+      "loadtest": 31
+    },
+    "noDefault": {
+      "passed": 3447,
+      "failed": 0,
+      "ignored": 19,
+      "loadtest": 31
+    },
+    "timingPassed": 10,
+    "clippy": {
+      "actual": 738,
+      "baseline": 849,
+      "passed": true
+    },
+    "releaseBuild": "passed",
+    "storage": "real PostgreSQL and Redis enabled"
+  },
+  "image": {
+    "image": "ghcr.io/2ue/kiro-rs-forced:0.0.288",
+    "digest": "sha256:75f2027305d5e4526c8ade3cfe30c4bd81cc899dc74fd2e0b9cf59ee31908b48",
+    "latestMatches": true,
+    "platforms": [
+      {
+        "platform": {
+          "architecture": "arm64",
+          "os": "linux"
+        },
+        "digest": "sha256:609e1deeda2f6e97a4df72039a78ef1f144198229e66317f1304abfe01ac3ad4",
+        "version": "0.0.288",
+        "revision": "09f9440f0d0c3e70736ee83352186f3d9c876133"
+      },
+      {
+        "platform": {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        "digest": "sha256:f58dc42375e36138a7bff377a44f02a69183338e8cf4164b8026068add4f865d",
+        "version": "0.0.288",
+        "revision": "09f9440f0d0c3e70736ee83352186f3d9c876133"
+      }
+    ]
+  },
+  "containerSmoke": {
+    "command": "docker run --rm --network none --platform linux/arm64 ghcr.io/2ue/kiro-rs-forced:0.0.288 /app/kiro-rs --version",
+    "exitCode": 0,
+    "output": "kiro-rs 0.0.288"
+  },
+  "cleanup": {
+    "preview19056": "stopped",
+    "scopedTarget": "removed",
+    "reservation": "released",
+    "old19023Pid": 19654,
+    "otherCheckout": "untouched",
+    "rawTmp": "removed after summaries archived",
+    "dockerSmokeContainer": "automatically removed; image cache retained"
+  }
+}

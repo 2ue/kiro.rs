@@ -1,0 +1,279 @@
+{
+  "import": {
+    "selected": 84,
+    "success": 77,
+    "skipped": 6,
+    "failed": 1,
+    "total": 83,
+    "available": 77,
+    "disabled": 6
+  },
+  "catalog": {
+    "total": 77,
+    "success": 77,
+    "classes": {
+      "haiku45_qcoder": {
+        "count": 65,
+        "models": [
+          "auto",
+          "claude-sonnet-4.5",
+          "claude-haiku-4.5",
+          "deepseek-3.2",
+          "minimax-m2.5",
+          "minimax-m2.1",
+          "glm-5",
+          "qwen3-coder-next"
+        ],
+        "credentialIds": [
+          880183,
+          880182,
+          880181,
+          880178,
+          880177,
+          880175,
+          880173,
+          880172,
+          880171,
+          880170,
+          880169,
+          880168,
+          880167,
+          880166,
+          880165,
+          880164,
+          880163,
+          880162,
+          880161,
+          880160,
+          880159,
+          880158,
+          880157,
+          880156,
+          880155,
+          880154,
+          880153,
+          880152,
+          880151,
+          880150,
+          880149,
+          880148,
+          880147,
+          880146,
+          880145,
+          880144,
+          880143,
+          880142,
+          880141,
+          880140,
+          880139,
+          880138,
+          880137,
+          880136,
+          880134,
+          880133,
+          880132,
+          880131,
+          880130,
+          880129,
+          880128,
+          880127,
+          880126,
+          880125,
+          880124,
+          880123,
+          880121,
+          880120,
+          880119,
+          880118,
+          880116,
+          880110,
+          880109,
+          880106,
+          880103
+        ]
+      },
+      "qcoder_without_claude": {
+        "count": 11,
+        "models": [
+          "deepseek-3.2",
+          "minimax-m2.5",
+          "minimax-m2.1",
+          "glm-5",
+          "qwen3-coder-next"
+        ],
+        "credentialIds": [
+          880180,
+          880179,
+          880176,
+          880135,
+          880122,
+          880117,
+          880115,
+          880113,
+          880111,
+          880107,
+          880104
+        ]
+      },
+      "haiku55_haiku45_qcoder": {
+        "count": 1,
+        "models": [
+          "auto",
+          "claude-opus-5.5",
+          "claude-sonnet-5.5",
+          "claude-haiku-5.5",
+          "gpt-5.6-sol",
+          "gpt-5.6-terra",
+          "gpt-5.6-luna",
+          "grok-4.7",
+          "kimi-k3",
+          "claude-opus-5",
+          "claude-sonnet-5",
+          "claude-opus-4.8",
+          "claude-opus-4.7",
+          "claude-opus-4.6",
+          "claude-sonnet-4.6",
+          "claude-opus-4.5",
+          "claude-sonnet-4.5",
+          "claude-haiku-4.5",
+          "deepseek-3.2",
+          "minimax-m2.5",
+          "minimax-m2.1",
+          "glm-5",
+          "qwen3-coder-next"
+        ],
+        "credentialIds": [
+          880174
+        ]
+      }
+    }
+  },
+  "direct": [
+    {
+      "case": "qcoder-text",
+      "model": "qwen3-coder-next",
+      "image": false,
+      "status": 200,
+      "requestId": "req_01viKKHzi2C5pLEbFkdoiQ9n",
+      "elapsedMs": 912,
+      "text": "pong",
+      "thinkingBlocks": 0,
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 4334,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "case": "haiku55-image",
+      "model": "claude-haiku-5-5",
+      "image": true,
+      "status": 429,
+      "requestId": "req_01vMyiNBfCcgbYgZ87sPhGdS",
+      "elapsedMs": 358,
+      "error": "Too many requests right now. Please try again in 31 seconds. (request-id: req_01vMyiNBfCcgbYgZ87sPhGdS)"
+    },
+    {
+      "case": "haiku45-image",
+      "model": "claude-haiku-4-5",
+      "image": true,
+      "status": 200,
+      "requestId": "req_012kFCToi7f8XWj5RYcTifS7",
+      "elapsedMs": 888,
+      "text": "Red",
+      "thinkingBlocks": 0,
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 5121,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    }
+  ],
+  "cli": {
+    "cliVersion": "2.1.280",
+    "model": "claude-haiku-4-5",
+    "elapsedMs": 8502,
+    "result": "Dominant color: red; dimensions: 16×16 pixels.",
+    "isError": false,
+    "toolUses": [
+      {
+        "name": "Read",
+        "id": "toolu_01JLRfHHmjFaLEpx9MmeKmZ6"
+      }
+    ],
+    "thinkingDeltas": 82,
+    "usage": {
+      "input_tokens": 14575,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 274,
+      "output_tokens_details": {
+        "thinking_tokens": 235
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 0
+      },
+      "inference_geo": "",
+      "iterations": [],
+      "speed": "standard"
+    },
+    "modelUsage": {
+      "claude-haiku-4-5": {
+        "inputTokens": 14575,
+        "outputTokens": 274,
+        "cacheReadInputTokens": 0,
+        "cacheCreationInputTokens": 0,
+        "webSearchRequests": 0,
+        "costUSD": 0.015945,
+        "contextWindow": 200000,
+        "maxOutputTokens": 32000,
+        "thinkingTokens": 235,
+        "canonicalModel": "claude-haiku-4-5",
+        "provider": "firstParty",
+        "costBasis": "list"
+      }
+    }
+  },
+  "haiku55Retry": {
+    "case": "haiku55-image-retry-after-cooldown",
+    "status": 429,
+    "requestId": "req_01JEfaxJghN8HE4UnHuxrvx1",
+    "retryAfter": "55",
+    "error": "Too many requests right now. Please try again in 55 seconds. (request-id: req_01JEfaxJghN8HE4UnHuxrvx1)"
+  },
+  "qcoderOnlyTests": [
+    {
+      "id": 880180,
+      "httpStatus": 502,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=quota_exhausted upstream_status=402 public_status=402 body_bytes=74 retry_after_secs=unknown content_type=json reason=api_quota_exhausted"
+      }
+    },
+    {
+      "id": 880179,
+      "httpStatus": 502,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=quota_exhausted upstream_status=402 public_status=402 body_bytes=74 retry_after_secs=unknown content_type=json reason=api_quota_exhausted"
+      }
+    }
+  ],
+  "notes": [
+    "CLI color identified correctly; reported 16x16 for a generated 32x32 image, so dimension accuracy is not a pass criterion.",
+    "Image model ordered-candidate routing has not yet been implemented in this old running candidate.",
+    "Two Qcoder-only account tests were blocked by upstream quota 402; catalog presence does not prove remaining quota."
+  ]
+}

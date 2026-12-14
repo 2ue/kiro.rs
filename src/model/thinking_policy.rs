@@ -107,6 +107,29 @@ pub struct ThinkingPolicyConfig {
     pub rules: Vec<ThinkingPolicyRule>,
 }
 impl ThinkingPolicyConfig {
+    pub fn with_legacy_forced_defaults(
+        mut self,
+        forced: &crate::model::forced_model_mapping::ForcedModelMappingConfig,
+    ) -> Self {
+        if self.defaults.is_none() && forced.enabled {
+            use crate::model::forced_model_mapping::ForcedThinkingDisplay;
+            self.defaults = Some(ThinkingDefaults {
+                computation: if forced.default_thinking_enabled {
+                    ThinkingComputationDefault::Enabled
+                } else {
+                    ThinkingComputationDefault::Official
+                },
+                display: match forced.default_thinking_display {
+                    ForcedThinkingDisplay::Summarized => ThinkingDisplayDefault::Summarized,
+                    ForcedThinkingDisplay::Omitted => ThinkingDisplayDefault::Omitted,
+                    ForcedThinkingDisplay::Model => ThinkingDisplayDefault::Official,
+                },
+                ..Default::default()
+            });
+        }
+        self
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if let Some(defaults) = self.defaults {
             validate_defaults(&defaults)?;
@@ -306,5 +329,32 @@ mod tests {
         let invalid: ThinkingPolicyConfig =
             serde_json::from_value(serde_json::json!({"defaults":{"budgetTokens":10}})).unwrap();
         assert!(invalid.validate().is_err());
+    }
+    #[test]
+    fn explicit_new_preserve_defaults_override_legacy_forced_defaults() {
+        let forced = crate::model::forced_model_mapping::ForcedModelMappingConfig {
+            enabled: true,
+            default_thinking_enabled: true,
+            default_thinking_display:
+                crate::model::forced_model_mapping::ForcedThinkingDisplay::Summarized,
+            ..Default::default()
+        };
+        let migrated = ThinkingPolicyConfig::default().with_legacy_forced_defaults(&forced);
+        assert_eq!(
+            migrated
+                .effective("/v1/messages", "claude-opus-5-5")
+                .0
+                .display,
+            ThinkingDisplayDefault::Summarized
+        );
+        let explicit: ThinkingPolicyConfig=serde_json::from_value(serde_json::json!({"defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"}})).unwrap();
+        let retained = explicit.with_legacy_forced_defaults(&forced);
+        assert_eq!(
+            retained
+                .effective("/v1/messages", "claude-opus-5-5")
+                .0
+                .display,
+            ThinkingDisplayDefault::Preserve
+        );
     }
 }

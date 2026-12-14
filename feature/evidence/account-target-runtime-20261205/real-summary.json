@@ -1,0 +1,58 @@
+{
+  "candidateSha256": "4fba46da57b6ce93660bca11d6a4d7347819eaf16124b08ce78fc97d7e62de29",
+  "real": [
+    {
+      "kind": "qcoder_text",
+      "status": 200,
+      "requestId": "req_01EZioyPspZ32KpZiVQgKSS2",
+      "elapsedMs": 2266.1483750000007,
+      "text": "pong",
+      "usage": {
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 0,
+          "ephemeral_5m_input_tokens": 7
+        },
+        "cache_creation_input_tokens": 7,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 2,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      },
+      "actualModel": "qwen3-coder-next",
+      "credentialId": 880103,
+      "attempts": [
+        {
+          "model": "qwen3-coder-next",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "kind": "haiku45_image",
+      "status": 200,
+      "requestId": "req_01qi5LQvmGhzvpuYiHx7FTJt",
+      "elapsedMs": 1147.3656669999982,
+      "text": "Red.",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 98,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      },
+      "actualModel": "claude-haiku-4-5",
+      "credentialId": 880106,
+      "attempts": [
+        {
+          "model": "claude-haiku-4-5",
+          "status": 200
+        }
+      ]
+    }
+  ],
+  "restoredListenerPid": 55978,
+  "restoredAccounts": 77,
+  "restoredDisabled": 6
+}

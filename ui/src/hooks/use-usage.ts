@@ -4,9 +4,13 @@ import {
   clearUsageRecords,
   cancelUsageCleanup,
   deleteManualModel,
+  deleteManualModelPrice,
   getAccountEventSummary,
   getAuditLogsPage,
   getUsageCleanupStatus,
+  getForcedModelKnowledge,
+  getForcedModelCatalog,
+  getForcedModelTargets,
   getModelCapabilities,
   setModelListed,
   getModelPricing,
@@ -35,6 +39,7 @@ import {
   setSubscriptionModelList,
   syncModelCapabilities,
   syncModelPricing,
+  upsertManualModelPrice,
   syncSubscriptionModelList,
   upsertManualModel,
 } from '@/api/usage'
@@ -407,6 +412,48 @@ export function useSyncModelPricing() {
   return useMutation({
     mutationFn: syncModelPricing,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['model-pricing'] }),
+  })
+}
+
+export function useUpsertManualModelPrice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: upsertManualModelPrice,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['model-pricing'] }),
+  })
+}
+
+export function useDeleteManualModelPrice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: deleteManualModelPrice,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['model-pricing'] }),
+  })
+}
+
+export function useForcedModelTargets(models: string[]) {
+  const key = [...new Set(models.map((model) => model.trim().toLowerCase()).filter(Boolean))].sort()
+  return useQuery({
+    queryKey: ['forced-model-targets', key],
+    queryFn: () => getForcedModelTargets(key),
+    enabled: key.length > 0,
+    refetchInterval: 60000,
+  })
+}
+
+export function useForcedModelKnowledge(enabled: boolean, text: string) {
+  return useQuery({
+    queryKey: ['forced-model-knowledge', text.trim()],
+    queryFn: () => getForcedModelKnowledge(text),
+    enabled,
+  })
+}
+
+export function useForcedModelCatalog() {
+  return useQuery({
+    queryKey: ['forced-model-catalog'],
+    queryFn: getForcedModelCatalog,
+    refetchInterval: 60000,
   })
 }
 

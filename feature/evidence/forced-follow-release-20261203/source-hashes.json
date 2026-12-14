@@ -1,0 +1,17 @@
+{
+  "baseCommit": "07bc249c",
+  "workCommit": "1cf9f9a5bd2d776630da8a63b63fb5fd9e17915f",
+  "files": {
+    "src/anthropic/forced_model.rs": "513c21f3ffaa483cfb00f2dd265f4e7e1f1c52bf0507e93cca72da08ed687f9b",
+    "src/model/forced_model_mapping.rs": "406b1995dc54925d10d6a24dd7e25dec71d09a7534bb4c1fba35af91a3720dd3",
+    "ui/src/features/runtime/forced-model-mapping-section.tsx": "8b74a4c35f287f1039f4ffd846e65a475154ddbc52cb96bafca81021744d1b03",
+    "ui/src/lib/runtime-config-defaults.ts": "11c433959c664630e0819d337aa3f6c49968a7f535e37ed3a4b174b45eccd8c4",
+    "ui/tests/forced-thinking-defaults.test.ts": "9fe5ac405907310ef494c8232bb151d0884e1f59e02de43ba3610e55143c6f98"
+  },
+  "releaseCommit": "09f9440f0d0c3e70736ee83352186f3d9c876133",
+  "tag": "forced-v0.0.288",
+  "versionFiles": {
+    "Cargo.toml": "ca84bb20c68ef652efd4954a8ef68331cb2ec35185eff7530d2a3fbef01c7f4f",
+    "Cargo.lock": "5c3a9e9129f5653d0dd7ab250969231c7afb6ee954435134f36db4c9a9628092"
+  }
+}

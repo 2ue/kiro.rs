@@ -1698,10 +1698,26 @@ struct ExternalForwardResponse {
     outbound_model: Option<String>,
     outbound_body: Bytes,
     billing: Option<ExternalPoolBilling>,
-    empty_delivery: bool,
-    downstream_stop_reason: Option<String>,
+    delivery: ExternalDeliverySummary,
     stream_usage_capture: Option<Arc<SyncMutex<ExternalUsageCapture>>>,
     stream_usage_projection: Option<ExternalUsageProjectionContext>,
+}
+
+#[derive(Default)]
+struct ExternalDeliverySummary {
+    empty: bool,
+    stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
+}
+
+impl ExternalDeliverySummary {
+    fn from_capture(capture: &ExternalUsageCapture) -> Self {
+        Self {
+            empty: !capture.delivery.has_answer(),
+            stop_reason: capture.downstream_stop_reason.clone(),
+            review_reason: capture.review_reason,
+        }
+    }
 }
 
 struct PreparedExternalForwardRequest {
@@ -1886,32 +1902,7 @@ impl ExternalAuthoritativeRefusal {
     const MESSAGE: &'static str = "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).";
 
     fn from_upstream_error_json(value: &serde_json::Value) -> Option<Self> {
-        let object = value.as_object()?;
-        if object
-            .get("type")
-            .is_some_and(|kind| kind.as_str() != Some("error"))
-            || [
-                "content",
-                "choices",
-                "output",
-                "messages",
-                "role",
-                "completion",
-            ]
-            .iter()
-            .any(|key| object.contains_key(*key))
-        {
-            return None;
-        }
-        let error = object.get("error")?.as_object()?;
-        if [object.get("source"), error.get("source")]
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .any(|source| source.eq_ignore_ascii_case("local"))
-        {
-            return None;
-        }
+        let error = external_error_fields(value)?;
         (error.get("type").and_then(serde_json::Value::as_str) == Some("content_filtered")
             && error.get("code").and_then(serde_json::Value::as_str)
                 == Some("session_cannot_continue"))
@@ -1983,6 +1974,7 @@ impl ExternalAuthoritativeRefusal {
 fn external_authoritative_refusal_before_output(
     event: &[u8],
     route: &ExternalRouteRequest,
+    pool: &ExternalPool,
     outbound_model: Option<String>,
 ) -> Option<ExternalForwardError> {
     let text = std::str::from_utf8(event).ok()?;
@@ -1998,10 +1990,16 @@ fn external_authoritative_refusal_before_output(
             continue;
         }
         let Some(refusal) = ExternalAuthoritativeRefusal::from_upstream_error_json(&value) else {
+            observe_external_review_only(
+                &route.inference_attempt_budget,
+                &value,
+                pool.id,
+                &pool.name,
+            );
             continue;
         };
         // Observe the original upstream JSON once. Public projection never enters fee matching.
-        observe_external_policy_fee(&route.inference_attempt_budget, &value);
+        observe_external_policy_fee(&route.inference_attempt_budget, &value, pool.id, &pool.name);
         let raw = RawUpstreamError::from_bytes(
             "external_pool_stream",
             Some(StatusCode::OK.as_u16()),
@@ -2080,12 +2078,98 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
-fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
+fn external_error_fields(
+    value: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    let object = value.as_object()?;
+    if object
+        .get("type")
+        .is_some_and(|kind| kind.as_str() != Some("error"))
+        || [
+            "content",
+            "choices",
+            "output",
+            "messages",
+            "role",
+            "completion",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return None;
+    }
+    let error = object.get("error")?.as_object()?;
+    if [object.get("source"), error.get("source")]
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .any(|source| source.eq_ignore_ascii_case("local"))
+    {
+        return None;
+    }
+    Some(error)
+}
+
+fn external_review_reason(value: &serde_json::Value) -> Option<&'static str> {
+    let error = external_error_fields(value)?;
+    ["type", "code", "category"]
+        .into_iter()
+        .filter_map(|key| error.get(key).and_then(serde_json::Value::as_str))
+        .find_map(crate::anthropic::session_protection::review_stop_reason)
+}
+
+fn observe_external_review_only(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
+    if external_error_fields(value).is_none()
+        || budget.protection().is_none()
+        || budget
+            .content_policy(crate::anthropic::pool_screening::PoolSide::External)
+            .is_none()
+    {
+        return;
+    }
+    let event = crate::kiro::model::events::Event::Exception {
+        exception_type: "external_error".into(),
+        message: value.to_string(),
+    };
+    if let Some(metadata) = budget.refusal_metadata(&event) {
+        budget.record_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
+    }
+}
+
+fn record_external_review_reason(
+    budget: &InferenceAttemptBudget,
+    pool_id: u64,
+    pool_name: &str,
+    reason: &'static str,
+) {
+    budget.record_external_refusal(
+        &crate::kiro::model::events::MetadataEvent {
+            stop_reason: Some(reason.into()),
+            ..Default::default()
+        },
+        pool_id,
+        pool_name,
+    );
+}
+
+fn observe_external_policy_fee(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
     // Fee observation and content policy are independent. Only trusted error
     // envelopes arrive here; assistant text is never a risk-marker source.
-    let charged = budget
-        .handling_fee()
-        .is_some_and(|fee| fee.observe_upstream_error_json(value));
+    if let Some(fee) = budget.handling_fee() {
+        fee.observe_upstream_error_json(value);
+    }
     let event = crate::kiro::model::events::Event::Exception {
         exception_type: "external_error".into(),
         message: value.to_string(),
@@ -2101,9 +2185,10 @@ fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_js
         budget.refusal_metadata(&event)
     };
     if let Some(metadata) = metadata {
-        budget.observe_classified_external_refusal(&metadata, charged);
+        budget.observe_classified_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
     }
-    charged
 }
 
 pub enum ExternalPoolForwardOutcome {
@@ -2362,6 +2447,7 @@ struct ExternalUsageCapture {
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
     raw: Option<CacheUsage>,
     upstream_usage: UpstreamUsage,
     shaped: Option<CacheUsage>,
@@ -2443,6 +2529,15 @@ fn settle_external_sse_delivery(
         if let Some(mut value) = external_sse_data_value(event) {
             let mut state = capture.lock();
             state.delivery.observe_value(&value);
+            // Some stream modes omit usage capture. Keep review-only hints separate
+            // from the stop reason used to settle billing and route a retry.
+            if state.review_reason.is_none() {
+                state.review_reason = external_review_reason(&value).or_else(|| {
+                    external_stop_reason_from_value(&value)
+                        .as_deref()
+                        .and_then(crate::anthropic::session_protection::review_stop_reason)
+                });
+            }
             state.delivery_tracked = true;
             if value["type"] == "message_start" {
                 state.upstream_start_usage = value.pointer("/message/usage").cloned();
@@ -7661,7 +7756,7 @@ impl ExternalPoolManager {
                         &pool,
                         attempts.clone(),
                         forwarded.billing,
-                        (forwarded.downstream_stop_reason, forwarded.empty_delivery),
+                        forwarded.delivery,
                     );
                     return ExternalPoolForwardOutcome::Response(forwarded.response);
                 }
@@ -7674,12 +7769,15 @@ impl ExternalPoolManager {
                                 "errorType":error_type_for_external_error(&forward_err.err),"rawUpstreamError":forward_err.err.raw_upstream_error,
                             }));
                         }
-                        if let Some(protection) = route.inference_attempt_budget.protection() {
-                            let _ = protection.record(&route.request_id, None, "external_upstream_refusal", json!({
-                                "riskError":control.risk,"poolScreening":route.inference_attempt_budget.pool_screening().and_then(|p|p.metadata()),
-                                "externalPoolId":pool_id,"externalPoolName":pool.name,
-                                "rawUpstreamError":forward_err.err.raw_upstream_error,
-                            }), route.inference_attempt_budget.pool_screening().is_some_and(|p|p.upstream_hold_requested())).await;
+                        let budget = &route.inference_attempt_budget;
+                        if let Some(protection) = budget.protection()
+                            && let Err(error) = protection.record(
+                                &route.request_id, None, "external_upstream_refusal",
+                                budget.external_policy_incident(pool_id, &pool.name, &control.risk, forward_err.err.raw_upstream_error.as_ref()),
+                                budget.pool_screening().is_some_and(|p|p.upstream_hold_requested()),
+                            ).await
+                        {
+                            tracing::error!(%error, request_id=%route.request_id, "external refusal evidence persistence failed");
                         }
                         if control.to.is_none() {
                             self.record_external(
@@ -8265,7 +8363,12 @@ impl ExternalPoolManager {
                 },
             );
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
-                observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                observe_external_policy_fee(
+                    &route.inference_attempt_budget,
+                    &value,
+                    pool.id,
+                    &pool.name,
+                );
             }
             return Err(ExternalForwardError::new(
                 classify_external_error(status, body, headers, config),
@@ -8335,7 +8438,12 @@ impl ExternalPoolManager {
                         if let Some(refusal) =
                             ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                         {
-                            observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                            observe_external_policy_fee(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
                             return Err(ExternalForwardError::new(
                                 refusal.upstream_error(
                                     status,
@@ -8350,6 +8458,15 @@ impl ExternalPoolManager {
                                 ),
                                 outbound_model.clone(),
                             ));
+                        } else if external_stream_payload_is_error(false, &value)
+                            || external_review_reason(&value).is_some()
+                        {
+                            observe_external_review_only(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
                         }
                         break;
                     }
@@ -8825,8 +8942,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing: None,
-                empty_delivery: false,
-                downstream_stop_reason: None,
+                delivery: ExternalDeliverySummary::default(),
                 stream_usage_capture: Some(stream_usage_capture),
                 stream_usage_projection,
             })
@@ -8859,6 +8975,14 @@ impl ExternalPoolManager {
             if response_headers_look_like_sse(&response_headers)
                 && serde_json::from_slice::<serde_json::Value>(&bytes).is_err()
             {
+                if bytes.iter().all(u8::is_ascii_whitespace) {
+                    route.inference_attempt_budget.record_empty_response(
+                        crate::anthropic::pool_screening::PoolSide::External,
+                        None,
+                        "empty_body",
+                        Some((pool.id, &pool.name)),
+                    );
+                }
                 return Err(ExternalForwardError::new(
                     success_protocol_error(
                         &response_headers,
@@ -8882,7 +9006,12 @@ impl ExternalPoolManager {
             }
             if success_response_looks_like_error_body(&bytes) {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                    observe_external_policy_fee(
+                        &route.inference_attempt_budget,
+                        &value,
+                        pool.id,
+                        &pool.name,
+                    );
                     if let Some(refusal) =
                         ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                     {
@@ -8970,8 +9099,7 @@ impl ExternalPoolManager {
                 ));
             }
             let projected = settle_external_non_stream_delivery(projected);
-            let empty_delivery = !projected.usage_capture.delivery.has_answer();
-            let downstream_stop_reason = projected.usage_capture.downstream_stop_reason.clone();
+            let delivery = ExternalDeliverySummary::from_capture(&projected.usage_capture);
             let billing = external_pool_billing_from_capture(route, pool, projected.usage_capture);
             let mut builder = Response::builder().status(status);
             apply_forwarded_response_headers(&mut builder, &response_headers, &route.request_id);
@@ -9019,8 +9147,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing,
-                empty_delivery,
-                downstream_stop_reason,
+                delivery,
                 stream_usage_capture: None,
                 stream_usage_projection: projection_context,
             })
@@ -10571,6 +10698,7 @@ impl ExternalPoolManager {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) async fn pool_soft_failure_snapshot(
         &self,
         pool_id: u64,
@@ -10932,8 +11060,29 @@ impl ExternalPoolManager {
         pool: &ExternalPool,
         attempts: Vec<ExternalPoolAttempt>,
         billing: Option<ExternalPoolBilling>,
-        (downstream_stop_reason, empty_delivery): (Option<String>, bool),
+        delivery: ExternalDeliverySummary,
     ) {
+        let empty_delivery = delivery.empty;
+        let downstream_stop_reason = delivery.stop_reason;
+        if let Some(reason) = delivery.review_reason.or_else(|| {
+            downstream_stop_reason
+                .as_deref()
+                .and_then(crate::anthropic::session_protection::review_stop_reason)
+        }) {
+            record_external_review_reason(
+                &route.inference_attempt_budget,
+                pool.id,
+                &pool.name,
+                reason,
+            );
+        } else if empty_delivery {
+            route.inference_attempt_budget.record_empty_response(
+                crate::anthropic::pool_screening::PoolSide::External,
+                None,
+                "empty_delivery",
+                Some((pool.id, &pool.name)),
+            );
+        }
         self.reset_pool_auto_disable_failure_counts(pool.id);
         // 成功回灌：此前外部池只有失败信号靠 TTL 过期，成功请求对调度零反馈，
         // 导致质量曲线只降不升。这里补上延迟 EWMA 与失败率衰减。
@@ -11094,6 +11243,7 @@ impl ExternalPoolManager {
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
+                            guard_ref.publish_terminal_refusal_usage();
                             guard_ref.persist_content_policy_incident().await;
                             guard_ref.record_downstream_chunk(&chunk);
                             if !chunk.is_empty() {
@@ -11222,16 +11372,63 @@ impl ExternalPoolManager {
                 .unwrap_or_else(|| estimated_external_request_input_tokens(route, None))
         };
         let usage = billing.as_ref().map(|billing| billing.reported_usage);
+        let mut raw_usage = billing.as_ref().map(|billing| billing.raw_usage);
+        let final_content_refusal = downstream_stop_reason.as_deref() == Some("refusal");
+        // A recorded upstream marker is only a candidate. A stream that later
+        // fails with a transport/protocol error is a technical failure, so it
+        // must not turn that earlier candidate into a billable refusal. The
+        // structured content-filter refusal remains eligible because the
+        // upstream error adapter validated its exact error envelope.
+        let final_http_refusal = status == UsageRecordStatus::Error
+            && error_type.as_deref() == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR)
+            && error_diagnostics
+                .status_code
+                .is_some_and(|status| matches!(status, 200 | 400 | 403))
+            && error_diagnostics.metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .pointer("/upstreamRequestRefusal/type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("content_filtered")
+                    && metadata.get("streamTransportError") != Some(&serde_json::Value::Bool(true))
+                    && metadata.get("terminalAlreadyForwarded")
+                        != Some(&serde_json::Value::Bool(true))
+            });
+        let current_refusal_usage = route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| {
+                fee.terminal_public_refusal().is_some()
+                    && (fee.finalized_charge().is_some()
+                        || (status == UsageRecordStatus::Success && final_content_refusal)
+                        || final_http_refusal)
+            })
+            .and_then(|fee| {
+                raw_usage
+                    .map(|raw| {
+                        let mut raw = external_usage_cache_snapshot(raw);
+                        // A start-only upstream snapshot has no final output
+                        // count. Keep the delivered estimate in that case.
+                        raw.output_tokens = raw
+                            .output_tokens
+                            .max(usage.map(|usage| usage.output_tokens).unwrap_or_default());
+                        raw
+                    })
+                    .or_else(|| fee.observed_upstream_usage())
+            });
         let input_tokens = request_input_tokens;
-        let standard_usage = external_standard_usage_for_status(
-            if billing.is_some() {
-                UsageRecordStatus::Success
-            } else {
-                status
-            },
-            request_input_tokens,
-            usage,
-        );
+        let standard_usage = current_refusal_usage
+            .map(external_usage_snapshot)
+            .unwrap_or_else(|| {
+                external_standard_usage_for_status(
+                    if billing.is_some() {
+                        UsageRecordStatus::Success
+                    } else {
+                        status
+                    },
+                    request_input_tokens,
+                    usage,
+                )
+            });
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
         let mut output_tokens = standard_usage.output_tokens;
@@ -11247,10 +11444,30 @@ impl ExternalPoolManager {
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
+        let mut original_cost_usd = billing
+            .as_ref()
+            .map(|billing| billing.raw_cost_usd)
+            .unwrap_or(0.0);
         let mut pricing_model = billing
             .as_ref()
             .and_then(|billing| billing.pricing_model.clone());
-        let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        let mut usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        if let Some(refusal_usage) = current_refusal_usage {
+            let model = billing
+                .as_ref()
+                .and_then(|billing| billing.pricing_model.clone())
+                .or_else(|| route.upstream_model.clone())
+                .unwrap_or_else(|| route.requested_model());
+            let estimate = route.pricing_catalog.estimate(&model, refusal_usage);
+            estimated_cost_usd = estimate.cost_usd;
+            pricing_available = estimate.available;
+            pricing_model = Some(estimate.model);
+            if billing.is_none() {
+                raw_usage = Some(external_usage_snapshot(refusal_usage));
+                original_cost_usd = estimated_cost_usd;
+                usage_source = UsageSource::UpstreamMetadata;
+            }
+        }
         let duration_ms = route.started_at.elapsed().as_millis() as u64;
         let external_outbound_model = attempts
             .iter()
@@ -11258,27 +11475,49 @@ impl ExternalPoolManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         let mut error_metadata = error_diagnostics.metadata;
+        let mut handling_fee_cost_applied = false;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
-            match fee.charge(
-                &route.pricing_catalog,
-                &route.requested_model(),
-                output_tokens,
-            ) {
-                Ok(Some(charge)) => {
-                    output_tokens = charge.billable_output_tokens;
-                    if let Some(price) = charge.output_cost_per_token {
-                        estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
-                        pricing_available = true;
-                        pricing_model = Some(charge.pricing_model.clone());
-                    }
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        charge.audit_json();
+            if fee.matched()
+                && (status == UsageRecordStatus::Success
+                    || final_http_refusal
+                    || fee.observed_upstream_usage().is_none())
+            {
+                fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
+            }
+            if fee.chargeable()
+                && ((status == UsageRecordStatus::Success && final_content_refusal)
+                    || final_http_refusal)
+                && (crate::anthropic::handling_fee::chargeable_http_status(
+                    error_diagnostics.status_code,
+                ) || final_http_refusal)
+                && let Ok(Some(charge)) = fee.charge(
+                    &route.pricing_catalog,
+                    &route.requested_model(),
+                    output_tokens,
+                )
+            {
+                output_tokens = charge.billable_output_tokens;
+                if let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
+                    handling_fee_cost_applied = true;
                 }
-                Err(error) => {
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        json!({"applied":false,"reason":error.to_string()});
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
+            }
+            if let Some(charge) = fee.finalized_charge() {
+                // The public response adapter may have finalized before this
+                // recorder runs. Consume its exact output decision and include
+                // the additive cost once even when this code did not finalize it.
+                output_tokens = charge.billable_output_tokens;
+                if !handling_fee_cost_applied && let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
                 }
-                Ok(None) => {}
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
             }
         }
         let defer_intermediate = status != UsageRecordStatus::Success
@@ -11293,7 +11532,7 @@ impl ExternalPoolManager {
                 .inference_attempt_budget
                 .snapshot()
                 .downstream_committed;
-        let record = UsageRecord {
+        let mut record = UsageRecord {
             id: route.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
             endpoint: route.endpoint.to_string(),
@@ -11312,7 +11551,7 @@ impl ExternalPoolManager {
             credential_label: None,
             status,
             usage_source,
-            raw_usage: billing.as_ref().map(|billing| billing.raw_usage),
+            raw_usage,
             total_input_tokens: input_tokens,
             compat_input_tokens,
             billable_input_tokens,
@@ -11328,10 +11567,7 @@ impl ExternalPoolManager {
             // unavailable raw price with the shaped/billable estimate: that
             // would make the generic "original cost" field silently change
             // meaning.
-            original_cost_usd: billing
-                .as_ref()
-                .map(|billing| billing.raw_cost_usd)
-                .unwrap_or(0.0),
+            original_cost_usd,
             kiro_metering_usage: 0.0,
             pricing_available,
             pricing_model,
@@ -11394,6 +11630,23 @@ impl ExternalPoolManager {
                 .inference_attempt_budget
                 .defer_usage(route.recorder.clone(), record);
         } else if route.inference_attempt_budget.claim_final_usage() {
+            if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+                fee.finalize_without_charge(
+                    if route.inference_attempt_budget.policy_interrupted()
+                        && status != UsageRecordStatus::Success
+                    {
+                        "policy_abort_unconfirmed_terminal"
+                    } else if status == UsageRecordStatus::Success {
+                        "success_without_billable_refusal"
+                    } else {
+                        "technical_or_non_billable_terminal"
+                    },
+                );
+                if let Some(assessment) = fee.assessment() {
+                    record.error_metadata.get_or_insert_with(|| json!({}))["handlingFeeAssessment"] =
+                        assessment;
+                }
+            }
             route.recorder.record(record);
         }
     }
@@ -11426,6 +11679,20 @@ fn external_standard_usage_for_status(
         cache_read_input_tokens: 0,
         cache_creation_5m_input_tokens: 0,
         cache_creation_1h_input_tokens: 0,
+    }
+}
+
+fn external_usage_cache_snapshot(
+    usage: ExternalPoolUsageSnapshot,
+) -> crate::anthropic::cache::CacheUsage {
+    crate::anthropic::cache::CacheUsage {
+        total_input_tokens: usage.total_input_tokens,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_5m_input_tokens: usage.cache_creation_5m_input_tokens,
+        cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
     }
 }
 
@@ -11509,6 +11776,30 @@ fn record_external_stream_end(
 }
 
 impl ExternalStreamUsageGuard {
+    fn publish_terminal_refusal_usage(&self) {
+        let Some(fee) = self
+            .route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| fee.terminal_public_refusal().is_some())
+        else {
+            return;
+        };
+        // The outer fee adapter may finish and drop this stream as soon as it
+        // sees the refusal. Publish this attempt's usage before yielding that
+        // frame, rather than waiting for the guard's final usage record. Reuse
+        // the recorder's snapshot so pool raw-source selection, cache TTLs and
+        // the start-only delivered-output fallback use the same charge base.
+        let Some(billing) = self.partial_billing() else {
+            return;
+        };
+        let mut usage = external_usage_cache_snapshot(billing.raw_usage);
+        usage.output_tokens = usage
+            .output_tokens
+            .max(billing.reported_usage.output_tokens);
+        fee.set_observed_upstream_usage(usage);
+    }
+
     async fn persist_content_policy_incident(&self) {
         let budget = &self.route.inference_attempt_budget;
         let Some(control) = budget.pool_control().filter(|control| {
@@ -11524,10 +11815,23 @@ impl ExternalStreamUsageGuard {
             .usage_capture
             .as_ref()
             .and_then(|capture| capture.lock().raw_upstream_error.clone());
-        if let Err(error)=protection.record(&self.route.request_id,None,"external_upstream_refusal",json!({
-            "riskError":control.risk,"poolScreening":budget.pool_screening().and_then(|p|p.metadata()),
-            "externalPoolId":self.pool.id,"externalPoolName":self.pool.name,"rawUpstreamError":raw,
-        }),budget.pool_screening().is_some_and(|p|p.upstream_hold_requested())).await {
+        if let Err(error) = protection
+            .record(
+                &self.route.request_id,
+                None,
+                "external_upstream_refusal",
+                budget.external_policy_incident(
+                    self.pool.id,
+                    &self.pool.name,
+                    &control.risk,
+                    raw.as_ref(),
+                ),
+                budget
+                    .pool_screening()
+                    .is_some_and(|p| p.upstream_hold_requested()),
+            )
+            .await
+        {
             tracing::error!(%error,request_id=%self.route.request_id,"external stream content incident persistence failed");
         }
     }
@@ -11740,10 +12044,11 @@ impl ExternalStreamUsageGuard {
             self.completed = true;
             return;
         }
-        let downstream_stop_reason = self
+        let delivery = self
             .usage_capture
             .as_ref()
-            .and_then(|capture| capture.lock().downstream_stop_reason.clone());
+            .map(|capture| ExternalDeliverySummary::from_capture(&capture.lock()))
+            .unwrap_or_default();
         let billing = self
             .usage_capture
             .as_ref()
@@ -11807,12 +12112,7 @@ impl ExternalStreamUsageGuard {
             &self.pool,
             self.attempts.clone(),
             billing,
-            (
-                downstream_stop_reason,
-                self.usage_capture
-                    .as_ref()
-                    .is_some_and(|capture| !capture.lock().delivery.has_answer()),
-            ),
+            delivery,
         );
         self.completed = true;
     }
@@ -12257,11 +12557,6 @@ impl Drop for ExternalStreamUsageGuard {
             let request = self.route.request_id.clone();
             let pool_id = self.pool.id;
             let pool_name = self.pool.name.clone();
-            let policy = self
-                .route
-                .inference_attempt_budget
-                .pool_screening()
-                .and_then(|p| p.metadata());
             let hold = self
                 .route
                 .inference_attempt_budget
@@ -12271,10 +12566,16 @@ impl Drop for ExternalStreamUsageGuard {
                 .usage_capture
                 .as_ref()
                 .and_then(|capture| capture.lock().raw_upstream_error.clone());
+            let evidence = self
+                .route
+                .inference_attempt_budget
+                .external_policy_incident(pool_id, &pool_name, &control.risk, raw.as_ref());
             crate::kiro::token_manager::storage_task::spawn_best_effort_storage_task(
                 "external stream content incident cancellation",
                 async move {
-                    protection.record(&request,None,"external_upstream_refusal",json!({"riskError":control.risk,"poolScreening":policy,"externalPoolId":pool_id,"externalPoolName":pool_name,"rawUpstreamError":raw}),hold).await?;
+                    protection
+                        .record(&request, None, "external_upstream_refusal", evidence, hold)
+                        .await?;
                     Ok(())
                 },
             );
@@ -13350,6 +13651,7 @@ where
                 if let Some(error) = external_authoritative_refusal_before_output(
                     &event,
                     route,
+                    pool,
                     outbound_model.clone(),
                 ) {
                     return Err(error);
@@ -13460,6 +13762,12 @@ where
                         ));
                     }
                     None => {
+                        route.inference_attempt_budget.record_empty_response(
+                            crate::anthropic::pool_screening::PoolSide::External,
+                            None,
+                            "stream_pre_output_eof",
+                            Some((pool.id, &pool.name)),
+                        );
                         tracing::warn!(
                             request_id = %route.request_id,
                             error_id = %route.error_id,
@@ -15683,6 +15991,7 @@ fn process_non_stream_response_usage_inner(
     };
     usage_capture.upstream_usage.observe_response(&value);
     usage_capture.downstream_stop_reason = external_stop_reason_from_value(&value);
+    usage_capture.review_reason = external_review_reason(&value);
     usage_capture.upstream_response_model = response_model::body_declared_model(&value);
     let sanitization = sanitize_response_content(&mut value, known_tool_names);
     let sanitized = sanitization.blocks > 0;
@@ -17633,7 +17942,7 @@ fn maybe_mask_external_stream_error_event(
         };
         if external_stream_payload_is_error(explicit_error_event, &value) {
             if let Some(budget) = mask.inference_budget.as_ref() {
-                observe_external_policy_fee(budget, &value);
+                observe_external_policy_fee(budget, &value, mask.pool_id, &mask.pool_name);
             }
             authoritative_refusal = ExternalAuthoritativeRefusal::from_upstream_error_json(&value);
             has_error_payload = true;

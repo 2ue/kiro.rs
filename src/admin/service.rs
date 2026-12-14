@@ -39,15 +39,17 @@ use super::types::{
     ProxyResourceImportEntry, ProxyResourceResponse, ProxyResourceTestRequest,
     ProxyResourceTestResponse, ProxyResourcesResponse, RefreshCredentialInfoRequest,
     RequestApiKeyItem, RequestKeyUsageLimitItem, RequestKeyUsageLimitsResponse,
-    RuntimeConfigResponse, SetCredentialConcurrencyRequest, SetCredentialOverageRequest,
-    SetCredentialProxyRequest, SetCredentialRateLimitAutoDisableRequest,
-    SetCredentialRegionsRequest, SetCredentialRoutePolicyRequest, SetCredentialRpmRequest,
-    SetLoadBalancingModeRequest, SetSubscriptionModelListRequest, SetSupportedModelsRequest,
-    SetWarmupRequest, SubscriptionModelListItem, SubscriptionModelListsResponse,
-    SupportedModelsResponse, SyncProfileArnRequest, SyncSubscriptionModelListRequest,
-    TestCredentialRequest, TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse,
-    UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
-    UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelRequest,
+    RuntimeConfigResponse, ScoreProfileApplyResponse, ScoreProfileBackup, ScoreProfileResponse,
+    ScoreProfileRestoreResponse, ScoreProfileRow, SetCredentialConcurrencyRequest,
+    SetCredentialOverageRequest, SetCredentialProxyRequest,
+    SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
+    SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetLoadBalancingModeRequest,
+    SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
+    SubscriptionModelListItem, SubscriptionModelListsResponse, SupportedModelsResponse,
+    SyncProfileArnRequest, SyncSubscriptionModelListRequest, TestCredentialRequest,
+    TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse, UpdateAdminApiKeyRequest,
+    UpdateCredentialAuthRequest, UpdateProxyResourceRequest, UpdateRequestApiKeyRequest,
+    UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest, UpsertManualModelRequest,
     UsageCleanupJobStatus, UsageCleanupMode, UsageCleanupPreviewResponse, UsageCleanupRequest,
     UsageCleanupResumeRequest, UsageCleanupStatusResponse, UsageDashboardAccountItem,
     UsageDashboardAccountsResponse,
@@ -317,6 +319,7 @@ pub struct CredentialListQuery {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -700,6 +703,9 @@ fn request_api_key_items(
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| format!("请求 Key {}", index + 1)),
                 enabled: policy.map(|policy| policy.enabled).unwrap_or(true),
+                trusted_internal_probe: policy
+                    .map(|policy| policy.trusted_internal_probe)
+                    .unwrap_or(false),
                 request_admission: policy.and_then(|policy| policy.request_admission),
                 usage_limits: policy
                     .map(|policy| policy.usage_limits.clone())
@@ -871,9 +877,156 @@ impl Default for UsageCleanupRuntime {
 }
 
 impl AdminService {
+    /// Per target model of the forced mapping (or the given comma-separated models): whether the
+    /// upstream catalog serves it, and how many enabled accounts may take it.
+    /// Built-in knowledge entries and, for `text`, the facts a user message would get.
+    pub fn forced_model_knowledge(&self, text: Option<&str>) -> serde_json::Value {
+        let configured = self
+            .token_manager
+            .runtime_config()
+            .forced_model_mapping
+            .clone()
+            .normalized()
+            .knowledge;
+        let preview = text.map(|text| {
+            let (facts, block) =
+                crate::anthropic::forced_model::preview_knowledge(text, &configured);
+            serde_json::json!({"text": text, "facts": facts, "block": block})
+        });
+        serde_json::json!({
+        "builtin": crate::anthropic::forced_model::builtin_knowledge_entries(),
+        "configuredCount": configured.len(),
+        "preview": preview,
+           })
+    }
+
+    pub fn forced_model_targets(&self, models: Option<&str>) -> serde_json::Value {
+        let runtime_config = self.token_manager.runtime_config();
+        let targets: Vec<String> = match models {
+            Some(list) => list
+                .split(',')
+                .map(|model| model.trim().to_ascii_lowercase())
+                .filter(|model| !model.is_empty())
+                .collect(),
+            None => runtime_config
+                .forced_model_mapping
+                .clone()
+                .normalized()
+                .targets(),
+        };
+        let items: Vec<serde_json::Value> = targets
+            .iter()
+            .map(|target| {
+                let resolution = self.model_capabilities.resolve_model_with_mapping(
+                    target,
+                    runtime_config.model_resolution_mode,
+                    &runtime_config.model_mapping,
+                );
+                let upstream = resolution.upstream_model.clone();
+                let in_catalog = upstream
+                    .as_deref()
+                    .is_some_and(|model| self.model_capabilities.contains_model(model));
+                let accounts = upstream
+                    .as_deref()
+                    .map(|model| self.token_manager.enabled_credentials_serving_model(model))
+                    .unwrap_or(0);
+                serde_json::json!({
+                    "model": target,
+                    "upstreamModel": upstream,
+                    "inCatalog": in_catalog,
+                    "enabledAccounts": accounts,
+                })
+            })
+            .collect();
+        serde_json::json!({ "targets": items })
+    }
+
+    /// Every forced mapping target must resolve to a model the upstream catalog serves. A catalog
+    /// that has not been synced from an account yet (empty, or only the built-in seed) cannot be
+    /// checked and is accepted.
+    fn validate_forced_model_targets(
+        &self,
+        config: &crate::model::forced_model_mapping::ForcedModelMappingConfig,
+    ) -> Result<(), AdminServiceError> {
+        for model in &config.listed_models {
+            if model.len() > 200
+                || !model
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-[]".contains(&b))
+                || crate::anthropic::forced_model::display_spec_for(model).is_none()
+            {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "强制模型收敛的对外模型名称无法解析: {model}"
+                )));
+            }
+        }
+        let status = self.model_capabilities.status();
+        let synced = status.models.iter().any(|item| {
+            item.source.as_deref() != Some(crate::anthropic::model_capabilities::SEED_SOURCE)
+        });
+        if !config.any_route_enabled() || !synced {
+            return Ok(());
+        }
+        let runtime_config = self.token_manager.runtime_config();
+        for target in config.targets() {
+            let resolution = self.model_capabilities.resolve_model_with_mapping(
+                &target,
+                runtime_config.model_resolution_mode,
+                &runtime_config.model_mapping,
+            );
+            let served = resolution
+                .upstream_model
+                .as_deref()
+                .is_some_and(|model| self.model_capabilities.contains_model(model));
+            if !served {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "强制模型收敛的目标模型在上游模型目录中不存在: {target}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
+    pub(super) fn change_screening_rule(
+        &self,
+        incident_id: &str,
+        change: super::screening_handlers::RuleChange,
+    ) -> Result<String, AdminServiceError> {
+        let action = change.action();
+        let mut rule_id = String::new();
+        let mut validation_error = None;
+        self.token_manager
+            .try_update_runtime_config(|config| {
+                rule_id = change
+                    .apply(&mut config.request_screening)
+                    .and_then(|id| {
+                        config
+                            .request_screening
+                            .validate()
+                            .map_err(anyhow::Error::msg)?;
+                        Ok(id)
+                    })
+                    .inspect_err(|error| validation_error = Some(error.to_string()))?;
+                Ok(())
+            })
+            .map_err(|_| match validation_error {
+                Some(msg) => AdminServiceError::Conflict(msg),
+                None => AdminServiceError::InternalError("规则保存失败，配置未生效".into()),
+            })?;
+        self.audit(
+            "change_screening_rule",
+            "request_screening",
+            Some(rule_id.clone()),
+            true,
+            None,
+            json!({"incidentId":incident_id,"action":action}),
+        );
+        Ok(rule_id)
+    }
+
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,
@@ -1255,6 +1408,7 @@ impl AdminService {
             enabled: req.enabled.unwrap_or(true),
             request_admission: Some(admission),
             usage_limits,
+            trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
         });
         self.persist_request_api_keys(
             keys,
@@ -1333,10 +1487,14 @@ impl AdminService {
             if let Some(usage_limits) = req.usage_limits.clone() {
                 policy.usage_limits = usage_limits;
             }
+            if let Some(trusted_internal_probe) = req.trusted_internal_probe {
+                policy.trusted_internal_probe = trusted_internal_probe;
+            }
         } else if req.name.is_some()
             || req.enabled.is_some()
             || req.request_admission.is_some()
             || req.usage_limits.is_some()
+            || req.trusted_internal_probe.is_some()
         {
             policies.push(RequestApiKeyPolicy {
                 api_key: next_key.clone(),
@@ -1344,6 +1502,7 @@ impl AdminService {
                 enabled: req.enabled.unwrap_or(true),
                 request_admission: req.request_admission,
                 usage_limits: req.usage_limits.clone().unwrap_or_default(),
+                trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
             });
         }
         self.persist_request_api_keys(
@@ -2019,6 +2178,7 @@ impl AdminService {
             verified_model_catalog: None,
             verified_model_catalog_expires_at_ms: None,
             model_filter_mode: req.model_filter_mode,
+            forced_target_model: req.forced_target_model,
             proxy_url: req.proxy_url,
             proxy_username: req.proxy_username,
             proxy_password: req.proxy_password,
@@ -2263,6 +2423,8 @@ impl AdminService {
                     segment,
                     "apiKey"
                         | "apiKeys"
+                        | "aliyunAccessKeyId"
+                        | "aliyunAccessKeySecret"
                         | "adminApiKey"
                         | "countTokensApiKey"
                         | "accessToken"
@@ -3746,7 +3908,7 @@ impl AdminService {
         &self,
         req: AddCredentialRequest,
     ) -> Result<AddCredentialResponse, AdminServiceError> {
-        let auto_discover_supported_models = req.auto_discover_supported_models.unwrap_or(true);
+        let auto_discover_supported_models = single_add_auto_discover_supported_models(&req);
         self.add_credential_with_model_discovery(req, auto_discover_supported_models)
             .await
     }
@@ -4081,45 +4243,38 @@ impl AdminService {
         let warmup_remaining = req.warmup_remaining;
         let enable_overage_after_import = req.enable_overage_after_import.unwrap_or(false);
         let disabled = req.disabled.unwrap_or(false);
-        let mut new_cred = self.credential_from_request(req, disabled)?;
+        let new_cred = self.credential_from_request(req, disabled)?;
         self.reject_duplicate_credential_before_auxiliary_calls(&new_cred)?;
         let _in_flight = self.claim_credential_import(&new_cred)?;
-        let mut api_key_supported_models_autodiscovered = false;
-
-        if auto_discover_supported_models
-            && new_cred.is_api_key_credential()
-            && new_cred.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
-            && new_cred.supported_models.is_empty()
-        {
-            match self
-                .discover_supported_models_for_external_credential(new_cred.clone())
-                .await
-            {
-                Ok(supported_models) if !supported_models.is_empty() => {
-                    tracing::info!(
-                        supported_models_count = supported_models.len(),
-                        "API Key 凭据已自动发现支持模型"
-                    );
-                    new_cred.supported_models = supported_models;
-                    api_key_supported_models_autodiscovered = true;
-                }
-                Ok(_) => {
-                    tracing::warn!("API Key 凭据自动发现支持模型返回空列表，继续使用原始白名单");
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "API Key 凭据自动发现支持模型失败，继续使用原始白名单: {}",
-                        err
-                    );
-                }
-            }
-        }
-        let new_cred_is_api_key = new_cred.is_api_key_credential();
-        let new_cred_supported_models_count = new_cred.supported_models.len();
-
+        let mut warning = None;
         let credential_id = self
             .token_manager
-            .add_credential(new_cred)
+            .add_credential_with_setup(new_cred, |validated| async {
+                if !should_discover_import_models(&validated, auto_discover_supported_models) {
+                    return None;
+                }
+                let result = self
+                    .kiro_provider
+                    .list_available_models_before_insert(validated)
+                    .await;
+                let failure = match result {
+                    Ok(models) => {
+                        let models = Self::normalize_discovered_supported_models(
+                            models.into_iter().map(|model| model.model_id).collect(),
+                        );
+                        if !models.is_empty() {
+                            return Some(models);
+                        }
+                        "上游返回的模型目录为空"
+                    }
+                    Err(_) => "查询上游模型目录失败",
+                };
+                tracing::warn!(reason = failure, "导入账号未能自动发现模型");
+                warning = Some(format!(
+                    "{failure}，未写入账号准入模型，将沿用现有订阅等级限制。请手动同步支持模型"
+                ));
+                None
+            })
             .await
             .map_err(|e| self.classify_add_error(e))?;
         if let Some(warmup_remaining) = warmup_remaining {
@@ -4128,20 +4283,6 @@ impl AdminService {
                 .map_err(|e| self.classify_error(e, credential_id))?;
         }
 
-        let mut warning = None;
-        if api_key_supported_models_autodiscovered {
-            tracing::info!(
-                credential_id = credential_id,
-                supported_models_count = new_cred_supported_models_count,
-                "API Key 凭据支持模型已自动写入"
-            );
-        } else if auto_discover_supported_models
-            && new_cred_is_api_key
-            && new_cred_supported_models_count == 0
-        {
-            warning =
-                Some("API Key 凭据未自动发现支持模型，请在保存后手动同步支持模型".to_string());
-        }
         if enable_overage_after_import {
             if let Err(err) = self
                 .set_credential_overage(
@@ -5024,6 +5165,7 @@ impl AdminService {
             && req.proxy.is_none()
             && req.proxy_resource_ids.is_empty()
             && req.model_filter.is_none()
+            && req.forced_target_model.is_none()
         {
             return Err(AdminServiceError::InvalidCredential(
                 "没有选择任何要修改的账号字段".to_string(),
@@ -5090,6 +5232,18 @@ impl AdminService {
                     filter.supported_models.clone(),
                 ) {
                     Ok(_) => model_filter_changed = true,
+                    Err(err) => error = Some(err.to_string()),
+                }
+            }
+
+            if error.is_none()
+                && let Some(target) = &req.forced_target_model
+            {
+                match self
+                    .token_manager
+                    .set_forced_target_model_deferred(id, target.target.clone())
+                {
+                    Ok(()) => model_filter_changed = true,
                     Err(err) => error = Some(err.to_string()),
                 }
             }
@@ -5241,6 +5395,7 @@ impl AdminService {
                 "concurrency": concurrency.is_some(),
                 "rpm": rpm.is_some(),
                 "modelFilter": model_filter.is_some(),
+                "forcedTargetModel": req.forced_target_model.as_ref().map(|value| &value.target),
                 "rateLimitAutoDisable": rate_limit_auto_disable.is_some(),
                 "proxy": proxy.is_some() || !rotation.is_empty(),
                 "proxyRotation": rotation,
@@ -6085,11 +6240,18 @@ impl AdminService {
 
     /// 获取模型价格同步状态。
     pub fn get_model_pricing(&self) -> PricingStatus {
-        self.pricing_catalog.status()
+        self.pricing_catalog.status_for_models(
+            self.model_capabilities
+                .status()
+                .models
+                .into_iter()
+                .map(|item| item.model),
+        )
     }
 
     /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
     pub async fn sync_model_pricing(&self) -> PricingStatus {
+        let _pricing_guard = self.pricing_catalog.mutation_guard().await;
         let mut status = self.pricing_catalog.sync().await;
         if let Err(err) = self.postgres_store.save_pricing_status(&status).await {
             tracing::warn!("保存手动同步后的模型价格到 PgSQL 失败: {}", err);
@@ -6140,6 +6302,41 @@ impl AdminService {
 
     pub fn get_model_capabilities(&self) -> ModelCapabilitiesStatus {
         self.model_capabilities.status()
+    }
+
+    /// 返回强制映射配置使用的官方 Claude 目录、Kiro 同步目录和手动目录。
+    pub fn forced_model_catalog(&self) -> serde_json::Value {
+        let official = crate::anthropic::forced_model::display_model_listing()
+            .into_iter()
+            .map(|model| {
+                serde_json::json!({
+                    "model": model.id,
+                    "displayName": model.display_name,
+                    "maxInputTokens": model.max_input_tokens,
+                    "maxOutputTokens": model.max_tokens,
+                    "source": "claude-official",
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut kiro = Vec::new();
+        let mut custom = Vec::new();
+        for item in self.model_capabilities.status().models {
+            let value = serde_json::to_value(&item).unwrap_or_else(|_| {
+                serde_json::json!({
+                    "model": item.model.clone(),
+                })
+            });
+            if item.source.as_deref() == Some(crate::anthropic::model_capabilities::MANUAL_SOURCE) {
+                custom.push(value);
+            } else {
+                kiro.push(value);
+            }
+        }
+        serde_json::json!({
+            "official": official,
+            "kiro": kiro,
+            "custom": custom,
+        })
     }
 
     /// 手动同步 Kiro 模型能力。失败不影响调度，只体现在返回状态的 last_error。
@@ -6250,11 +6447,12 @@ impl AdminService {
         status
     }
 
-    /// 添加或更新手动模型补充。手动项参与模型解析和可选计价；后续上游同步同名模型会覆盖手动来源。
+    /// 添加或更新手动模型补充。手动项参与模型解析和可选计价。
     pub async fn upsert_manual_model(
         &self,
         req: UpsertManualModelRequest,
     ) -> Result<ManualModelResponse, AdminServiceError> {
+        let _pricing_guard = self.pricing_catalog.mutation_guard().await;
         let item = manual_model_item_from_request(req.clone())?;
         let clear_pricing = req.clear_pricing;
         let pricing = req
@@ -6305,6 +6503,7 @@ impl AdminService {
         &self,
         model: String,
     ) -> Result<ManualModelResponse, AdminServiceError> {
+        let _pricing_guard = self.pricing_catalog.mutation_guard().await;
         let model = normalize_model_id(&model);
         validate_manual_model_id(&model)?;
         let removed = self
@@ -6314,14 +6513,14 @@ impl AdminService {
             .map_err(|err| {
                 AdminServiceError::InternalError(format!("删除手动模型失败: {}", err))
             })?;
-        self.model_capabilities.delete_manual_model(&model);
-        self.pricing_catalog.delete_manual_price(&model);
         if !removed {
             return Err(AdminServiceError::InvalidCredential(format!(
                 "手动模型不存在或该模型不是手动添加: {}",
                 model
             )));
         }
+        self.model_capabilities.delete_manual_model(&model);
+        self.pricing_catalog.delete_manual_price(&model);
         self.audit(
             "delete_manual_model",
             "model_capabilities",
@@ -6331,6 +6530,71 @@ impl AdminService {
             json!({ "model": model, "source": MANUAL_SOURCE }),
         );
         Ok(ManualModelResponse::new(model, "手动模型已删除"))
+    }
+
+    pub async fn upsert_manual_model_price(
+        &self,
+        req: UpsertManualModelPriceRequest,
+    ) -> Result<ManualModelResponse, AdminServiceError> {
+        let _pricing_guard = self.pricing_catalog.mutation_guard().await;
+        let model = normalize_model_id(&req.model);
+        validate_manual_model_id(&model)?;
+        let pricing = req.pricing.to_pricing().ok_or_else(|| {
+            AdminServiceError::InvalidCredential("模型价格必须是有效的非负数字".to_string())
+        })?;
+        if !pricing.is_usable() {
+            return Err(AdminServiceError::InvalidCredential(
+                "输入价和输出价不能同时为 0".to_string(),
+            ));
+        }
+        self.postgres_store
+            .save_manual_model_pricing(&model, pricing)
+            .await
+            .map_err(|err| {
+                AdminServiceError::InternalError(format!("保存模型价格失败: {}", err))
+            })?;
+        self.pricing_catalog.upsert_manual_price(&model, pricing);
+        self.audit(
+            "upsert_manual_model_price",
+            "model_pricing",
+            Some(model.clone()),
+            true,
+            None,
+            json!({ "model": model, "source": crate::anthropic::pricing::MANUAL_PRICING_SOURCE }),
+        );
+        Ok(ManualModelResponse::new(model, "模型价格已保存"))
+    }
+
+    pub async fn delete_manual_model_price(
+        &self,
+        model: String,
+    ) -> Result<ManualModelResponse, AdminServiceError> {
+        let _pricing_guard = self.pricing_catalog.mutation_guard().await;
+        let model = normalize_model_id(&model);
+        validate_manual_model_id(&model)?;
+        let removed = self
+            .postgres_store
+            .delete_manual_model_pricing(&model)
+            .await
+            .map_err(|err| {
+                AdminServiceError::InternalError(format!("删除模型价格失败: {}", err))
+            })?;
+        self.pricing_catalog.delete_manual_price(&model);
+        if !removed {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "手动价格不存在或该模型不是手动价格: {}",
+                model
+            )));
+        }
+        self.audit(
+            "delete_manual_model_price",
+            "model_pricing",
+            Some(model.clone()),
+            true,
+            None,
+            json!({ "model": model, "source": crate::anthropic::pricing::MANUAL_PRICING_SOURCE }),
+        );
+        Ok(ManualModelResponse::new(model, "模型价格已删除"))
     }
 
     /// 订阅等级模型列表：每个已知等级一行，附带该等级的账号数。
@@ -7393,10 +7657,11 @@ impl AdminService {
             kiro_agent_mode_strategy: config.kiro_agent_mode_strategy,
             model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
+            forced_model_mapping: config.forced_model_mapping.clone().normalized(),
             extract_thinking: config.extract_thinking,
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
-            request_screening: config.request_screening.clone(),
+            request_screening: config.request_screening.response_view(),
             thinking_policy: config.thinking_policy.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings,
             audit_log_retention_enabled: config.audit_log_retention_enabled,
@@ -7437,6 +7702,127 @@ impl AdminService {
     }
 
     /// 更新运行时全局配置，并写入 PgSQL。
+    /// 满分配置备份的 id 前缀；和 `default` 那行同表存放，靠前缀区分。
+    const SCORE_BACKUP_PREFIX: &'static str = "score-profile-backup-";
+
+    /// 当前配置与满分配置的逐项差异，附带已有备份清单。
+    pub async fn score_profile(&self) -> Result<ScoreProfileResponse, AdminServiceError> {
+        let config = self.token_manager.runtime_config();
+        Ok(ScoreProfileResponse {
+            rows: super::score_profile::diff(&config)
+                .into_iter()
+                .map(|row| ScoreProfileRow {
+                    path: row.path,
+                    current: row.current,
+                    target: row.target,
+                    why: row.why,
+                    changed: row.changed,
+                })
+                .collect(),
+            pending: super::score_profile::diff(&config)
+                .iter()
+                .filter(|row| row.changed)
+                .count(),
+            backups: self.score_profile_backups().await?,
+        })
+    }
+
+    pub async fn score_profile_backups(
+        &self,
+    ) -> Result<Vec<ScoreProfileBackup>, AdminServiceError> {
+        let rows = self
+            .postgres_store
+            .list_runtime_config_backups(Self::SCORE_BACKUP_PREFIX)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, label, created_at)| ScoreProfileBackup {
+                id,
+                label,
+                created_at: created_at.to_rfc3339(),
+            })
+            .collect())
+    }
+
+    /// 先把当前配置存成备份，再写入满分配置。
+    pub async fn apply_score_profile(
+        &self,
+        label: Option<String>,
+    ) -> Result<ScoreProfileApplyResponse, AdminServiceError> {
+        let current = self.token_manager.runtime_config();
+        let label = label
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "满分配置应用前 {}",
+                    chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                )
+            });
+        let backup_id = format!(
+            "{}{}",
+            Self::SCORE_BACKUP_PREFIX,
+            chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ")
+        );
+        self.postgres_store
+            .save_runtime_config_backup(&backup_id, &label, &current)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+
+        let mut updated = current.clone();
+        let applied = super::score_profile::apply(&mut updated);
+        self.token_manager
+            .update_runtime_config(move |config| *config = updated)
+            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+
+        let after = self.token_manager.runtime_config();
+        Ok(ScoreProfileApplyResponse {
+            applied,
+            backup_id,
+            backup_label: label,
+            rows: super::score_profile::diff(&after)
+                .into_iter()
+                .map(|row| ScoreProfileRow {
+                    path: row.path,
+                    current: row.current,
+                    target: row.target,
+                    why: row.why,
+                    changed: row.changed,
+                })
+                .collect(),
+        })
+    }
+
+    /// 从一份备份恢复整份运行时配置。
+    pub async fn restore_score_profile(
+        &self,
+        id: &str,
+    ) -> Result<ScoreProfileRestoreResponse, AdminServiceError> {
+        if !id.starts_with(Self::SCORE_BACKUP_PREFIX) {
+            return Err(AdminServiceError::InvalidCredential(
+                "只能恢复满分配置自动留下的备份".to_string(),
+            ));
+        }
+        let loaded = self
+            .postgres_store
+            .load_runtime_config_backup(id)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+        let Some((config, label)) = loaded else {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "找不到备份 {id}"
+            )));
+        };
+        self.token_manager
+            .update_runtime_config(move |current| *current = config)
+            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+        Ok(ScoreProfileRestoreResponse {
+            restored_from: id.to_string(),
+            restored_label: label,
+        })
+    }
+
     pub fn update_runtime_config(
         &self,
         req: UpdateRuntimeConfigRequest,
@@ -7866,6 +8252,12 @@ impl AdminService {
             .clone()
             .unwrap_or_else(|| current_config.model_mapping.clone())
             .normalized();
+        let forced_model_mapping = req
+            .forced_model_mapping
+            .clone()
+            .unwrap_or_else(|| current_config.forced_model_mapping.clone())
+            .normalized();
+        self.validate_forced_model_targets(&forced_model_mapping)?;
         let thinking_policy = req
             .thinking_policy
             .clone()
@@ -8401,6 +8793,7 @@ impl AdminService {
                 config.kiro_agent_mode_strategy = kiro_agent_mode_strategy;
                 config.model_resolution_mode = model_resolution_mode;
                 config.model_mapping = model_mapping;
+                config.forced_model_mapping = forced_model_mapping;
                 config.extract_thinking = extract_thinking;
                 config.force_hide_thinking = force_hide_thinking;
                 config.reasoning_extraction_guard = reasoning_extraction_guard;
@@ -9620,6 +10013,9 @@ fn apply_batch_import_defaults(
             credential.model_filter_mode = defaults.model_filter_mode.unwrap_or_default();
         }
     }
+    if credential.forced_target_model.is_none() {
+        credential.forced_target_model = defaults.forced_target_model.clone();
+    }
     if credential.tags.is_empty() {
         credential.tags = defaults.tags.clone();
     }
@@ -9674,6 +10070,17 @@ fn resolve_add_credential_auth_method(req: &AddCredentialRequest) -> String {
     .map(|kind| kind.as_str())
     .unwrap_or("social")
     .to_string()
+}
+
+fn single_add_auto_discover_supported_models(req: &AddCredentialRequest) -> bool {
+    req.auto_discover_supported_models
+        .unwrap_or_else(|| resolve_add_credential_auth_method(req) == "api_key")
+}
+
+fn should_discover_import_models(credential: &KiroCredentials, enabled: bool) -> bool {
+    enabled
+        && credential.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
+        && credential.supported_models.is_empty()
 }
 
 fn is_duplicate_credential_error(err: &AdminServiceError) -> bool {
@@ -9812,6 +10219,7 @@ fn credential_status_item_from_snapshot(
         last_used_at: entry.last_used_at,
         supported_models: entry.supported_models,
         model_filter_mode: entry.model_filter_mode,
+        forced_target_model: entry.forced_target_model,
         has_proxy: entry.has_proxy,
         proxy_url: entry.proxy_url,
         proxy_username: entry.proxy_username,
@@ -9892,6 +10300,7 @@ fn credential_list_item_from_base(
         tags: credential.tags,
         supported_models: credential.supported_models,
         model_filter_mode: credential.model_filter_mode,
+        forced_target_model: credential.forced_target_model,
         has_proxy: credential.has_proxy,
         proxy_url: credential.proxy_url,
         proxy_username: credential.proxy_username,
@@ -9961,6 +10370,7 @@ fn credential_runtime_item_from_snapshot(
         scheduler_score: credential.scheduler_score,
         supported_models: credential.supported_models,
         model_filter_mode: credential.model_filter_mode,
+        forced_target_model: credential.forced_target_model,
     }
 }
 
@@ -10264,6 +10674,16 @@ fn credential_matches_query(
         }
     }
 
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
+    }
+
     if let Some(account) = query.account.as_deref() {
         let account = account.trim().to_lowercase();
         if !account.is_empty()
@@ -10444,6 +10864,16 @@ fn credential_base_matches_query(
         if credential.id != credential_id {
             return false;
         }
+    }
+
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
     }
 
     if let Some(account) = query.account.as_deref() {
@@ -10660,6 +11090,46 @@ fn subscription_search_terms(title: Option<&str>) -> Vec<String> {
     vec![title.to_string(), key, label.to_string()]
 }
 
+fn disabled_reason_search_label(reason: &str) -> &'static str {
+    match reason {
+        "Manual" => "手动禁用",
+        "TooManyFailures" => "连续失败禁用",
+        "TooManyRefreshFailures" => "刷新失败禁用",
+        "QuotaExceeded" => "额度用尽",
+        "InvalidRefreshToken" => "Token 失效",
+        "InvalidConfig" => "配置无效",
+        "TemporarilySuspended" => "账号暂停",
+        "AccountSuspended" => "账号封禁",
+        "AccountLocked" => "账号锁定",
+        "NoClaudeModels" => "无可用 Claude 模型",
+        "SelectedModelRefusal" => "selected-model 拒答",
+        "ModelAccessRestricted" => "上游模型访问受限",
+        _ => "",
+    }
+}
+
+fn credential_system_tag_search_label(tag: &str) -> &'static str {
+    match tag {
+        "上游模型访问受限" => "模型权限受限",
+        "上游selected-model拒答" => "selected-model 拒答",
+        _ => "",
+    }
+}
+
+fn credential_tag_search_terms(tags: &[String]) -> String {
+    tags.iter()
+        .flat_map(|tag| {
+            let label = credential_system_tag_search_label(tag);
+            if label.is_empty() {
+                vec![tag.as_str()]
+            } else {
+                vec![tag.as_str(), label]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn credential_search_text(credential: &CredentialStatusItem) -> String {
     [
         Some(credential.id.to_string()),
@@ -10679,6 +11149,15 @@ fn credential_search_text(credential: &CredentialStatusItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         credential.cooldown_reason.clone(),
         credential.last_error_kind.clone(),
         credential.last_error_reason.clone(),
@@ -10727,6 +11206,15 @@ fn credential_base_search_text(credential: &CredentialListItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         Some(credential.endpoint.clone()),
         credential.auth_method.clone(),
         credential.provider.clone(),
@@ -11803,6 +12291,10 @@ fn export_filter_audit_detail(filter: &CredentialListQuery) -> serde_json::Value
     put("rpm", filter.rpm.map(Into::into));
     put("concurrency", filter.concurrency.map(Into::into));
     put("status", filter.status.clone().map(Into::into));
+    put(
+        "disabledReason",
+        filter.disabled_reason.clone().map(Into::into),
+    );
     put("enabled", filter.enabled.map(Into::into));
     put(
         "runtimeStatus",
@@ -11855,6 +12347,7 @@ const ACCOUNT_ERROR_DISABLE_REASONS: &[&str] = &[
     "AccountSuspended",
     "AccountLocked",
     "NoClaudeModels",
+    "ModelAccessRestricted",
 ];
 
 fn route_scenario_disabled_reason_is_unusable(reason: &str) -> bool {
@@ -12013,6 +12506,8 @@ fn credential_filter_facets(
     enable_query.status = None;
     let mut health_query = query.clone();
     health_query.status = None;
+    let mut reason_query = query.clone();
+    reason_query.disabled_reason = None;
     let mut response = super::types::CredentialFacetsResponse::default();
     for credential in credentials {
         if credential_matches_query(credential, &enable_query) {
@@ -12031,6 +12526,17 @@ fn credential_filter_facets(
                 "account_error" => response.account_error += 1,
                 _ => response.unknown += 1,
             }
+        }
+        if credential_matches_query(credential, &reason_query)
+            && let Some(reason) = credential
+                .disabled_reason
+                .as_deref()
+                .filter(|reason| !reason.is_empty())
+        {
+            *response
+                .disabled_reason_counts
+                .entry(reason.to_string())
+                .or_default() += 1;
         }
     }
     response.health_by_id = credentials
@@ -12403,12 +12909,23 @@ impl AdminService {
         ids: &[u64],
     ) -> HashMap<u64, Vec<CredentialCooldown>> {
         let snapshot = self.token_manager.runtime_snapshot_for_ids(ids);
+        // With a forced model mapping the cooldown model is the serving model, which the public
+        // view must not reveal; the cooldown still shows, without its model.
+        let hide_model = self.token_manager.forced_model_mapping_enabled();
         snapshot
             .entries
             .into_iter()
             .map(|entry| credential_runtime_item_from_snapshot(entry, snapshot.current_id))
             .filter(|item| !item.cooldowns.is_empty())
-            .map(|item| (item.id, item.cooldowns))
+            .map(|item| {
+                let mut cooldowns = item.cooldowns;
+                if hide_model {
+                    cooldowns
+                        .iter_mut()
+                        .for_each(|cooldown| cooldown.model = None);
+                }
+                (item.id, cooldowns)
+            })
             .collect()
     }
 }

@@ -355,6 +355,7 @@ impl RequestRejectionAttribution {
     pub(crate) fn set_screening_metadata(&self, metadata: serde_json::Value) {
         *self.screening_metadata.lock() = Some(metadata);
     }
+    #[allow(dead_code)]
     pub(crate) fn with_inference_budget(
         mut self,
         budget: &Arc<super::inference_attempt_budget::InferenceAttemptBudget>,

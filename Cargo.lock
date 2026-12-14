@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-rs"
-version = "0.0.310"
+version = "0.0.321"
 dependencies = [
  "anyhow",
  "axum",
@@ -1323,6 +1323,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
+ "hmac",
  "http",
  "http-body",
  "image",

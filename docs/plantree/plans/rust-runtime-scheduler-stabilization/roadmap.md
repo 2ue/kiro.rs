@@ -1,8 +1,14 @@
 # Roadmap
 
+2026-12-04 已本地实现：[forced 多模型目标](topics/forced-multi-model-targets.md)，全局可配置目标选择及非 Claude ID 保留；Rust 109、UI 115、构建和 mock 浏览器通过，真实 CLI/上游未验证。
+
 Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加
+
+- Released：[账号级底层目标模型与视觉账号资格](topics/forced-account-target-policy.md)，2026-12-05 `forced-v0.0.302` 已发布；账号目标未设继承全局，完整CI、CLI及双架构manifest核验通过。
+
+- Released：[有序图片整轮切换](topics/forced-account-fallback-vision.md)，与账号目标同批发布 `forced-v0.0.302`；候选人工排序，图片保留，部分输出不重放；见[发布证据](../../../../feature/evidence/account-target-validation-20261205/README.md)。
 
 - Released：[独立于账号库存的价格目录](topics/account-independent-pricing.md)，v0.0.280 / forced-v0.0.291 / claude-v1.0.22完整CI及双架构镜像发布通过；main并行v0.0.281保留修复并接管latest，见[发布证据](../../../../feature/evidence/account-independent-pricing-20261204/release.md)。
 
@@ -23,6 +29,17 @@ Last reviewed: 2026-11-28 Asia/Shanghai
   `rawCostUsage`; the default remains `legacy_max`. Main `v0.0.263`, forced
   `forced-v0.0.272`, and independently ported `claude-v1.0.16` passed full quality
   gates and published amd64/arm64 manifests. See [contract and release evidence](topics/upstream-raw-usage-accounting.md).
+
+- Model catalog and pricing source separation: Kiro capability discovery remains independent
+  from Claude/LiteLLM pricing; base prices and manual overrides persist in separate tables,
+  legacy manual rows migrate idempotently, and deleting an override restores the latest base
+  price. Admin exposes dynamic Kiro models without exact prices and a separate manual pricing
+  workflow. On 2026-11-15, pricing `24/24`, isolated PostgreSQL migration/persistence/schema
+  `3/3`, default and no-default Rust suites each `3206 passed / 18 ignored`, Clippy baseline,
+  release build, artifact inventory, formatting and UI production build passed. The Claude CLI
+  smoke reached the designated local service but was rejected with `401 Invalid API key`, so
+  live model response behavior remains unverified. See
+  [model catalog and pricing sources](topics/model-catalog-and-pricing-sources.md).
 
 - Per-request API Key admission management: managed Key list and per-Key RPM,
   concurrency, queue size and timeout now use digest-keyed independent admission
@@ -118,6 +135,8 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 - [思考文本输出与索取拦截](topics/reasoning-output-policy.md)：main、forced-main 已实现两个默认关闭的独立开关及明确/扩展标准，各 27 个 Rust 用例、108 项 UI 测试、开发构建和浏览器验证通过。[证据](../../../../feature/evidence/reasoning-policy-20261203/README.md)。尚未提交或发布；真实 CLI、全量及 release 门独立列为验证缺口。
 
 ## In Progress
+
+- 2026-12-03：[forced思考与显示可配置](topics/forced-thinking-defaults.md)已发布forced-v0.0.288，默认跟随；完整门禁与双架构镜像通过。main按模型双三态和统一页按后续指令推进。
 
 
 

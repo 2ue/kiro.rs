@@ -19,13 +19,133 @@ pub enum ScreeningMatch {
     RepeatedRequest,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreeningScope {
     System,
     CurrentUser,
     UserHistory,
     ToolResults,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThirdPartyModerationProvider {
+    #[default]
+    OpenAi,
+    TypeSafe,
+    AliyunGuardrails,
+    Qwen3Guard,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ThirdPartyModerationConfig {
+    pub enabled: bool,
+    pub provider: ThirdPartyModerationProvider,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+    pub aliyun_access_key_id: String,
+    pub aliyun_access_key_secret: String,
+    pub aliyun_region: String,
+    pub scopes: Vec<ScreeningScope>,
+    pub action: ScreeningAction,
+    pub timeout_ms: u64,
+    pub max_input_chars: usize,
+    pub block_threshold_percent: u8,
+}
+
+impl std::fmt::Debug for ThirdPartyModerationConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        ThirdPartyModerationConfigResponse::from(self).fmt(f)
+    }
+}
+
+impl Default for ThirdPartyModerationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: ThirdPartyModerationProvider::OpenAi,
+            base_url: "https://api.openai.com".into(),
+            model: "omni-moderation-latest".into(),
+            api_key: String::new(),
+            aliyun_access_key_id: String::new(),
+            aliyun_access_key_secret: String::new(),
+            aliyun_region: "cn-shanghai".into(),
+            scopes: vec![ScreeningScope::CurrentUser],
+            action: ScreeningAction::Block,
+            timeout_ms: 5_000,
+            max_input_chars: 12_000,
+            block_threshold_percent: 65,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThirdPartyModerationConfigResponse {
+    pub enabled: bool,
+    pub provider: ThirdPartyModerationProvider,
+    pub base_url: String,
+    pub model: String,
+    pub api_key_configured: bool,
+    pub aliyun_access_key_configured: bool,
+    pub aliyun_access_key_id_masked: String,
+    pub aliyun_access_key_secret_configured: bool,
+    pub aliyun_region: String,
+    pub scopes: Vec<ScreeningScope>,
+    pub action: ScreeningAction,
+    pub timeout_ms: u64,
+    pub max_input_chars: usize,
+    pub block_threshold_percent: u8,
+}
+
+impl From<&ThirdPartyModerationConfig> for ThirdPartyModerationConfigResponse {
+    fn from(value: &ThirdPartyModerationConfig) -> Self {
+        Self {
+            enabled: value.enabled,
+            provider: value.provider,
+            base_url: value.base_url.clone(),
+            model: value.model.clone(),
+            api_key_configured: !value.api_key.is_empty(),
+            aliyun_access_key_configured: !value.aliyun_access_key_id.is_empty()
+                && !value.aliyun_access_key_secret.is_empty(),
+            aliyun_access_key_id_masked: mask_secret(&value.aliyun_access_key_id),
+            aliyun_access_key_secret_configured: !value.aliyun_access_key_secret.is_empty(),
+            aliyun_region: value.aliyun_region.clone(),
+            scopes: value.scopes.clone(),
+            action: value.action,
+            timeout_ms: value.timeout_ms,
+            max_input_chars: value.max_input_chars,
+            block_threshold_percent: value.block_threshold_percent,
+        }
+    }
+}
+
+fn mask_secret(value: &str) -> String {
+    let chars = value.chars().collect::<Vec<_>>();
+    if chars.is_empty() {
+        String::new()
+    } else if chars.len() <= 8 {
+        "••••••••".into()
+    } else {
+        let prefix = chars.iter().take(4).collect::<String>();
+        let suffix = chars.iter().skip(chars.len() - 4).collect::<String>();
+        format!("{prefix}••••{suffix}")
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestScreeningConfigResponse {
+    pub rules: Vec<ScreeningRule>,
+    pub session_protection: SessionProtectionConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_policy: Option<GlobalScreeningPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
+    pub third_party_moderation: ThirdPartyModerationConfigResponse,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -172,6 +292,7 @@ pub struct RequestScreeningConfig {
     pub global_policy: Option<GlobalScreeningPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_version: Option<u32>,
+    pub third_party_moderation: ThirdPartyModerationConfig,
 }
 
 impl PartialEq for RequestScreeningConfig {
@@ -180,6 +301,7 @@ impl PartialEq for RequestScreeningConfig {
             && self.session_protection == other.session_protection
             && self.global_policy == other.global_policy
             && self.schema_version == other.schema_version
+            && self.third_party_moderation == other.third_party_moderation
     }
 }
 impl Eq for RequestScreeningConfig {}
@@ -195,6 +317,8 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             session_protection: SessionProtectionConfig,
             #[serde(default)]
             schema_version: Option<u32>,
+            #[serde(default)]
+            third_party_moderation: ThirdPartyModerationConfig,
             #[serde(default)]
             global_policy: Option<serde_json::Value>,
         }
@@ -232,15 +356,22 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             session_protection: wire.session_protection,
             global_policy,
             schema_version: wire.schema_version,
+            third_party_moderation: wire.third_party_moderation,
         })
     }
 }
 
 /// Only the admin update DTO accepts partial objects. Persisted policies and
 /// request snapshots are canonical and cannot silently default a missing switch.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RequestScreeningUpdate(pub serde_json::Value);
+impl std::fmt::Debug for RequestScreeningUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestScreeningUpdate")
+            .finish_non_exhaustive()
+    }
+}
 impl RequestScreeningUpdate {
     pub fn merge_update(
         &self,
@@ -271,6 +402,63 @@ impl RequestScreeningUpdate {
             }
         }
         let mut canonical_patch = self.0.clone();
+        if let Some(provider) = canonical_patch
+            .get_mut("thirdPartyModeration")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            let old = &current.third_party_moderation;
+            let changed_destination = provider
+                .get("provider")
+                .is_some_and(|v| *v != serde_json::json!(old.provider))
+                || provider
+                    .get("baseUrl")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|url| {
+                        url.trim_end_matches('/') != old.base_url.trim_end_matches('/')
+                    });
+            if changed_destination
+                && provider
+                    .get("apiKey")
+                    .and_then(|v| v.as_str())
+                    .is_none_or(|v| v.trim().is_empty())
+            {
+                provider.insert("clearApiKey".into(), serde_json::Value::Bool(true));
+            }
+            let clear_api_key = provider
+                .get("clearApiKey")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let clear_aliyun_key = provider
+                .get("clearAliyunAccessKey")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if clear_api_key {
+                provider.insert("apiKey".into(), serde_json::Value::String(String::new()));
+            } else if provider
+                .get("apiKey")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(str::is_empty)
+            {
+                provider.remove("apiKey");
+            }
+            for field in ["aliyunAccessKeyId", "aliyunAccessKeySecret"] {
+                if clear_aliyun_key {
+                    provider.insert(field.into(), serde_json::Value::String(String::new()));
+                } else if provider
+                    .get(field)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(str::is_empty)
+                {
+                    provider.remove(field);
+                }
+            }
+            provider.remove("apiKeyConfigured");
+            provider.remove("aliyunAccessKeyConfigured");
+            provider.remove("aliyunAccessKeyIdMasked");
+            provider.remove("aliyunAccessKeySecretConfigured");
+            provider.remove("clearApiKey");
+            provider.remove("clearAliyunAccessKey");
+        }
         if let Some(rules) = patch.get("rules") {
             let list = rules.as_array().ok_or("rules必须为数组")?;
             let mut next = Vec::with_capacity(list.len());
@@ -355,6 +543,15 @@ pub enum UpstreamHandlingFeeMode {
     OutputTokens,
 }
 
+/// Explicit upstream refusal classes that may receive an additive usage charge.
+/// This is intentionally separate from the broader session-protection markers.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamHandlingFeeReason {
+    ContentFiltered,
+    Cyber,
+}
+
 impl UpstreamHandlingFeeMode {
     fn is_usd(&self) -> bool {
         *self == Self::Usd
@@ -363,6 +560,29 @@ impl UpstreamHandlingFeeMode {
 
 fn is_zero_output_tokens(value: &u64) -> bool {
     *value == 0
+}
+
+pub const MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS: u64 = 100_000;
+
+fn default_handling_fee_added_output_tokens() -> u64 {
+    MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+}
+
+fn is_default_handling_fee_added_output_tokens(value: &u64) -> bool {
+    *value == MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+}
+
+fn default_chargeable_reasons() -> Vec<UpstreamHandlingFeeReason> {
+    vec![
+        UpstreamHandlingFeeReason::ContentFiltered,
+        UpstreamHandlingFeeReason::Cyber,
+    ]
+}
+
+fn is_default_fee_reasons(value: &[UpstreamHandlingFeeReason]) -> bool {
+    value.len() == 2
+        && value[0] == UpstreamHandlingFeeReason::ContentFiltered
+        && value[1] == UpstreamHandlingFeeReason::Cyber
 }
 
 fn is_false(value: &bool) -> bool {
@@ -378,6 +598,20 @@ pub struct UpstreamHandlingFeeConfig {
     pub mode: UpstreamHandlingFeeMode,
     #[serde(skip_serializing_if = "is_zero_output_tokens")]
     pub output_tokens: u64,
+    /// Maximum additional billable output tokens for one request. This cap is
+    /// applied after either USD conversion or direct-token configuration.
+    #[serde(
+        default = "default_handling_fee_added_output_tokens",
+        skip_serializing_if = "is_default_handling_fee_added_output_tokens"
+    )]
+    pub max_added_output_tokens: u64,
+    /// Exact trusted content-refusal reasons allowed to receive a fee. Empty
+    /// means no fee reason is enabled; risk/session markers are not a fee list.
+    #[serde(
+        default = "default_chargeable_reasons",
+        skip_serializing_if = "is_default_fee_reasons"
+    )]
+    pub chargeable_reasons: Vec<UpstreamHandlingFeeReason>,
 }
 
 impl Default for UpstreamHandlingFeeConfig {
@@ -387,6 +621,8 @@ impl Default for UpstreamHandlingFeeConfig {
             amount_usd: "0".into(),
             mode: UpstreamHandlingFeeMode::Usd,
             output_tokens: 0,
+            max_added_output_tokens: default_handling_fee_added_output_tokens(),
+            chargeable_reasons: default_chargeable_reasons(),
         }
     }
 }
@@ -428,12 +664,19 @@ impl UpstreamHandlingFeeConfig {
         if self.output_tokens > i32::MAX as u64 {
             return Err("附加输出Token数不可超过2147483647；最终输出溢出时不执行附加".into());
         }
+        if self.max_added_output_tokens > MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS {
+            return Err(format!(
+                "单次附加输出 Token 上限不可超过{}",
+                MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+            ));
+        }
         Ok(())
     }
 
     /// This does not inspect request text or choose a model price.
     pub fn configured_positive(&self) -> bool {
         self.enabled
+            && self.max_added_output_tokens > 0
             && match self.mode {
                 UpstreamHandlingFeeMode::Usd => self.amount_units().is_ok_and(|amount| amount > 0),
                 UpstreamHandlingFeeMode::OutputTokens => self.output_tokens > 0,
@@ -481,6 +724,7 @@ impl Default for RequestScreeningConfig {
             session_protection: SessionProtectionConfig::default(),
             global_policy: None,
             schema_version: None,
+            third_party_moderation: ThirdPartyModerationConfig::default(),
         }
     }
 }
@@ -505,6 +749,101 @@ impl RequestScreeningConfig {
             global.validate()?;
         }
         self.session_protection.handling_fee.validate()?;
+        let moderation = &self.third_party_moderation;
+        if moderation.timeout_ms == 0 || moderation.timeout_ms > 30_000 {
+            return Err("第三方审核超时须为1至30000毫秒".into());
+        }
+        if moderation.max_input_chars == 0 || moderation.max_input_chars > 64_000 {
+            return Err("第三方审核输入上限须为1至64000个字符".into());
+        }
+        if !(1..=100).contains(&moderation.block_threshold_percent) {
+            return Err("第三方审核拦截阈值须为1至100".into());
+        }
+        if !moderation.base_url.is_empty() {
+            validate_moderation_url(&moderation.base_url)?;
+        }
+        if moderation.model.len() > 256
+            || moderation.base_url.len() > 2048
+            || moderation.model.chars().any(char::is_control)
+        {
+            return Err("第三方审核地址或模型名称无效".into());
+        }
+        if moderation.scopes.is_empty() || moderation.scopes.len() > 4 {
+            return Err("第三方审核范围须选择1至4项".into());
+        }
+        let mut moderation_scopes = std::collections::HashSet::new();
+        if moderation
+            .scopes
+            .iter()
+            .any(|scope| !moderation_scopes.insert(*scope))
+        {
+            return Err("第三方审核范围不能重复".into());
+        }
+        if moderation.enabled
+            && !matches!(
+                moderation.action,
+                ScreeningAction::Block | ScreeningAction::Observe
+            )
+        {
+            return Err("启用第三方审核时，动作须为仅记录或拦截".into());
+        }
+        if moderation.enabled {
+            if self.global_policy.is_none() {
+                return Err("启用第三方审核前请先配置全局检查范围".into());
+            }
+            if moderation.model.trim().is_empty() {
+                return Err("第三方审核须配置模型或服务名称".into());
+            }
+            if !moderation.api_key.is_empty()
+                && !moderation.api_key.bytes().all(|b| b.is_ascii_graphic())
+            {
+                return Err("第三方审核 API Key 格式无效".into());
+            }
+            match moderation.provider {
+                ThirdPartyModerationProvider::OpenAi | ThirdPartyModerationProvider::TypeSafe => {
+                    validate_moderation_url(&moderation.base_url)?;
+                    if moderation.api_key.trim().is_empty() {
+                        return Err("所选第三方审核服务须配置API Key".into());
+                    }
+                }
+                ThirdPartyModerationProvider::Qwen3Guard => {
+                    validate_moderation_url(&moderation.base_url)?;
+                    if moderation.model.trim().is_empty() {
+                        return Err("Qwen3Guard须配置模型名称".into());
+                    }
+                }
+                ThirdPartyModerationProvider::AliyunGuardrails => {
+                    if moderation.aliyun_access_key_id.trim().is_empty()
+                        || moderation.aliyun_access_key_secret.trim().is_empty()
+                    {
+                        return Err("阿里云审核须配置AccessKey ID和AccessKey Secret".into());
+                    }
+                    if !matches!(
+                        moderation.model.as_str(),
+                        "query_security_check"
+                            | "query_security_check_pro"
+                            | "query_security_check_cb"
+                    ) {
+                        return Err("请选择阿里云 AI 安全围栏支持的输入检测服务".into());
+                    }
+                    if ![
+                        &moderation.aliyun_access_key_id,
+                        &moderation.aliyun_access_key_secret,
+                    ]
+                    .iter()
+                    .all(|key| key.len() <= 128 && key.bytes().all(|b| b.is_ascii_alphanumeric()))
+                    {
+                        return Err("阿里云 AccessKey 格式无效".into());
+                    }
+                    if !matches!(
+                        moderation.aliyun_region.as_str(),
+                        "cn-shanghai" | "ap-southeast-1" | "cn-beijing" | "cn-shenzhen"
+                    ) {
+                        return Err("阿里云审核地域无效".into());
+                    }
+                }
+            }
+        }
         if self.session_protection.upstream_error_markers.len() > 64
             || self
                 .session_protection
@@ -738,6 +1077,30 @@ impl RequestScreeningConfig {
         }
         Ok(())
     }
+
+    pub fn response_view(&self) -> RequestScreeningConfigResponse {
+        RequestScreeningConfigResponse {
+            rules: self.rules.clone(),
+            session_protection: self.session_protection.clone(),
+            global_policy: self.global_policy,
+            schema_version: self.schema_version,
+            third_party_moderation: (&self.third_party_moderation).into(),
+        }
+    }
+}
+
+fn validate_moderation_url(value: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(value).map_err(|_| "第三方审核地址无效".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("第三方审核地址须为有效HTTP(S)根地址，不能包含凭据、查询或片段".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -880,6 +1243,88 @@ mod tests {
             serde_json::from_value::<RequestScreeningConfig>(serde_json::to_value(&both).unwrap())
                 .unwrap(),
             both
+        );
+    }
+
+    #[test]
+    fn moderation_destination_changes_never_reuse_another_services_key() {
+        use serde_json::json;
+        let mut config = RequestScreeningConfig::new_install();
+        config.third_party_moderation.api_key = "old-key".into();
+        for patch in [
+            json!({"provider":"qwen3_guard"}),
+            json!({"baseUrl":"https://example.org","apiKey":""}),
+        ] {
+            let next = RequestScreeningUpdate(json!({"thirdPartyModeration":patch}))
+                .merge_update(&config)
+                .unwrap();
+            assert!(next.third_party_moderation.api_key.is_empty());
+        }
+        let next=RequestScreeningUpdate(json!({"thirdPartyModeration":{"provider":"type_safe","baseUrl":"https://api.typesafe.ai","apiKey":"new-key","enabled":true}})).merge_update(&config).unwrap();
+        assert_eq!(next.third_party_moderation.api_key, "new-key");
+        let old = RequestScreeningConfig::default();
+        let view = serde_json::to_value(old.response_view()).unwrap();
+        assert!(!view.as_object().unwrap().contains_key("globalPolicy"));
+        assert_eq!(
+            RequestScreeningUpdate(view).merge_update(&old).unwrap(),
+            old
+        );
+    }
+
+    #[test]
+    fn third_party_moderation_secrets_are_redacted_and_partial_updates_preserve_them() {
+        use serde_json::json;
+        let mut config = RequestScreeningConfig::new_install();
+        config.third_party_moderation.api_key = "openai-secret-key".into();
+        config.third_party_moderation.aliyun_access_key_id = "aliyun-access-id".into();
+        config.third_party_moderation.aliyun_access_key_secret = "aliyun-secret-value".into();
+
+        let view = serde_json::to_value(config.response_view()).unwrap();
+        assert_eq!(view["thirdPartyModeration"]["apiKeyConfigured"], true);
+        assert_eq!(
+            view["thirdPartyModeration"]["aliyunAccessKeyConfigured"],
+            true
+        );
+        assert!(!view.to_string().contains("openai-secret-key"));
+        assert!(!view.to_string().contains("aliyun-secret-value"));
+        assert!(!view.to_string().contains("aliyun-access-id"));
+
+        let round_trip = RequestScreeningUpdate(view).merge_update(&config).unwrap();
+        assert_eq!(
+            round_trip.third_party_moderation.api_key,
+            "openai-secret-key"
+        );
+        assert_eq!(
+            round_trip.third_party_moderation.aliyun_access_key_id,
+            "aliyun-access-id"
+        );
+        assert_eq!(
+            round_trip.third_party_moderation.aliyun_access_key_secret,
+            "aliyun-secret-value"
+        );
+
+        let replaced = RequestScreeningUpdate(json!({
+            "thirdPartyModeration":{"apiKey":"replacement-key"}
+        }))
+        .merge_update(&round_trip)
+        .unwrap();
+        assert_eq!(replaced.third_party_moderation.api_key, "replacement-key");
+        let cleared = RequestScreeningUpdate(json!({
+            "thirdPartyModeration":{"clearAliyunAccessKey":true}
+        }))
+        .merge_update(&replaced)
+        .unwrap();
+        assert!(
+            cleared
+                .third_party_moderation
+                .aliyun_access_key_id
+                .is_empty()
+        );
+        assert!(
+            cleared
+                .third_party_moderation
+                .aliyun_access_key_secret
+                .is_empty()
         );
     }
     #[test]

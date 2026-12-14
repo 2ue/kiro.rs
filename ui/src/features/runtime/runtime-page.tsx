@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Gauge,
   Eye,
   EyeOff,
+  GitMerge,
   Router,
   Save,
   Shield,
@@ -31,7 +32,9 @@ import {
   Spinner,
   Switch,
 } from '@/components/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { extractErrorMessage } from '@/lib/utils'
+import { ScoreProfileDialog } from './score-profile-dialog'
 import {
   MAX_INFERENCE_UPSTREAM_ATTEMPTS,
   MAX_LOCAL_RETRY_HANDOFF_FAILURES,
@@ -54,6 +57,8 @@ import {
   normalizeLocalRequestCompat,
   normalizeRequestCapture,
   normalizeModelMapping,
+  normalizeForcedModelMapping,
+  forcedModelMappingError,
   normalizePayloadShaping,
   normalizePromptInjection,
   normalizeRouteFeatures,
@@ -72,6 +77,8 @@ import {
   useUpdateRuntimeConfig,
 } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
+import { knownRoutes } from '@/features/prompt-injection/injection-model'
+import { ForcedModelMappingSection, ForcedThinkingDefaultsSection } from './forced-model-mapping-section'
 import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
 import { ThinkingPolicySection } from './thinking-policy-section'
@@ -93,6 +100,7 @@ type RuntimeSectionKey =
   | 'warmup'
   | 'payload'
   | 'modelMapping'
+  | 'forcedModelMapping'
   | 'startupProxy'
   | 'compat'
   | 'requestCompat'
@@ -114,6 +122,7 @@ const runtimeSections: Array<{
   { key: 'warmup', title: '新账号预热', desc: '新账号逐步参与请求，稳定后恢复正常', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'payload', title: '请求体处理', desc: '协议转换、大小保护、历史清理和当前请求兜底', icon: <Wand2 className="h-4 w-4" /> },
   { key: 'modelMapping', title: '模型解析', desc: '模型名解析策略和映射规则', icon: <Shield className="h-4 w-4" /> },
+  { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
@@ -483,6 +492,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     cachePolicy: normalizeCachePolicy(draft.cachePolicy),
     definedCacheRoutes: normalizeDefinedCacheRoutes(draft.definedCacheRoutes),
     modelMapping: normalizeModelMapping(draft.modelMapping),
+    forcedModelMapping: normalizeForcedModelMapping(draft.forcedModelMapping),
     externalPools: {
       ...defaultExternalPoolsConfig(),
       ...draft.externalPools,
@@ -576,72 +586,88 @@ function runtimeConfigDraftFingerprint(config: RuntimeConfig): string {
 
 // ─── RuntimePage ──────────────────────────────────────────────────────────────
 
+function hydrateRuntimeConfig(data: RuntimeConfig): RuntimeConfig {
+  const bodyConversion = normalizeBodyConversion(data.bodyConversion ?? defaultBodyConversion())
+  return {
+    ...emptyRuntimeConfig,
+    ...data,
+    refusalProtection: {
+      ...emptyRuntimeConfig.refusalProtection,
+      ...data.refusalProtection,
+    },
+    requestAdmission: {
+      ...emptyRuntimeConfig.requestAdmission,
+      ...data.requestAdmission,
+    },
+    auxiliaryUpstreamRuntime: {
+      ...emptyRuntimeConfig.auxiliaryUpstreamRuntime,
+      ...data.auxiliaryUpstreamRuntime,
+    },
+    tokenRefreshAdmissionRuntime: {
+      ...emptyRuntimeConfig.tokenRefreshAdmissionRuntime,
+      ...data.tokenRefreshAdmissionRuntime,
+    },
+    kiroVersionLifecycle: {
+      ...emptyRuntimeConfig.kiroVersionLifecycle,
+      ...data.kiroVersionLifecycle,
+    },
+    kiroEndpointFallbackOrder: (data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
+    imageProcessing: normalizeImageProcessing(data.imageProcessing ?? defaultImageProcessing()),
+    bodyConversion,
+    requestScreening: loadedRequestScreening(data.requestScreening, emptyRuntimeConfig.requestScreening),
+    emptyResponsePolicy: data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
+    promptInjection: normalizePromptInjection(data.promptInjection),
+    routeFeatures: normalizeRouteFeatures(data.routeFeatures),
+    missingMaxTokens: normalizeMissingMaxTokens(data.missingMaxTokens ?? defaultMissingMaxTokens()),
+    localRequestCompat: normalizeLocalRequestCompat(data.localRequestCompat),
+    requestCapture: normalizeRequestCapture(data.requestCapture),
+    weightedCapacity: normalizeWeightedCapacity(data.weightedCapacity ?? defaultWeightedCapacity()),
+    externalPools: {
+      ...defaultExternalPoolsConfig(),
+      ...data.externalPools,
+      externalPoolRouteMode: normalizeExternalPoolRouteMode(data.externalPools?.externalPoolRouteMode),
+      externalPoolRouteRules: normalizeRuleList(data.externalPools?.externalPoolRouteRules),
+      localPoolRouteMode: normalizeExternalPoolRouteMode(data.externalPools?.localPoolRouteMode),
+      localPoolRouteRules: normalizeRuleList(data.externalPools?.localPoolRouteRules),
+    },
+    payloadShaping: normalizePayloadShaping(data.payloadShaping),
+    promptCacheCreationControl: { ...defaultPromptCacheCreationControl(), ...data.promptCacheCreationControl },
+    reportedUsage: normalizeReportedUsage(data.reportedUsage ?? defaultReportedUsage()),
+    cachePolicy: normalizeCachePolicy(data.cachePolicy),
+    definedCacheRoutes: normalizeDefinedCacheRoutes(data.definedCacheRoutes || []),
+    modelMapping: normalizeModelMapping(data.modelMapping),
+    forcedModelMapping: normalizeForcedModelMapping(data.forcedModelMapping),
+  }
+}
+
 export function RuntimePage() {
   const config = useRuntimeConfig()
+  const queryClient = useQueryClient()
   const updateConfig = useUpdateRuntimeConfig()
   const loadBalancing = useLoadBalancingMode()
   const setLbMode = useSetLoadBalancingMode()
   const modelCapabilities = useModelCapabilities()
   const [draft, setDraft] = useState<RuntimeConfig>(emptyRuntimeConfig)
   const [savedDraft, setSavedDraft] = useState<RuntimeConfig | null>(null)
-  const [activeSection, setActiveSection] = useState<RuntimeSectionKey>('loadBalancing')
 
+  const [searchParams, setSearchParams] = useSearchParams()
+  const section = searchParams.get('section')
+  const activeSection = runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
+  const setActiveSection = (key: RuntimeSectionKey) => setSearchParams({ section: key }, { replace: true })
+  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
+  const hasDraftChanges = savedDraft !== null && runtimeConfigDraftFingerprint(draft) !== runtimeConfigDraftFingerprint(savedDraft)
+  const [conflict, setConflict] = useState(false)
   useEffect(() => {
-    if (config.data) {
-      const bodyConversion = normalizeBodyConversion(config.data.bodyConversion ?? defaultBodyConversion())
-      const hydratedDraft: RuntimeConfig = {
-        ...emptyRuntimeConfig,
-        ...config.data,
-        refusalProtection: {
-          ...emptyRuntimeConfig.refusalProtection,
-          ...config.data.refusalProtection,
-        },
-        requestAdmission: {
-          ...emptyRuntimeConfig.requestAdmission,
-          ...config.data.requestAdmission,
-        },
-        auxiliaryUpstreamRuntime: {
-          ...emptyRuntimeConfig.auxiliaryUpstreamRuntime,
-          ...config.data.auxiliaryUpstreamRuntime,
-        },
-        tokenRefreshAdmissionRuntime: {
-          ...emptyRuntimeConfig.tokenRefreshAdmissionRuntime,
-          ...config.data.tokenRefreshAdmissionRuntime,
-        },
-        kiroVersionLifecycle: {
-          ...emptyRuntimeConfig.kiroVersionLifecycle,
-          ...config.data.kiroVersionLifecycle,
-        },
-        kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
-        imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
-        bodyConversion,
-        requestScreening: loadedRequestScreening(config.data.requestScreening, emptyRuntimeConfig.requestScreening),
-        emptyResponsePolicy: config.data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
-        promptInjection: normalizePromptInjection(config.data.promptInjection),
-        routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
-        missingMaxTokens: normalizeMissingMaxTokens(config.data.missingMaxTokens ?? defaultMissingMaxTokens()),
-        localRequestCompat: normalizeLocalRequestCompat(config.data.localRequestCompat),
-        requestCapture: normalizeRequestCapture(config.data.requestCapture),
-        weightedCapacity: normalizeWeightedCapacity(config.data.weightedCapacity ?? defaultWeightedCapacity()),
-        externalPools: {
-          ...defaultExternalPoolsConfig(),
-          ...config.data.externalPools,
-          externalPoolRouteMode: normalizeExternalPoolRouteMode(config.data.externalPools?.externalPoolRouteMode),
-          externalPoolRouteRules: normalizeRuleList(config.data.externalPools?.externalPoolRouteRules),
-          localPoolRouteMode: normalizeExternalPoolRouteMode(config.data.externalPools?.localPoolRouteMode),
-          localPoolRouteRules: normalizeRuleList(config.data.externalPools?.localPoolRouteRules),
-        },
-        payloadShaping: normalizePayloadShaping(config.data.payloadShaping),
-        promptCacheCreationControl: { ...defaultPromptCacheCreationControl(), ...config.data.promptCacheCreationControl },
-        reportedUsage: normalizeReportedUsage(config.data.reportedUsage ?? defaultReportedUsage()),
-        cachePolicy: normalizeCachePolicy(config.data.cachePolicy),
-        definedCacheRoutes: normalizeDefinedCacheRoutes(config.data.definedCacheRoutes || []),
-        modelMapping: normalizeModelMapping(config.data.modelMapping),
-      }
-      setDraft(hydratedDraft)
-      setSavedDraft(hydratedDraft)
+    if (!config.data) return
+    const next = hydrateRuntimeConfig(config.data)
+    if (hasDraftChanges && savedDraft) {
+      setConflict(runtimeConfigDraftFingerprint(next) !== runtimeConfigDraftFingerprint(savedDraft))
+      return
     }
-  }, [config.data])
+    setConflict(false)
+    setDraft(next)
+    setSavedDraft(next)
+  }, [config.data, hasDraftChanges])
 
   const set = <K extends keyof RuntimeConfig>(k: K) => (v: RuntimeConfig[K]) =>
     setDraft((prev) => ({ ...prev, [k]: v }))
@@ -715,13 +741,17 @@ export function RuntimePage() {
       requestCapture: { ...defaultRequestCapture(), ...prev.requestCapture, [k]: v },
     }))
 
-  const hasDraftChanges = savedDraft !== null && runtimeConfigDraftFingerprint(draft) !== runtimeConfigDraftFingerprint(savedDraft)
-
   const save = () => {
-    if (!hasDraftChanges) return
+    if (!hasDraftChanges || conflict) return
     const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
     if (invalidDefinedCacheRoute)
       return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
+    // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
+    const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
+    if (forcedModelMappingProblem) {
+      setActiveSection('forcedModelMapping')
+      return toast.error(forcedModelMappingProblem)
+    }
     const next = normalizeConfig(draft)
     if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
       return toast.error('临时冷却秒数不能大于最大冷却秒数')
@@ -737,12 +767,21 @@ export function RuntimePage() {
       return toast.error('缺失 max_tokens 的补充值必须在 1 到 200000 之间')
     const editable = stripReadOnlyRuntimeFields(next)
     updateConfig.mutate(editable, {
-      onSuccess: () => {
-        setDraft(next)
-        setSavedDraft(next)
+      onSuccess: (data) => {
+        const saved = hydrateRuntimeConfig(data)
+        queryClient.setQueryData(['runtime-config'], data)
+        setDraft(saved)
+        setSavedDraft(saved)
+        setConflict(false)
+        updateConfig.reset()
         toast.success('配置已保存，新请求立即生效')
       },
-      onError: (e) => toast.error(`保存失败: ${extractErrorMessage(e)}`),
+      onError: (e) => {
+        const message = extractErrorMessage(e)
+        // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
+        if (message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
+        toast.error(`保存失败: ${message}`)
+      },
     })
   }
 
@@ -767,7 +806,7 @@ export function RuntimePage() {
   const payloadGuardMode = (draft.payloadGuardMode ?? 'preemptive') as PayloadGuardMode
   const imageProcessingMode = draft.imageProcessing?.mode ?? 'safe'
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
-  const saveDisabled = updateConfig.isPending || !hasDraftChanges
+  const saveDisabled = updateConfig.isPending || !hasDraftChanges || conflict
 
   return (
     <PageContainer className="pb-24">
@@ -775,13 +814,39 @@ export function RuntimePage() {
         title="运行配置"
         subtitle="调度、限流、冷却、缓存与兼容等运行时参数，保存后新请求立即生效"
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link to="/cache-policies">
-              <Router className="size-4" />
-              管理路由策略
-            </Link>
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => setScoreProfileOpen(true)}>
+              <Sparkles className="size-4" />
+              加载满分配置
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/cache-policies">
+                <Router className="size-4" />
+                管理路由策略
+              </Link>
+            </Button>
+          </>
         }
+      />
+
+      {conflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+        <span>运行配置已在其他位置更新。请先保留需要的草稿内容，再加载最新配置以免覆盖规则变更。</span>
+        <Button variant="outline" size="sm" onClick={() => {
+          if (!config.data || !window.confirm('重新加载会丢弃当前草稿，确认继续？')) return
+          const latest = hydrateRuntimeConfig(config.data)
+          setDraft(latest)
+          setSavedDraft(latest)
+          setConflict(false)
+        }}>加载最新配置</Button>
+      </div>}
+
+      <ScoreProfileDialog
+        open={scoreProfileOpen}
+        onOpenChange={setScoreProfileOpen}
+        onApplied={() => {
+          void queryClient.invalidateQueries({ queryKey: ['runtime-config'] })
+          void config.refetch()
+        }}
       />
 
       <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
@@ -1646,6 +1711,7 @@ export function RuntimePage() {
                         onChange={(event) => setBodyConversion('toolSchemaKeyValidationRegex')(event.target.value)}
                       />
                     </div>
+                    <TogField label="官方思考时间线" desc="按官方顺序排列 thinking 块、签名与文本；关掉后响应里的 thinking 不再带官方签名，签名协议类检测会直接判 0。" checked={draft.bodyConversion.officialThinkingTimeline} onChange={setBodyConversion('officialThinkingTimeline')} />
                     <TogField label="原生 reasoning 字段" desc="对支持的 Kiro 模型上报 additionalModelRequestFields。" checked={draft.bodyConversion.nativeReasoningFields} onChange={setBodyConversion('nativeReasoningFields')} />
                     <TogField label="Thinking 兼容签名" desc="Kiro 没有原生签名时，为 Claude Code 输出确定性的兼容签名；历史回放到 Kiro 前会自动剥离。" checked={draft.bodyConversion.syntheticThinkingSignatures} onChange={setBodyConversion('syntheticThinkingSignatures')} />
                     <TogField label="结构化 tool_choice" desc="按请求语义过滤工具（none=0、any=N、named=1），并在响应侧拦截本轮不允许的调用（含 disable_parallel_tool_use）。对应的提示词在提示词注入页单独控制。" checked={draft.bodyConversion.toolChoiceSteering} onChange={setBodyConversion('toolChoiceSteering')} />
@@ -1711,6 +1777,15 @@ export function RuntimePage() {
               </div>
             )}
 
+            {activeSection === 'forcedModelMapping' && (
+              <ForcedModelMappingSection
+                mapping={draft.forcedModelMapping}
+                capabilities={modelCapabilities.data}
+                routes={knownRoutes(draft)}
+                onChange={set('forcedModelMapping')}
+              />
+            )}
+
             {activeSection === 'startupProxy' && (
               <StartupProxySection config={draft} />
             )}
@@ -1751,8 +1826,8 @@ export function RuntimePage() {
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
-            {activeSection === 'thinking' && <ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />}
-            {activeSection === 'screening' && <RequestScreeningSection value={draft.requestScreening} onChange={set('requestScreening')} />}
+            {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
+            {activeSection === 'screening' && savedDraft && <RequestScreeningSection initialRule={searchParams.get('rule') ?? undefined} value={draft.requestScreening} onChange={set('requestScreening')} />}
 
           {activeSection === 'compat' && (
               <div className="space-y-4">

@@ -21,16 +21,17 @@ use super::{
         ExportCredentialsQuery, ExternalPoolTestRequest, KiroVersionApplyRequest,
         KiroVersionPinRequest, ListKiroApiKeysRequest, PromptInjectionPreviewBody,
         ProxyResourceTestRequest, RefreshCredentialInfoRequest, ResetRequestKeyUsageRequest,
-        SetCredentialConcurrencyRequest, SetCredentialFastRequest, SetCredentialOverageRequest,
-        SetCredentialProxyRequest, SetCredentialRateLimitAutoDisableRequest,
-        SetCredentialRegionsRequest, SetCredentialRoutePolicyRequest, SetCredentialRpmRequest,
-        SetDisabledRequest, SetLoadBalancingModeRequest, SetPriorityRequest,
-        SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
-        SuccessResponse, SyncModelCapabilitiesRequest, SyncProfileArnRequest,
-        SyncSubscriptionModelListRequest, SystemVersionResponse, TestCredentialRequest,
-        UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
-        UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelRequest,
-        UsageCleanupRequest, UsageCleanupResumeRequest,
+        ScoreProfileApplyRequest, ScoreProfileRestoreRequest, SetCredentialConcurrencyRequest,
+        SetCredentialFastRequest, SetCredentialOverageRequest, SetCredentialProxyRequest,
+        SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
+        SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetDisabledRequest,
+        SetLoadBalancingModeRequest, SetPriorityRequest, SetSubscriptionModelListRequest,
+        SetSupportedModelsRequest, SetWarmupRequest, SuccessResponse, SyncModelCapabilitiesRequest,
+        SyncProfileArnRequest, SyncSubscriptionModelListRequest, SystemVersionResponse,
+        TestCredentialRequest, UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest,
+        UpdateProxyResourceRequest, UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest,
+        UpsertManualModelPriceRequest, UpsertManualModelRequest, UsageCleanupRequest,
+        UsageCleanupResumeRequest,
     },
 };
 use crate::anthropic::usage::{
@@ -58,6 +59,7 @@ pub struct CredentialsPageQueryParams {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -80,6 +82,7 @@ impl From<CredentialsPageQueryParams> for super::service::CredentialListQuery {
             rpm: params.rpm,
             concurrency: params.concurrency,
             status: non_blank(params.status),
+            disabled_reason: non_blank(params.disabled_reason),
             enabled: params.enabled,
             runtime_status: non_blank(params.runtime_status),
             auth_method: non_blank(params.auth_method),
@@ -257,6 +260,39 @@ pub struct UsageExternalPoolRiskQueryParams {
     pub model: Option<String>,
     pub stream: Option<bool>,
     pub limit: Option<usize>,
+}
+
+/// GET /api/admin/score-profile
+/// 满分配置的逐项差异，以及已有的备份。
+pub async fn get_score_profile(State(state): State<AdminState>) -> impl IntoResponse {
+    match state.service.score_profile().await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+/// POST /api/admin/score-profile/apply
+/// 先备份当前配置，再写入满分配置。
+pub async fn apply_score_profile(
+    State(state): State<AdminState>,
+    Json(req): Json<ScoreProfileApplyRequest>,
+) -> impl IntoResponse {
+    match state.service.apply_score_profile(req.label).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+/// POST /api/admin/score-profile/restore
+/// 从满分配置留下的备份恢复整份运行时配置。
+pub async fn restore_score_profile(
+    State(state): State<AdminState>,
+    Json(req): Json<ScoreProfileRestoreRequest>,
+) -> impl IntoResponse {
+    match state.service.restore_score_profile(&req.id).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
 }
 
 /// GET /api/admin/system/version
@@ -1598,6 +1634,46 @@ pub async fn get_model_capabilities(State(state): State<AdminState>) -> impl Int
     Json(state.service.get_model_capabilities())
 }
 
+/// GET /api/admin/forced-model-mapping/catalog
+/// 强制模型映射可选的官方 Claude、Kiro 和手动模型目录。
+pub async fn get_forced_model_catalog(State(state): State<AdminState>) -> impl IntoResponse {
+    Json(state.service.forced_model_catalog())
+}
+
+/// GET /api/admin/forced-model-mapping/targets
+/// 强制模型收敛各目标模型的可承接账号数（目标模型取当前运行配置，或 `?models=a,b` 指定）。
+pub async fn get_forced_model_targets(
+    State(state): State<AdminState>,
+    Query(query): Query<ForcedModelTargetsQuery>,
+) -> impl IntoResponse {
+    Json(state.service.forced_model_targets(query.models.as_deref()))
+}
+
+/// GET /api/admin/forced-model-mapping/knowledge?text=...
+/// 内置知识条目，以及一段用户文字会命中的条目（预览）
+pub async fn get_forced_model_knowledge(
+    State(state): State<AdminState>,
+    Query(query): Query<ForcedModelKnowledgeQuery>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .service
+            .forced_model_knowledge(query.text.as_deref().filter(|text| !text.trim().is_empty())),
+    )
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ForcedModelKnowledgeQuery {
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ForcedModelTargetsQuery {
+    #[serde(default)]
+    pub models: Option<String>,
+}
+
 /// POST /api/admin/model-capabilities/sync
 /// 手动同步 Kiro 模型能力
 pub async fn sync_model_capabilities(
@@ -1683,6 +1759,29 @@ pub async fn delete_manual_model(
     }
 }
 
+/// POST /api/admin/model-pricing/manual
+/// 独立维护任意 Claude/Kiro/公开模型的手动价格覆盖。
+pub async fn upsert_manual_model_price(
+    State(state): State<AdminState>,
+    Json(payload): Json<UpsertManualModelPriceRequest>,
+) -> impl IntoResponse {
+    match state.service.upsert_manual_model_price(payload).await {
+        Ok(response) => Json(response).into_response(),
+        Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
+    }
+}
+
+/// DELETE /api/admin/model-pricing/manual/:model
+pub async fn delete_manual_model_price(
+    State(state): State<AdminState>,
+    Path(model): Path<String>,
+) -> impl IntoResponse {
+    match state.service.delete_manual_model_price(model).await {
+        Ok(response) => Json(response).into_response(),
+        Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
+    }
+}
+
 fn sensitive_export_response_builder() -> axum::http::response::Builder {
     Response::builder()
         .header(header::CACHE_CONTROL, "no-store, private")
@@ -1741,6 +1840,7 @@ fn export_credentials_filter(
         rpm: query.rpm,
         concurrency: query.concurrency,
         status,
+        disabled_reason: non_blank(query.disabled_reason.clone()),
         enabled: query.enabled,
         runtime_status: non_blank(query.runtime_status.clone()),
         auth_method: non_blank(query.auth_method.clone()),
@@ -1754,6 +1854,7 @@ fn export_credentials_filter(
         || filter.q.is_some()
         || filter.credential_id.is_some()
         || filter.account.is_some()
+        || filter.disabled_reason.is_some()
         || filter.region.is_some()
         || filter.model.is_some()
         || filter.endpoint.is_some()

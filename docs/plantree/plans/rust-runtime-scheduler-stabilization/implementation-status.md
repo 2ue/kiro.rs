@@ -2,6 +2,10 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
+2026-12-05 released follow-up：[账号目标与有序视觉候选](topics/forced-account-target-policy.md)及[图片整轮切换](topics/forced-account-fallback-vision.md)已发布 `forced-v0.0.302`（`8074c7dc`）。正式完整CI、默认/无默认各3582通过及loadtest31、时序10、双架构manifest和OCI标签核验完成；运行验收八格、真实CLI Read双轮、partial计费、两次真实Free调用通过。见[发布证据](../../../../feature/evidence/account-target-validation-20261205/README.md)和[运行验收](../../../../feature/evidence/account-target-runtime-20261205/README.md)。本项无实现或发布TODO；突发夹具429与未探测Haiku5.5保留为验证边界，未升级生产。
+
+2026-12-03 released follow-up：[forced思考与显示配置](topics/forced-thinking-defaults.md)已发布forced-v0.0.288，默认跟随用户及外显模型默认；两TLS各3447/0/19ignored、负载工具31、时序10、UI112、浏览器7，镜像清单和版本冒烟通过。后续main按模型双三态与统一页另计。
+
 2026-12-03 active follow-up：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)。IDE/CLI 固定身份查询、last good、持久报告和账号诊断 UI 已实现；两分支 Linux 完整门、UI109、浏览器8、双实例HTTP11通过，正在发布。失败复核与清理见[证据](../../../../feature/evidence/model-access-diagnostics-20261203/README.md)。
 
 2026-12-03 released follow-up：请求筛查与思考策略已发布`v0.0.277`、`forced-v0.0.287`。main两TLS各3280项、forced各3444项与负载工具31项、时序10项、UI109、浏览器12和镜像核验通过；额外生命周期63项通过。未部署生产，真实CLI及7项历史源码文本合同未计PASS，见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。
@@ -14,6 +18,13 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 2026-11-23 completed follow-up: [账号级 rawUsage 统一双字段及发布证据](topics/upstream-raw-usage-accounting.md#最终交付与发布证据2026-11-23).
 三模式已完成 main/forced/claude 的完整质量检查及镜像发布；生产 k1–k3 已按后续指令更新到 `0.0.263`，抓包关闭。本项无剩余实现或发布 TODO。
+
+## 本次交接：模型目录与价格来源分离（2026-11-15）
+
+- 实现和验证记录见[模型目录与价格来源专题](topics/model-catalog-and-pricing-sources.md)。Kiro 能力目录、Claude/LiteLLM 价格目录、内置基价和手动覆盖现已分开维护；手动价格覆盖优先，删除后恢复基础价格，缺价只在同 Claude 模型系列内回退。
+- 最终本地门禁：价格 `24/24`、手动价格输入 `1/1`、schema guard `2/2`、隔离 PostgreSQL 迁移/持久化/schema `3/3`；默认和无默认特性 Rust 全量测试各 `3206 passed / 18 ignored`，`kiro_loadtest` 各 `31/31`。最后一轮告警修复后，价格、输入校验和 schema guard 定向测试重跑通过。
+- 固定 Rust `1.92.0` 的 Clippy 基线、格式检查、locked release build、UI build 和 release inventory 均通过。Claude CLI `2.1.280` 已连接本地候选服务，但请求收到 `401 Invalid API key`，所以没有可报告的真实模型调用结果。
+- 本轮启动的 `127.0.0.1:19023` 候选服务已退出；隔离 PostgreSQL 容器已移除。工作树中的 `ui/node_modules` 是既有未跟踪目录，不属于本次提交。
 
 ## 当前执行：本地重试健康交接（2026-11-28）
 
@@ -542,5 +553,3 @@ Next target:
 - Observe the `v0.0.134` rollout and keep that production observation separate from
   already-published `v0.0.133`; in parallel, verify the real third-party pool
   discovery/runtime combination.
-
-2026-12-03发布跟进：已授权完整测试后发布并重建失败的v0.0.277；forced目标0.0.287。完整门禁与版本状态见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。

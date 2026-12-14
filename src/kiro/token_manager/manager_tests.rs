@@ -6895,6 +6895,45 @@ async fn test_supported_model_filter_aliases_local_scheduler_selection() {
     ctx.release_in_flight();
 }
 
+/// Forced model mapping dispatches under the target model: free accounts that list only the
+/// 4.5 models take the request, and the serving count reflects their lists.
+#[tokio::test]
+async fn forced_target_model_selects_free_accounts_listing_it() {
+    let mut config = Config::default();
+    config.load_balancing_mode = "priority".to_string();
+
+    let mut free = test_access_token_credential("free", "KIRO FREE");
+    free.priority = 0;
+    free.supported_models = vec![
+        "claude-haiku-4.5".to_string(),
+        "claude-sonnet-4.5".to_string(),
+    ];
+    let mut other = test_access_token_credential("opus-only", "Pro");
+    other.priority = 1;
+    other.supported_models = vec!["claude-opus-4.8".to_string()];
+
+    let manager = MultiTokenManager::new(config, vec![free, other], None, None, false).unwrap();
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-sonnet-4.5"),
+        1
+    );
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-sonnet-4-5"),
+        1
+    );
+    assert_eq!(
+        manager.enabled_credentials_serving_model("claude-opus-5-5"),
+        0
+    );
+
+    let mut ctx = manager
+        .acquire_context_for_session(Some("claude-sonnet-4-5"), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert_eq!(ctx.id, 1);
+    ctx.release_in_flight();
+}
+
 #[tokio::test]
 async fn test_empty_supported_models_allows_future_model_when_restricted_credential_does_not() {
     let mut config = Config::default();
@@ -8381,7 +8420,16 @@ async fn test_transient_failure_cools_down_only_usable_credential() {
     assert!(active.cooled_down);
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("唯一可用凭据处于上游冷却时应快速失败")
@@ -8907,7 +8955,16 @@ async fn test_all_transient_cooldown_fails_fast() {
     );
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("所有可用凭据都处于上游冷却时应快速失败")
@@ -14654,6 +14711,51 @@ fn test_auth_and_api_region_independent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn postgres_import_model_discovery_precedes_scheduling_and_persists_allowlist() {
+    let Some(store) = test_postgres_store().await else {
+        return;
+    };
+    let manager = MultiTokenManager::new_with_stores(
+        Config::default(),
+        vec![],
+        None,
+        None,
+        false,
+        Some(store.clone()),
+        None,
+    )
+    .unwrap();
+    let id = manager
+        .add_credential_with_setup(api_key_credential("catalog-import"), |validated| {
+            assert!(validated.is_api_key_credential());
+            async {
+                assert_eq!(manager.total_count(), 0);
+                assert!(store.load_credentials().await.unwrap().is_empty());
+                Some(vec![
+                    " Claude-Sonnet-4-6 ".into(),
+                    "qwen3-coder-next".into(),
+                    "qwen3-coder-next".into(),
+                ])
+            }
+        })
+        .await
+        .unwrap();
+    let saved = store.load_credentials().await.unwrap().remove(0);
+    assert_eq!(saved.id, Some(id));
+    assert_eq!(
+        saved.supported_models,
+        ["claude-sonnet-4-6", "qwen3-coder-next"]
+    );
+    assert!(saved.supports_model(&[Some("claude-sonnet-4-6")]));
+    assert!(!saved.supports_model(&[Some("not-listed")]));
+    assert_eq!(
+        manager.entries.lock()[0].credentials.supported_models,
+        saved.supported_models
+    );
+    store.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn postgres_add_credential_is_atomic_with_initial_runtime_state() {
     let Some(store) = test_postgres_store().await else {
         eprintln!("跳过 PgSQL TokenManager 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
@@ -17860,6 +17962,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .credentials
                 .supports_model(&[Some("claude-opus-4.8")])
         );
+        assert!(manager.model_access_review_snapshot(id).is_none());
+        // Only an expired positive catalog can launch another review. Capture
+        // that generation before an explicit admin reset, then prove its
+        // completed result cannot disable the newly enabled account.
+        manager.entries.lock()[0]
+            .credentials
+            .verified_model_catalog_expires_at_ms = Some(Utc::now().timestamp_millis() - 1);
         let review = manager.model_access_review_snapshot(id).unwrap();
         manager.set_disabled(id, false).unwrap();
         assert!(
@@ -17885,7 +17994,10 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["unrecognized.provider/novel".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec!["unrecognized.provider/claude-novel".to_string()]
+                )
                 .await
                 .is_err()
         );
@@ -17893,7 +18005,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["qwen3-coder".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec![
+                        "unrecognized.provider/novel".to_string(),
+                        "qwen3-coder".to_string()
+                    ]
+                )
                 .await
                 .unwrap()
         );
@@ -17914,6 +18032,71 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .is_none()
         );
         assert!(!manager.entries.lock()[0].disabled);
+
+        // A successful explicit empty catalog is distinct from a missing,
+        // malformed, or incomplete transport result. It confirms no models
+        // and uses the same persisted reason as a nonempty no-Claude catalog.
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, Vec::new())
+                .await
+                .unwrap()
+        );
+        assert!(manager.entries.lock()[0].disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::NoClaudeModels)
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_access_review_does_not_overwrite_a_newer_admin_priority_or_disable() {
+    run_isolated_postgres_fixture(|store| async move {
+        let credential = store
+            .insert_credential(&api_key_credential("model-access-review-admin-race"))
+            .await
+            .unwrap();
+        let id = credential.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            Config::default(),
+            vec![credential],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_priority(id, 9).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["amazon-ergo".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert_eq!(persisted.priority, 9);
+        assert!(!persisted.disabled);
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_disabled(id, true).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["claude-sonnet-5.5".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert!(persisted.disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::Manual)
+        );
     })
     .await;
 }
@@ -17970,5 +18153,100 @@ fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_tr
     assert_eq!(
         manager.runtime_config().request_screening,
         before.request_screening
+    );
+}
+
+#[path = "manager_cooldown_wait_tests.rs"]
+mod cooldown_wait_tests;
+
+#[test]
+fn forced_target_selection_respects_per_account_permissions_and_actual_model_cooldowns() {
+    use crate::model::forced_model_mapping::ForcedCredentialTarget;
+    let mut config = Config::default();
+    config.credential_warmup_requests = 0;
+    let accounts = vec![
+        KiroCredentials {
+            id: Some(1),
+            fast: 10,
+            access_token: Some("first-target-fixture".into()),
+            ..Default::default()
+        },
+        KiroCredentials {
+            id: Some(2),
+            access_token: Some("second-target-fixture".into()),
+            supported_models: vec!["claude-haiku-5-5".into()],
+            ..Default::default()
+        },
+    ];
+    let manager = MultiTokenManager::new(config, accounts, None, None, false).unwrap();
+    let mut targets: HashMap<_, _> = [
+        (
+            1,
+            ForcedCredentialTarget {
+                model: "qwen3-coder-next".into(),
+                rank: 0,
+                require_explicit_support: false,
+            },
+        ),
+        (
+            2,
+            ForcedCredentialTarget {
+                model: "claude-haiku-5-5".into(),
+                rank: 0,
+                require_explicit_support: true,
+            },
+        ),
+    ]
+    .into();
+    let chosen = manager
+        .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+        .unwrap();
+    assert_eq!(chosen.0, "qwen3-coder-next");
+    assert_eq!(chosen.1, HashSet::from([1]));
+    targets.get_mut(&1).unwrap().require_explicit_support = true;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    targets.get_mut(&1).unwrap().require_explicit_support = false;
+    targets.get_mut(&2).unwrap().rank = 0;
+    targets.get_mut(&1).unwrap().rank = 1;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    manager
+        .entries
+        .lock()
+        .iter_mut()
+        .find(|entry| entry.id == 2)
+        .unwrap()
+        .model_cooldowns
+        .insert(
+            "claude-haiku-5-5".into(),
+            CredentialModelCooldown {
+                model: "claude-haiku-5-5".into(),
+                until: Instant::now() + StdDuration::from_secs(30),
+                reason: Some("model_limit".into()),
+            },
+        );
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "qwen3-coder-next"
+    );
+    let failed = HashSet::from(["qwen3-coder-next".into(), "claude-haiku-5-5".into()]);
+    assert!(
+        manager
+            .select_forced_target(&targets, &failed, "/cc/v1/messages", None, false)
+            .is_none()
     );
 }

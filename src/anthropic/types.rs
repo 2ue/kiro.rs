@@ -69,6 +69,12 @@ pub struct Model {
     pub max_input_tokens: Option<i32>,
     #[serde(rename = "contextWindow", skip_serializing_if = "Option::is_none")]
     pub context_window: Option<i32>,
+    /// Official snake_case `max_input_tokens` and `capabilities`, set for the display models a
+    /// forced mapping lists (the camelCase fields above stay for existing clients).
+    #[serde(rename = "max_input_tokens", skip_serializing_if = "Option::is_none")]
+    pub official_max_input_tokens: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<serde_json::Value>,
 }
 
 /// 模型列表响应（Claude Code 协议分页字段 + 旧 `object` 字段）
@@ -385,6 +391,8 @@ mod tests {
                 max_tokens: 1,
                 max_input_tokens: None,
                 context_window: None,
+                official_max_input_tokens: None,
+                capabilities: None,
             })
             .collect()
     }
@@ -771,6 +779,10 @@ pub struct MessagesRequest {
         deserialize_with = "deserialize_stop_sequences"
     )]
     pub stop_sequences: Option<Vec<String>>,
+    /// Context editing (`context_management.edits`). Kiro has no equivalent; a forced model mapping
+    /// applies the clear edits locally before conversion. Not forwarded upstream.
+    #[serde(default, skip_serializing)]
+    pub context_management: Option<serde_json::Value>,
 }
 
 /// 反序列化 system 字段，支持字符串或数组格式
@@ -878,6 +890,10 @@ pub struct Tool {
     /// Prompt cache control for cacheable tool definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_control: Option<serde_json::Value>,
+    /// Per-member settings of a toolset entry such as `computer_toolset_20260801`
+    /// (`{"zoom": {"enabled": false}}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configs: Option<serde_json::Value>,
 }
 
 /// 内容块
