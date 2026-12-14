@@ -1,5 +1,6 @@
 export const kinds = {
   local: '本地规则',
+  session: '封控复用',
   third_party: '第三方审核',
   upstream: '上游信号',
   error: '审核异常',
@@ -47,7 +48,31 @@ export interface Hit {
   requiredSequence?: unknown
 }
 
+export const identityLabels: Record<string, string> = {
+  explicit_scoped_uuid: '请求 Key 与会话 UUID',
+  downstream_uuid: '请求 Key、下游用户与会话 UUID',
+  downstream_history: '下游用户与完整对话前缀',
+  missing_downstream_user: '缺少下游用户标识，仅处理本次',
+  missing_authenticated_key: '缺少鉴权 Key，仅处理本次',
+  missing_explicit_session: '缺少稳定会话标识，仅处理本次',
+  insufficient_history: '对话历史不足，仅处理本次',
+}
+
+export interface ModerationTrace {
+  stage: number
+  channelId: string
+  channelName: string
+  provider: string
+  model: string
+  status: string
+  reason?: string
+  scope?: string[]
+  categories?: string[]
+  scores?: Record<string, number>
+}
+
 export interface Screening {
+  incidentId?: string
   action?: string
   hits?: Hit[]
   matchedRules?: number
@@ -59,6 +84,7 @@ export interface Screening {
   target?: string
   facts?: Screening | null
   thirdPartyModeration?: {
+    channels?: ModerationTrace[]
     provider: string
     model: string
     categories?: string[]
@@ -83,6 +109,8 @@ export interface Incident {
   sessionBlocked: boolean
   verdict?: string
   data: {
+    sessionIdentityStatus?: string
+    downstreamUserHash?: string
     endpoint?: string
     model?: string
     stream?: boolean
@@ -114,7 +142,7 @@ export interface IncidentDetail extends Incident {
 export type IncidentResponse = {
   items: Incident[]
   total: number
-  summary: Record<'total' | 'pending' | 'local' | 'thirdParty' | 'upstream' | 'errors' | 'blocked', number>
+  summary: Record<'total' | 'pending' | 'local' | 'session' | 'thirdParty' | 'upstream' | 'errors' | 'blocked', number>
 }
 
 export const defaultFilters = {
@@ -154,6 +182,7 @@ export function actionLabel(row: Incident) {
 export function incidentTitle(row: Incident) {
   const facts = factsFor(row)
   if (row.kind === 'upstream') return signalLabels(row).join(' · ')
+  if (row.kind === 'session') return '沿用已有封控，跳过重复审核'
   if (row.kind === 'error') return facts.evaluationError || '审核未完成'
   if (row.kind === 'third_party' && facts.thirdPartyModeration) {
     const { provider, categories } = facts.thirdPartyModeration

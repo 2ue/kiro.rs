@@ -22259,6 +22259,275 @@ fn handling_fee_e2e_local_screening_never_creates_a_surcharge() {
     });
 }
 
+#[test]
+fn handling_fee_e2e_screening_local_and_existing_hold_have_independent_reasons() {
+    use crate::model::request_screening::{
+        ScreeningAction, ScreeningRule, UpstreamHandlingFeeReason,
+    };
+    run_handling_fee_e2e_fixture("fee-screening-hold", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let upstream =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        for legacy in [false, true] {
+            for reason in [
+                UpstreamHandlingFeeReason::LocalRule,
+                UpstreamHandlingFeeReason::ExistingSessionHold,
+            ] {
+                let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    1,
+                    0,
+                    |config| {
+                        handling_fee_e2e_enabled_policy_config(config, true);
+                        let screening = &mut config.request_screening;
+                        if legacy {
+                            screening.global_policy = None;
+                        }
+                        let policy = &mut screening.session_protection;
+                        policy.block_on_local_rule = true;
+                        policy.non_retryable_local_interception = true;
+                        policy.non_retryable_upstream_refusal = true;
+                        policy.handling_fee.chargeable_reasons = vec![reason];
+                        policy.handling_fee.max_added_output_tokens = 123;
+                        screening.rules.push(ScreeningRule {
+                            id: "screening-fee".into(),
+                            name: "private-rule-name".into(),
+                            action: ScreeningAction::Block,
+                            keyword_groups: vec![vec!["EventStream fixture".into()]],
+                            ..Default::default()
+                        });
+                    },
+                    None,
+                    Some(store.clone()),
+                );
+                for stream in [false, true] {
+                    let session = uuid::Uuid::new_v4().to_string();
+                    let mut ids = HashSet::new();
+                    for index in 0..3 {
+                        let (status, id, body) = call_handler_eventstream_fault_on_session(
+                            app.clone(),
+                            stream,
+                            &session,
+                        )
+                        .await;
+                        let record = usage_record_for_request(&recorder, &id);
+                        assert!(ids.insert(id));
+                        let data = record.error_metadata.unwrap();
+                        let charge =
+                            (index == 0) == (reason == UpstreamHandlingFeeReason::LocalRule);
+                        if charge {
+                            assert_eq!(status, StatusCode::OK, "{legacy}/{stream}/{index}: {body}");
+                            assert!(!body.contains("private-rule-name"));
+                            assert_eq!(record.output_tokens, 123);
+                            assert_eq!(
+                                handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                                123
+                            );
+                            assert_eq!(data["handlingFeeAssessment"]["finalDecision"], "charge");
+                            assert_eq!(
+                                data["handlingFeeAssessment"]["observedUpstreamRefusal"],
+                                false
+                            );
+                            assert_eq!(
+                                data["upstreamTokenSurcharge"]["chargeableReason"],
+                                json!(reason)
+                            );
+                            assert_eq!(data["upstreamTokenSurcharge"]["rawOutputTokens"], 0);
+                            assert_eq!(data["upstreamTokenSurcharge"]["addedOutputTokens"], 123);
+                        } else {
+                            assert_eq!(
+                                status,
+                                StatusCode::BAD_REQUEST,
+                                "{legacy}/{stream}/{index}: {body}"
+                            );
+                            assert_eq!(record.output_tokens, 0);
+                            assert!(data.get("upstreamTokenSurcharge").is_none());
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(upstream.hits(), 0);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_screening_moderation_uses_terminal_decision_all_protocols() {
+    use crate::model::request_screening::{
+        ScreeningAction, ScreeningRule, UpstreamHandlingFeeReason,
+    };
+    run_handling_fee_e2e_fixture("fee-screening-model", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let upstream =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let mock = Router::new().route(
+            "/v1/moderations",
+            axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+                if body["model"] == "unavailable" {
+                    axum::Json(json!({"results":[]}))
+                } else {
+                    axum::Json(json!({"results":[{"flagged":true}]}))
+                }
+            }),
+        );
+        let serve = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        for (model, observe) in [
+            ("moderate", false),
+            ("moderate", true),
+            ("unavailable", false),
+        ] {
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &upstream.base_url,
+                1,
+                0,
+                |config| {
+                    handling_fee_e2e_enabled_policy_config(config, false);
+                    let screening = &mut config.request_screening;
+                    screening.observe_only = observe;
+                    screening.rules.push(ScreeningRule {
+                        id: "screening-observation".into(),
+                        name: "observation".into(),
+                        action: ScreeningAction::Observe,
+                        keyword_groups: vec![vec!["EventStream fixture".into()]],
+                        ..Default::default()
+                    });
+                    screening.third_party_moderation.enabled = true;
+                    screening.third_party_moderation.base_url = base_url.clone();
+                    screening.third_party_moderation.model = model.into();
+                    screening.third_party_moderation.api_key = "mock".into();
+                    screening.session_protection.handling_fee.chargeable_reasons = vec![
+                        UpstreamHandlingFeeReason::LocalRule,
+                        UpstreamHandlingFeeReason::ThirdPartyModeration,
+                    ];
+                },
+                None,
+                Some(store.clone()),
+            );
+            for stream in [false, true] {
+                for path in ["/cc/v1/messages", "/v1/chat/completions", "/v1/responses"] {
+                    let (status, headers, body) =
+                        call_handling_fee_protocol_fixture(app.clone(), path, stream).await;
+                    let record = usage_record_for_request(
+                        &recorder,
+                        headers["request-id"].to_str().unwrap(),
+                    );
+                    let data = record.error_metadata.unwrap();
+                    if model == "unavailable" {
+                        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+                        assert_eq!(record.output_tokens, 0);
+                        assert!(data.get("upstreamTokenSurcharge").is_none());
+                    } else if observe {
+                        assert_eq!(status, StatusCode::OK, "{body}");
+                        assert!(data.get("upstreamTokenSurcharge").is_none());
+                    } else {
+                        assert_eq!(status, StatusCode::OK, "{body}");
+                        assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 1234);
+                        assert_eq!(record.output_tokens, 1234);
+                        assert_eq!(
+                            data["upstreamTokenSurcharge"]["chargeableReason"],
+                            "third_party_moderation"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(upstream.hits(), 6);
+        serve.abort();
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_screening_external_direct_and_risk_transfer() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, ScreeningAction, ScreeningRule, UpstreamHandlingFeeReason,
+    };
+    run_handling_fee_e2e_fixture("fee-screening-external", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        for transfer in [false, true] {
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                1,
+                0,
+                |config| {
+                    handling_fee_e2e_config(config);
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_direct_policy_enabled = !transfer;
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: transfer,
+                        external_pool_enabled: !transfer,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.rules.push(ScreeningRule {
+                        id: "local-rule".into(),
+                        name: "screening".into(),
+                        action: ScreeningAction::Block,
+                        keyword_groups: vec![vec!["EventStream fixture".into()]],
+                        ..Default::default()
+                    });
+                    config
+                        .request_screening
+                        .session_protection
+                        .handling_fee
+                        .chargeable_reasons = vec![UpstreamHandlingFeeReason::LocalRule];
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            for stream in [false, true] {
+                let before = external.state.hits();
+                let (status, id, body) = call_handler_eventstream_fault(app.clone(), stream).await;
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(status, StatusCode::OK, "{transfer} {stream}: {body}");
+                assert_eq!(external.state.hits() - before, usize::from(transfer));
+                assert_eq!(local.hits(), 0);
+                assert_eq!(
+                    handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                    i64::from(record.output_tokens)
+                );
+                let data = record.error_metadata.unwrap();
+                if transfer {
+                    assert!(body.contains("fake-normalized-external-ok"), "{body}");
+                    assert!(data.get("upstreamTokenSurcharge").is_none());
+                } else {
+                    assert_eq!(record.output_tokens, 1234);
+                    assert_eq!(
+                        data["upstreamTokenSurcharge"]["chargeableReason"],
+                        "local_rule"
+                    );
+                }
+            }
+        }
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
 fn filtered_tool_fixture_request(stream: bool, available: bool, no_tools: bool) -> Request<Body> {
     let mut body = json!({
         "model":"claude-opus-5-5", "max_tokens":8192, "stream":stream,
@@ -27228,6 +27497,19 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
                         Some(store.clone()),
                     );
                     let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                    // Keep coordinator startup outside the preflight deadline.
+                    // This fixture exercises local validation after one external attempt.
+                    assert!(
+                        external_manager
+                            .has_immediately_available_pool_for_route_and_model(
+                                &manager.runtime_config_snapshot().external_pools,
+                                "/v1/messages",
+                                "claude-sonnet-4-20250514",
+                                Duration::from_secs(5),
+                            )
+                            .await,
+                        "external fixture must be ready before {kind}"
+                    );
                     // Release capacity synchronously at the source's actual
                     // request, so Local parse (not queue timing) owns the exit.
                     let held = Arc::new(StdMutex::new(Some(

@@ -42,11 +42,21 @@ forced 版本的内部摘要调用继承主请求的保护配置和会话身份�
 
 `deliveryBilling` 是计量诊断。成功记录携带它时，管理页显示“计量与计费详情”，不会仅据此显示“错误元数据”。
 
-## 独立上游拒绝附加用量
+## 风险拒绝附加用量
 
-`handlingFee.enabled` 与会话保护总开关分离，默认关闭。它把明确允许收费的终态上游内容拒绝，投影为请求计量里的**附加输出 token**；它不修改真实上游 usage，也不代表 K1 已经直接从用户余额扣了一笔固定美元费用。最终计费仍按服务现有 usage 计费路径处理。
+`requestScreening.sessionProtection.handlingFee.enabled` 与会话保护总开关分离，默认关闭。命中收费范围的最终拒绝，按既有 usage 计费路径结算**附加输出 token**，真实上游用量另存。成功结算的预检拒绝返回 HTTP 200 普通拒答消息及标准用量，未收费时沿用 400 或 403 错误响应。
 
-收费资格不再复用 `upstreamErrorMarkers`。该字段只用于可信上游错误的风控/会话保护匹配；收费由独立的 `chargeableReasons` 白名单决定，缺省仅含 `CONTENT_FILTERED` 和 `CYBER`。模型权限不足（包括 `model_access_restricted`）、selected-model 会话无法继续、认证失败、限流、超时、网络故障、5xx、本地拦截、未知原因及可信内部探针均不收费。内部探针 Key 必须显式标记，默认关闭；不要把普通用户 Key 标为探针。
+`handlingFee.chargeableReasons` 缺省只包含前两项。单独选中后续会话时，首次拦截不收费，之后同一会话每次被直接拒绝才收费。全选表示涵盖全部五类拒绝，空列表关闭所有原因。
+
+| 配置值 | 收费条件 |
+| --- | --- |
+| `content_filtered` | 上游明确内容过滤且完整终止 |
+| `cyber` | 上游明确 CYBER 拒绝且完整终止 |
+| `local_rule` | 本地规则或推理提取检查导致最终拒绝 |
+| `third_party_moderation` | 模型审核导致最终拒绝 |
+| `existing_session_hold` | 已封控会话再次请求，按当前策略直接拒绝 |
+
+仅记录、转池成功、普通空回、模型权限不足（包括 `model_access_restricted`）、selected-model 会话无法继续、认证失败、限流、审核异常、网络故障、5xx、未知原因及可信内部探针均不因这些事件收费。内部探针 Key 必须显式标记，默认关闭。`upstreamErrorMarkers` 只用于风控和会话保护。
 
 USD 折算模式和直接 token 模式都会先得到目标附加量，再按 `maxAddedOutputTokens` 封顶。缺省上限为 100,000，服务硬上限也为 100,000；旧配置缺字段时保留原 enabled 状态并使用有限默认值。这里限制的是**附加量**，真实上游输出不会被裁短；总 billable output 可以是原始输出加上封顶后的附加量。超大的美元配置或直接 token 配置不能绕过 cap。附加用量为零时不增加输出 token。
 

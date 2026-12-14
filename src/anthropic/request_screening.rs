@@ -656,9 +656,25 @@ pub(crate) fn inspect(
     key: Option<&str>,
     preview: bool,
 ) -> Result<Vec<ScreeningHit>, String> {
+    inspect_scoped(body, config, route, key, None, preview)
+}
+
+pub(crate) fn inspect_scoped(
+    body: &[u8],
+    config: &RequestScreeningConfig,
+    route: &str,
+    key: Option<&str>,
+    downstream_user: Option<&str>,
+    preview: bool,
+) -> Result<Vec<ScreeningHit>, String> {
     if !config.enabled() {
         return Ok(Vec::new());
     }
+    let repeat_scope = if config.session_protection.require_downstream_user {
+        downstream_user
+    } else {
+        downstream_user.or(key)
+    };
     let rules = compiled(config)?;
     let request = serde_json::from_slice::<Request<'_>>(body)
         .map_err(|_| "筛查样本必须是含messages数组的请求JSON".to_string())?;
@@ -901,7 +917,7 @@ pub(crate) fn inspect(
                             rule,
                             input,
                             route,
-                            key,
+                            repeat_scope,
                             request.model.as_deref().unwrap_or(""),
                             now,
                             preview,

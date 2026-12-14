@@ -1,5 +1,5 @@
-//! Session holds use an authenticated key and an explicit UUID only. A cache
-//! fingerprint, IP, user agent or random upstream conversation ID is not a chat.
+//! Holds use the request key and a scoped session. Only opt-in, user-scoped
+//! history matching may stand in for a missing UUID.
 use bytes::Bytes;
 use http::HeaderMap;
 use serde::Deserialize;
@@ -20,14 +20,19 @@ fn canonical_uuid(value: &str) -> Option<String> {
     (!uuid.is_nil()).then(|| uuid.hyphenated().to_string())
 }
 
-pub(crate) fn metadata_session_id(metadata: &Value) -> Option<String> {
-    if let Some(session) = metadata
+fn metadata_session_id(metadata: &Value) -> Result<Option<String>, &'static str> {
+    let session = metadata
         .get("session_id")
         .and_then(Value::as_str)
-        .and_then(canonical_uuid)
-    {
-        return Some(session);
+        .and_then(canonical_uuid);
+    let embedded = embedded_session_id(metadata);
+    if session.is_some() && embedded.is_some() && session != embedded {
+        return Err("Conflicting session UUIDs in metadata.");
     }
+    Ok(session.or(embedded))
+}
+
+fn embedded_session_id(metadata: &Value) -> Option<String> {
     let user = metadata.get("user_id").and_then(Value::as_str)?;
     if let Ok(value) = serde_json::from_str::<Value>(user)
         && let Some(id) = value
@@ -54,7 +59,9 @@ pub(crate) fn explicit_session_id(
         .ok()
         .and_then(|v| v.metadata)
         .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
-        .and_then(|v| metadata_session_id(&v));
+        .map(|v| metadata_session_id(&v))
+        .transpose()?
+        .flatten();
     let mut values = headers.get_all(SESSION_HEADER).iter();
     let header = values
         .next()
@@ -71,7 +78,7 @@ pub(crate) fn explicit_session_id(
 
 /// Preserve only explicit session identity when translating OpenAI protocols.
 pub(crate) fn translated_metadata(request: &serde_json::Map<String, Value>) -> Option<Value> {
-    let session = request.get("metadata").and_then(metadata_session_id)?;
+    let session = metadata_session_id(request.get("metadata")?).ok()??;
     Some(json!({"user_id":json!({"session_id":session}).to_string()}))
 }
 
@@ -80,6 +87,10 @@ pub(crate) struct ProtectionContext {
     pool: PgPool,
     pub session_id: Option<String>,
     key_id: Option<String>,
+    subject: Option<String>,
+    identity_status: &'static str,
+    history_prefixes: Vec<String>,
+    matched_prefix: std::sync::OnceLock<String>,
     raw_body: Bytes,
     rules_hash: String,
     model: Option<String>,
@@ -109,6 +120,7 @@ impl ProtectionContext {
         config: SessionProtectionConfig,
         headers: &HeaderMap,
         body: Bytes,
+        normalized: &[u8],
         endpoint: String,
         key_id: Option<String>,
         key_name: Option<String>,
@@ -122,13 +134,19 @@ impl ProtectionContext {
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.chars().take(1024).collect::<String>())
         };
-        let session_id = if config.enabled {
-            explicit_session_id(headers, &body)?
-        } else {
-            explicit_session_id(headers, &body).unwrap_or(None)
-        };
+        let identity = super::screening_identity::resolve(
+            headers,
+            &body,
+            normalized,
+            key_id.as_deref(),
+            &config,
+        )?;
         Ok(Arc::new(Self {
-            session_id,
+            session_id: identity.session,
+            subject: identity.subject,
+            identity_status: identity.status,
+            history_prefixes: identity.prefixes,
+            matched_prefix: Default::default(),
             config,
             pool,
             key_id,
@@ -147,11 +165,33 @@ impl ProtectionContext {
         }))
     }
 
+    pub(crate) fn downstream_user(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    pub(crate) fn conversation_id(&self) -> Option<&String> {
+        self.matched_prefix.get().or(self.session_id.as_ref())
+    }
+
     pub(crate) async fn existing_block(&self) -> anyhow::Result<Option<String>> {
         if !self.config.enabled {
             return Ok(None);
         }
-        let (Some(key), Some(session)) = (&self.key_id, &self.session_id) else {
+        let Some(key) = &self.key_id else {
+            return Ok(None);
+        };
+        if !self.history_prefixes.is_empty() {
+            let found = tokio::time::timeout(
+                STORE_TIMEOUT,
+                screening::blocked_prefix(&self.pool, key, &self.history_prefixes),
+            )
+            .await??;
+            return Ok(found.map(|(prefix, incident)| {
+                self.matched_prefix.get_or_init(|| prefix);
+                incident
+            }));
+        }
+        let Some(session) = &self.session_id else {
             return Ok(None);
         };
         tokio::time::timeout(STORE_TIMEOUT, screening::blocked(&self.pool, key, session)).await?
@@ -184,13 +224,15 @@ impl ProtectionContext {
         data["userAgent"] = json!(self.user_agent);
         data["forwardedAddress"] = json!(self.forwarded_address);
         data["addressSource"] = json!("untrusted_forwarded_header_not_peer_ip");
-        data["sessionIdentityStatus"] = json!(if self.session_id.is_none() {
-            "missing_explicit_session"
-        } else if self.key_id.is_none() {
-            "missing_authenticated_key"
+        data["sessionIdentityStatus"] = if self.matched_prefix.get().is_some() {
+            json!("downstream_history")
         } else {
-            "explicit_scoped_uuid"
-        });
+            json!(self.identity_status)
+        };
+        if let Some(user) = &self.subject {
+            data["downstreamUserHash"] = json!(user);
+        }
+        let hold = hold && self.matched_prefix.get().is_none();
         data["sessionBlockRequested"] = json!(hold);
         data["sessionBlockApplied"] =
             json!(hold && self.session_id.is_some() && self.key_id.is_some());
@@ -199,7 +241,7 @@ impl ProtectionContext {
             id: id.clone(),
             request_id: request.to_string(),
             request_key_id: self.key_id.clone(),
-            conversation_id: self.session_id.clone(),
+            conversation_id: self.conversation_id().cloned(),
             credential_id: credential,
             source: source.to_string(),
             data,
@@ -343,10 +385,14 @@ mod tests {
         let r = json!({"metadata":{"session_id":"0b4445e1-f5be-49e1-87ce-62bbc28ad705","private":"not forwarded"}});
         let m = translated_metadata(r.as_object().unwrap()).unwrap();
         assert_eq!(
-            metadata_session_id(&m),
+            metadata_session_id(&m).unwrap(),
             Some("0b4445e1-f5be-49e1-87ce-62bbc28ad705".into())
         );
         assert!(!m.to_string().contains("private"));
+        let mut conflicting = m;
+        conflicting["session_id"] = json!(uuid::Uuid::new_v4().to_string());
+        let body = serde_json::to_vec(&json!({"metadata": conflicting})).unwrap();
+        assert!(explicit_session_id(&HeaderMap::new(), &body).is_err());
     }
 
     #[test]

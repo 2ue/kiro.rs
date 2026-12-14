@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Gauge,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { loadedRequestScreening } from '@/lib/request-screening-policy'
+import { screeningProblem } from '@/lib/screening-settings'
 import {
   ErrorState,
   LoadingState,
@@ -125,7 +126,7 @@ const runtimeSections: Array<{
   { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
-  { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
+  { key: 'screening', title: '请求筛查', desc: '账号池、审核流程与命中处置', icon: <Shield className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
   { key: 'versionEndpoint', title: '版本与端点', desc: '客户端版本生命周期和同账号端点故障转移', icon: <GitBranch className="h-4 w-4" /> },
@@ -653,6 +654,18 @@ export function RuntimePage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const section = searchParams.get('section')
   const activeSection = runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
+  const activeTab = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const tab = activeTab.current
+    const list = tab?.parentElement
+    if (!tab || !list) return
+    const observer = new ResizeObserver(() => {
+      if (list.scrollWidth <= list.clientWidth) return
+      list.scrollLeft += tab.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - tab.offsetWidth) / 2
+    })
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [activeSection, config.isLoading])
   const setActiveSection = (key: RuntimeSectionKey) => setSearchParams({ section: key }, { replace: true })
   const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
   const hasDraftChanges = savedDraft !== null && runtimeConfigDraftFingerprint(draft) !== runtimeConfigDraftFingerprint(savedDraft)
@@ -743,6 +756,12 @@ export function RuntimePage() {
 
   const save = () => {
     if (!hasDraftChanges || conflict) return
+    const problem = screeningProblem(draft.requestScreening)
+    if (problem) {
+      setSearchParams({ section: 'screening', panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
+        ...(problem.channel && { channel: problem.channel }) }, { replace: true })
+      return toast.error(problem.message)
+    }
     const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
     if (invalidDefinedCacheRoute)
       return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
@@ -778,6 +797,9 @@ export function RuntimePage() {
       },
       onError: (e) => {
         const message = extractErrorMessage(e)
+        const ruleId = message.match(/规则 ([\w-]+) /)?.[1]
+        if (ruleId && draft.requestScreening.rules.some(r => r.id === ruleId))
+          setSearchParams({ section: 'screening', panel: 'rules', rule: ruleId }, { replace: true })
         // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
         if (message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
         toast.error(`保存失败: ${message}`)
@@ -859,6 +881,7 @@ export function RuntimePage() {
                   key={section.key}
                   type="button"
                   role="tab"
+                  ref={active ? activeTab : undefined}
                   aria-selected={active}
                   className={`flex min-w-[12rem] items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors lg:min-w-0 ${
                     active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -883,7 +906,7 @@ export function RuntimePage() {
         </aside>
 
         <section className="min-w-0 rounded-xl bg-card p-4 shadow-sm">
-          <div className="mb-5 flex items-start gap-3">
+          {activeSection !== 'screening' && <div className="mb-5 flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
               {activeMeta.icon}
             </span>
@@ -891,7 +914,7 @@ export function RuntimePage() {
               <h2 className="text-base font-semibold text-foreground">{activeMeta.title}</h2>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">{activeMeta.desc}</p>
             </div>
-          </div>
+          </div>}
 
           <div className="space-y-4">
             {activeSection === 'loadBalancing' && (
@@ -1827,7 +1850,14 @@ export function RuntimePage() {
             )}
 
             {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
-            {activeSection === 'screening' && savedDraft && <RequestScreeningSection initialRule={searchParams.get('rule') ?? undefined} value={draft.requestScreening} onChange={set('requestScreening')} />}
+            {activeSection === 'screening' && savedDraft && <RequestScreeningSection
+              value={draft.requestScreening} saved={savedDraft.requestScreening} onChange={set('requestScreening')}
+              guard={draft.reasoningExtractionGuard} savedGuard={savedDraft.reasoningExtractionGuard} setGuard={set('reasoningExtractionGuard')}
+              reset={() => setDraft(current => ({
+                ...current, requestScreening: savedDraft.requestScreening, reasoningExtractionGuard: savedDraft.reasoningExtractionGuard,
+              }))}
+              save={save} saveDisabled={saveDisabled} saving={updateConfig.isPending} conflict={conflict}
+            />}
 
           {activeSection === 'compat' && (
               <div className="space-y-4">

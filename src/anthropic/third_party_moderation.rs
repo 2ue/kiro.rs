@@ -225,7 +225,7 @@ async fn moderate_qwen(
     };
     Ok(ModerationResult {
         flagged: score >= threshold && score > 0.0,
-        review: false,
+        review: safety == "controversial" && score < threshold,
         provider: "qwen3guard",
         model: config.model.clone(),
         scores: categories
@@ -601,9 +601,11 @@ mod tests {
         config.provider = ThirdPartyModerationProvider::Qwen3Guard;
         config.model = "Qwen/Qwen3Guard-Gen-0.6B".into();
         config.api_key.clear();
-        assert!(!moderate(&config, "example").await.unwrap().flagged);
+        let review = moderate(&config, "example").await.unwrap();
+        assert!(!review.flagged && review.review);
         config.block_threshold_percent = 50;
-        assert!(moderate(&config, "example").await.unwrap().flagged);
+        let block = moderate(&config, "example").await.unwrap();
+        assert!(block.flagged && !block.review);
         task.abort();
     }
 }

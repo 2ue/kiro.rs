@@ -13,7 +13,7 @@ import {
 import { useRuntimeConfig } from '@/hooks/use-credentials'
 import {
   actions, bodyMatches, displayBody, factsFor, incidentTitle, kinds, reasonLabel, signalLabels, sources, timestamp, verdicts,
-  type Incident, type IncidentDetail, type Hit,
+  identityLabels, type Incident, type IncidentDetail, type Hit, type ModerationTrace,
 } from '@/lib/screening-review'
 import { extractErrorMessage } from '@/lib/utils'
 import type { ScreeningRule } from '@/types/api'
@@ -23,7 +23,10 @@ function messageFor(error: unknown) {
   return typeof message === 'string' ? message : extractErrorMessage(error)
 }
 
-function RawRequest({ raw, words, search }: { raw: string; words: string[]; search: string }) {
+function RawRequest({ raw, words, search, onObserve }: {
+  raw: string; words: string[]; search: string; onObserve?: (text: string) => void
+}) {
+  const [selection, setSelection] = useState('')
   const [formatted, setFormatted] = useState(!search && raw.length < 1024 * 1024)
   const [find, setFind] = useState(search)
   const [index, setIndex] = useState(0)
@@ -65,7 +68,13 @@ function RawRequest({ raw, words, search }: { raw: string; words: string[]; sear
     {!!words.length && <div className="flex flex-wrap gap-2">{words.map(word =>
       <Button key={word} size="xs" className="max-w-full" variant="secondary" onClick={() => locate(word)}><span className="truncate">{word}</span></Button>)}</div>}
     {matches > visible && <p className="text-xs text-muted-foreground">仅高亮和定位前 {visible} 处，可缩小搜索范围。</p>}
-    <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-6">
+    {onObserve && <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs text-muted-foreground">选中原文中的关键词可添加观察规则，最多 120 字。</span>
+      <Button size="xs" variant="outline" disabled={!selection || selection.length > 120} onClick={() => onObserve(selection)}>用选中内容添加观察</Button>
+    </div>}
+    <pre onMouseUp={() => setSelection(window.getSelection()?.toString().trim() ?? '')}
+      onTouchEnd={() => setSelection(window.getSelection()?.toString().trim() ?? '')}
+      className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-6">
       {parts.map((part, i) => i % 2 ? <mark key={i} ref={i === index * 2 + 1 ? active : undefined}
         aria-current={i === index * 2 + 1 || undefined} className="rounded bg-amber-200 text-slate-950 aria-current:bg-amber-400 aria-current:ring-1 aria-current:ring-amber-600">{part}</mark> : part)}
     </pre>
@@ -100,7 +109,40 @@ function RuleHit({ hit, rule, busy, change }: {
   </div>
 }
 
-export function IncidentSheet({ row, initialTab, rawSearch, onClose, onChange }: {
+const outcomes: Record<string, string> = {
+  passed: '通过', blocked: '拦截', observed: '仅记录', skipped: '跳过', failed: '审核异常',
+}
+
+function ChannelTrace({ channels }: { channels: ModerationTrace[] }) {
+  return <section className="divide-y rounded-lg border">
+    <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+      <strong>模型审核过程</strong>
+      <Link className="text-xs text-primary hover:underline" to="/runtime?section=screening&panel=moderation">配置审核</Link>
+    </div>
+    {channels.map(channel => {
+      const { status, channelName, provider, model, reason, scope, scores, categories } = channel
+      const tone = status === 'failed' ? 'error' : status === 'blocked' ? 'warning' : status === 'passed' ? 'success' : 'neutral'
+      return <div key={channel.channelId} className="space-y-1 break-all p-3 text-xs leading-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">阶段 {channel.stage}</span>
+          <strong className="mr-auto">{channelName || provider}</strong>
+          <Badge tone={tone}>{outcomes[status] || status}</Badge>
+        </div>
+        <p className="text-muted-foreground">{[provider, model, scope?.map(key => sources[key] || key).join('、')].filter(Boolean).join(' · ')}</p>
+        {reason && <p>{reason}</p>}
+        {!!categories?.length && <p>分类 · {categories.join('、')}</p>}
+        {scores && Object.keys(scores).length > 0 && <details>
+          <summary className="cursor-pointer text-primary">查看分类分数</summary>
+          {Object.entries(scores).sort((a,b) => b[1] - a[1]).map(([name, score]) =>
+            <p className="flex justify-between gap-3" key={name}><span>{name}</span><span>{(score * 100).toFixed(1)}%</span></p>)}
+        </details>}
+      </div>
+    })}
+  </section>
+}
+
+export function IncidentSheet({ row, initialTab, rawSearch, onTrace, onClose, onChange }: {
+  onTrace: (keyword: string, field: string, session?: string) => void
   row: Incident; initialTab: string; rawSearch: string; onClose: () => void; onChange: () => void
 }) {
   const [tab, setTab] = useState(initialTab)
@@ -185,7 +227,17 @@ export function IncidentSheet({ row, initialTab, rawSearch, onClose, onChange }:
                 <p className="text-xs leading-5 text-muted-foreground">{row.signals.includes('model_access_restricted') ? '模型权限信号需核对账号状态。' : '此信号用于排查疑似漏检。空回也可能由上游异常引起，请结合原文复核。'}</p>
               </div>}
               {facts.evaluationFailed && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">审核未完成 · {facts.moderationProvider} {facts.evaluationError}</div>}
-              {third && <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
+              {data.sessionIdentityStatus && <div className="space-y-2 rounded-lg border p-3 text-xs">
+                <p className="font-medium">会话识别 · {identityLabels[data.sessionIdentityStatus] || data.sessionIdentityStatus}</p>
+                {row.kind === 'session' && <p className="text-muted-foreground">已沿用首次封控标记，本次跳过本地规则和模型审核。</p>}
+                <div className="flex flex-wrap gap-2">
+                  {facts.incidentId && facts.incidentId !== row.id && <Button size="xs" variant="outline" onClick={() => onTrace(facts.incidentId!, 'identity')}>定位首次封控</Button>}
+                  {row.conversationId && <Button size="xs" variant="outline" onClick={() => onTrace('', 'all', row.id)}>查看同一会话</Button>}
+                  {data.downstreamUserHash && <Button size="xs" variant="outline" onClick={() => onTrace(data.downstreamUserHash!, 'identity')}>查看同一下游用户</Button>}
+                </div>
+              </div>}
+              {!!third?.channels?.length && <ChannelTrace channels={third.channels} />}
+              {third && !third.channels?.length && <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
                 <strong className="break-all text-sm">{third.provider} · {third.model}</strong>
                 <p className="text-xs text-muted-foreground">{third.flagged ? '审核命中' : third.reviewSuggested ? '供应商建议复核' : '审核通过'}</p>
                 {!!third.categories?.length && <p className="break-all text-xs">审核分类 · {third.categories.join('、')}</p>}
@@ -196,7 +248,7 @@ export function IncidentSheet({ row, initialTab, rawSearch, onClose, onChange }:
                     <span className="text-right tabular-nums">{(score * 100).toFixed(1)}%</span>
                   </div>)}
               </div>}
-              {facts.hits?.map((hit, i) => <RuleHit key={hit.rule + i} hit={hit} busy={busy || runtime.isFetching} change={changeRule}
+              {facts.hits?.filter(hit => hit.source !== 'third_party' || !third?.channels?.length).map((hit, i) => <RuleHit key={hit.rule + i} hit={hit} busy={busy || runtime.isFetching} change={changeRule}
                 rule={runtime.data?.requestScreening?.rules.find(rule => rule.id === hit.rule)} />)}
               {facts.truncated && <p className="text-xs text-muted-foreground">共命中 {facts.matchedRules} 条规则，已按存储上限截取明细。</p>}
               {row.kind !== 'error' && <div className="space-y-2 rounded-lg border border-dashed p-3">
@@ -220,7 +272,12 @@ export function IncidentSheet({ row, initialTab, rawSearch, onClose, onChange }:
                 <pre className="mt-2 whitespace-pre-wrap break-all rounded-lg bg-muted/40 p-3 text-xs leading-5">{JSON.stringify(data, null, 2)}</pre></details>
               <Button className="w-full" onClick={() => setTab('review')}>填写复核意见</Button>
             </TabsContent>
-            <TabsContent value="raw" className="mt-4"><RawRequest raw={current.rawBody} words={words} search={rawSearch} /></TabsContent>
+            <TabsContent value="raw" className="mt-4"><RawRequest raw={current.rawBody} words={words} search={rawSearch}
+              onObserve={row.kind === 'error' ? undefined : text => {
+                setKeyword(text)
+                setTab('evidence')
+                requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="观察关键词"]')?.focus())
+              }} /></TabsContent>
             <TabsContent value="review" className="mt-4 space-y-4">
               <div className="space-y-3 rounded-lg border bg-card p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">人工复核</h3>

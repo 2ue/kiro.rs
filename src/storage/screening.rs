@@ -24,6 +24,22 @@ pub(crate) async fn blocked(
         .bind(key).bind(session).fetch_optional(pool).await?)
 }
 
+pub(crate) async fn blocked_prefix(
+    pool: &PgPool,
+    key: &str,
+    prefixes: &[String],
+) -> anyhow::Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT conversation_id,incident_id FROM screening_session_blocks
+         WHERE request_key_id=$1 AND conversation_id=ANY($2) AND released_at IS NULL
+         ORDER BY array_position($2,conversation_id) DESC LIMIT 1",
+    )
+    .bind(key)
+    .bind(prefixes)
+    .fetch_optional(pool)
+    .await?)
+}
+
 pub(crate) async fn record(
     pool: &PgPool,
     mut item: NewIncident,
@@ -82,6 +98,7 @@ pub(crate) struct IncidentQuery {
     pub review: Option<String>,
     pub field: Option<String>,
     pub keyword: String,
+    pub session_of: Option<String>,
 }
 
 impl IncidentQuery {
@@ -95,13 +112,20 @@ impl IncidentQuery {
         {
             return Err("页码、每页条数或时间范围无效");
         }
+        if self
+            .session_of
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > 200 || id.contains('\0'))
+        {
+            return Err("会话来源记录 ID 无效");
+        }
         if self.keyword.chars().count() > 200 || self.keyword.contains('\0') {
             return Err("搜索词最多 200 个字符，不能含空字符");
         }
         for (value, valid) in [
             (
                 &self.kind,
-                &["local", "third_party", "upstream", "error"][..],
+                &["local", "third_party", "upstream", "error", "session"][..],
             ),
             (&self.side, &["local", "external"][..]),
             (
@@ -153,6 +177,7 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
             SELECT i.*, COALESCE(NULLIF(i.data#>'{requestScreening,facts}','null'),NULLIF(i.data->'requestScreening','null'),
                      NULLIF(i.data#>'{poolScreening,facts}','null'),i.data->'poolScreening') AS facts,
                 CASE
+                 WHEN i.source='existing_session_hold' THEN 'session'
                  WHEN i.source='screening_error' THEN 'error'
                  WHEN i.source IN ('upstream_refusal','external_upstream_refusal','upstream_empty') THEN 'upstream'
                  WHEN i.source='third_party_moderation'
@@ -198,10 +223,14 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
             sql.push(" AND COALESCE(i.data#>>'{requestScreening,target}',i.data#>>'{poolScreening,target}') IN ('local','external')");
         }
         Some(action) => {
-            sql.push(" AND i.kind IN ('local','third_party') AND i.facts->>'action' = ")
+            sql.push(" AND i.kind IN ('local','third_party','session') AND i.facts->>'action' = ")
                 .push_bind(action);
         }
         None => {}
+    }
+    if let Some(id) = &q.session_of {
+        sql.push(" AND (i.request_key_id,i.conversation_id) = (SELECT request_key_id,conversation_id FROM screening_incidents WHERE id=")
+            .push_bind(id).push(")");
     }
     let term = q.keyword.trim();
     if !term.is_empty() {
@@ -214,10 +243,10 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
             }
             "rule" => "concat_ws(' ',i.facts->'hits', i.facts->'thirdPartyModeration')",
             "identity" => {
-                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
+                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.data->>'downstreamUserHash',i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
             }
             _ => {
-                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.source,i.data->>'model',i.data->>'endpoint',i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',i.facts->'hits',i.facts->'thirdPartyModeration',i.data->'upstreamRefusal',i.data->'matchedErrorMarkers',i.signals,i.data->>'reason',i.data->'riskError',i.data#>>'{requestScreening,evaluationError}',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
+                "concat_ws(' ',i.id,i.request_id,i.request_key_id,i.conversation_id,i.credential_id,i.source,i.data->>'downstreamUserHash',i.data->>'model',i.data->>'endpoint',i.data->>'ingressId',i.data->>'requestKeyName',i.data->>'credentialLabel',i.data->>'externalPoolId',i.data->>'externalPoolName',i.facts->'hits',i.facts->'thirdPartyModeration',i.data->'upstreamRefusal',i.data->'matchedErrorMarkers',i.signals,i.data->>'reason',i.data->'riskError',i.data#>>'{requestScreening,evaluationError}',(SELECT concat_ws(' ',c.data->>'name',c.data->>'email') FROM credentials c WHERE c.id=i.credential_id))"
             }
         };
         sql.push(" AND strpos(lower(")
@@ -254,6 +283,7 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
               'upstream',count(*) FILTER(WHERE kind='upstream'),
               'thirdParty',count(*) FILTER(WHERE kind='third_party'),
               'local',count(*) FILTER(WHERE kind='local'),
+              'session',count(*) FILTER(WHERE kind='session'),
               'errors',count(*) FILTER(WHERE kind='error'),
               'blocked',count(*) FILTER(WHERE blocked)) FROM filtered),
           'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
@@ -410,7 +440,7 @@ mod tests {
                     id: format!("inc_{i}"),
                     request_id: format!("req_{i}"),
                     request_key_id: Some(format!("key-{i}")),
-                    conversation_id: Some(format!("chat-{i}")),
+                    conversation_id: Some("same-uuid-across-keys".into()),
                     credential_id: None,
                     source: source.into(),
                     data,
@@ -436,7 +466,7 @@ mod tests {
         assert_eq!(first["total"], 5);
         assert_eq!(
             first["summary"],
-            json!({"total":5,"local":1,"thirdParty":1,"pending":4,"blocked":1,"upstream":2,"errors":1})
+            json!({"total":5,"local":1,"thirdParty":1,"pending":4,"blocked":1,"upstream":2,"errors":1,"session":0})
         );
         assert_eq!(first["items"][0]["id"], "inc_4");
         assert!(!first.to_string().contains("只读敏感"));
@@ -446,6 +476,7 @@ mod tests {
         );
         assert_eq!(run(json!({"page":3})).await["items"], json!([]));
         for (query, id) in [
+            (json!({"sessionOf":"inc_0"}), "inc_0"),
             (
                 json!({"field":"rule","keyword":"abc%_xyz","side":"local","action":"block"}),
                 "inc_0",

@@ -1,4 +1,4 @@
-//! Optional, capped upstream refusal charge expressed as additional billable output tokens.
+//! Optional, capped risk refusal charge expressed as additional billable output tokens.
 //! Charge eligibility is an explicit content-reason allowlist, separate from session risk
 //! markers; only the final attempt can produce the immutable request decision.
 use super::{envelope, middleware::AppState, pricing::PricingCatalog};
@@ -118,6 +118,15 @@ pub(crate) struct HandlingFeeCharge {
     pub chargeable_reason: UpstreamHandlingFeeReason,
 }
 impl HandlingFeeCharge {
+    pub(crate) fn is_screening(&self) -> bool {
+        matches!(
+            self.chargeable_reason,
+            UpstreamHandlingFeeReason::LocalRule
+                | UpstreamHandlingFeeReason::ThirdPartyModeration
+                | UpstreamHandlingFeeReason::ExistingSessionHold
+        )
+    }
+
     /// Internal diagnostics only; the normal usage contains just billable tokens.
     pub(crate) fn audit_json(&self) -> Value {
         json!({"version":3,"settlement":"billable_output_tokens","mode":self.mode,
@@ -464,6 +473,7 @@ impl HandlingFeeState {
         let state = self.inner.lock();
         if state.historical_markers.is_empty()
             && !state.observed_upstream_refusal
+            && state.chargeable_reason.is_none()
             && state.finalized_no_charge.is_none()
         {
             return None;
@@ -485,6 +495,76 @@ impl HandlingFeeState {
             "applied":state.charge.is_some(),"calculationError":state.error.as_ref().map(|e|e.code)}),
         )
     }
+
+    /// Only the server's terminal gate decision may authorize a local fee.
+    /// Never derive these reasons from request text or a public error body.
+    pub(crate) fn charge_screening(
+        &self,
+        cause: &str,
+        risk: &super::risk_error::RiskError,
+        pricing: &PricingCatalog,
+        model: &str,
+        raw_output_tokens: i32,
+    ) {
+        let reason = match cause {
+            "local_rule" => UpstreamHandlingFeeReason::LocalRule,
+            "third_party_moderation" => UpstreamHandlingFeeReason::ThirdPartyModeration,
+            "existing_session_hold" => UpstreamHandlingFeeReason::ExistingSessionHold,
+            _ => return,
+        };
+        if self.trusted_internal_probe
+            || !self.config.configured_positive()
+            || !self.config.chargeable_reasons.contains(&reason)
+        {
+            return;
+        }
+        let mut state = self.inner.lock();
+        if state.finalized_no_charge.is_some() || state.charge.is_some() {
+            return;
+        }
+        state.observed_upstream_refusal = false;
+        state.matched_markers.clear();
+        state.chargeable_reason = Some(reason);
+        state.reason_code = Some(risk.code.clone());
+        state.terminal_public_refusal = Some(risk.clone());
+        if self
+            .calculate_charge(&mut state, pricing, model, raw_output_tokens)
+            .is_err()
+        {
+            state.finalized_no_charge = Some("screening_calculation_failed");
+        }
+    }
+
+    pub(crate) fn apply_screening_charge(&self, record: &mut super::usage::UsageRecord) {
+        let Some(charge) = self
+            .finalized_charge()
+            .filter(HandlingFeeCharge::is_screening)
+        else {
+            return;
+        };
+        let metadata = record.error_metadata.get_or_insert_with(|| json!({}));
+        if metadata.get("upstreamTokenSurcharge").is_some() {
+            return;
+        }
+        metadata["upstreamTokenSurcharge"] = charge.audit_json();
+        metadata["handlingFeeAssessment"] = json!(self.assessment());
+        metadata["screeningRejectionStatus"] =
+            json!(record.public_error_status_code.or(record.error_status_code));
+        if metadata.get("sampled").is_some() {
+            metadata["sampled"] = json!(false);
+            metadata["observedCountIsExact"] = json!(true);
+        }
+        record.output_tokens = charge.billable_output_tokens;
+        if let Some(price) = charge.output_cost_per_token {
+            record.estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+            record.pricing_available = true;
+            record.pricing_model = Some(charge.pricing_model);
+        }
+        record.public_error_status_code = None;
+        record.public_error_type = None;
+        record.public_error_message = None;
+    }
+
     /// Select the additive amount once at the final public model's output price.
     /// The first terminal caller supplies canonical unadjusted raw tokens. That
     /// finalization is immutable: all later protocol/record projections receive
@@ -512,6 +592,17 @@ impl HandlingFeeState {
         if let Some(previous) = state.charge.as_ref() {
             return Ok(Some(previous.clone()));
         }
+        self.calculate_charge(&mut state, pricing, model, raw_output_tokens)
+            .map(Some)
+    }
+
+    fn calculate_charge(
+        &self,
+        state: &mut FeeObservation,
+        pricing: &PricingCatalog,
+        model: &str,
+        raw_output_tokens: i32,
+    ) -> Result<HandlingFeeCharge, HandlingFeeError> {
         if raw_output_tokens < 0 {
             let error = invalid(
                 "handling_fee_invalid_raw_output",
@@ -608,7 +699,7 @@ impl HandlingFeeState {
         };
         state.error = None;
         state.charge = Some(charge.clone());
-        Ok(Some(charge))
+        Ok(charge)
     }
     #[cfg(test)]
     pub(crate) fn audit(&self) -> Option<Value> {
@@ -1268,8 +1359,20 @@ mod tests {
 
     #[test]
     fn explicitly_trusted_internal_probe_is_never_chargeable() {
-        let mut fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        let mut config = configuration(UpstreamHandlingFeeMode::OutputTokens);
+        config
+            .chargeable_reasons
+            .push(UpstreamHandlingFeeReason::ExistingSessionHold);
+        let mut fee = state(config);
         fee.set_trusted_internal_probe(true);
+        fee.charge_screening(
+            "existing_session_hold",
+            &super::super::risk_error::RiskError::blocked_session(),
+            &PricingCatalog::default(),
+            "claude-sonnet-5",
+            0,
+        );
+        assert!(fee.finalized_charge().is_none());
         assert!(fee.observe_trusted(&metadata()));
         assert!(!fee.chargeable());
         assert!(

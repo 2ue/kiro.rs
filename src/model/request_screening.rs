@@ -136,6 +136,67 @@ fn mask_secret(value: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModerationMode {
+    #[default]
+    Parallel,
+    Weighted,
+}
+
+fn full_sample() -> u8 {
+    100
+}
+
+fn default_weight() -> u16 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModerationStage<T = ThirdPartyModerationConfig> {
+    #[serde(default)]
+    pub mode: ModerationMode,
+    #[serde(default = "full_sample")]
+    pub sample_percent: u8,
+    #[serde(default)]
+    pub include_suspicious: bool,
+    pub channels: Vec<ModerationChannel<T>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModerationChannel<T = ThirdPartyModerationConfig> {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_weight")]
+    pub weight: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_threshold_percent: Option<u8>,
+    pub config: T,
+}
+
+impl ModerationStage {
+    fn response_view(&self) -> ModerationStage<ThirdPartyModerationConfigResponse> {
+        ModerationStage {
+            mode: self.mode,
+            sample_percent: self.sample_percent,
+            include_suspicious: self.include_suspicious,
+            channels: self
+                .channels
+                .iter()
+                .map(|channel| ModerationChannel {
+                    id: channel.id.clone(),
+                    name: channel.name.clone(),
+                    weight: channel.weight,
+                    review_threshold_percent: channel.review_threshold_percent,
+                    config: (&channel.config).into(),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestScreeningConfigResponse {
@@ -146,6 +207,10 @@ pub struct RequestScreeningConfigResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_version: Option<u32>,
     pub third_party_moderation: ThirdPartyModerationConfigResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moderation_stages: Vec<ModerationStage<ThirdPartyModerationConfigResponse>>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub observe_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -283,7 +348,7 @@ impl GlobalScreeningPolicy {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestScreeningConfig {
     pub rules: Vec<ScreeningRule>,
@@ -293,18 +358,11 @@ pub struct RequestScreeningConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_version: Option<u32>,
     pub third_party_moderation: ThirdPartyModerationConfig,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moderation_stages: Vec<ModerationStage>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub observe_only: bool,
 }
-
-impl PartialEq for RequestScreeningConfig {
-    fn eq(&self, other: &Self) -> bool {
-        self.rules == other.rules
-            && self.session_protection == other.session_protection
-            && self.global_policy == other.global_policy
-            && self.schema_version == other.schema_version
-            && self.third_party_moderation == other.third_party_moderation
-    }
-}
-impl Eq for RequestScreeningConfig {}
 
 impl<'de> Deserialize<'de> for RequestScreeningConfig {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -319,6 +377,10 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             schema_version: Option<u32>,
             #[serde(default)]
             third_party_moderation: ThirdPartyModerationConfig,
+            #[serde(default)]
+            moderation_stages: Vec<ModerationStage>,
+            #[serde(default)]
+            observe_only: bool,
             #[serde(default)]
             global_policy: Option<serde_json::Value>,
         }
@@ -357,6 +419,8 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             global_policy,
             schema_version: wire.schema_version,
             third_party_moderation: wire.third_party_moderation,
+            moderation_stages: wire.moderation_stages,
+            observe_only: wire.observe_only,
         })
     }
 }
@@ -372,6 +436,94 @@ impl std::fmt::Debug for RequestScreeningUpdate {
             .finish_non_exhaustive()
     }
 }
+// The UI posts redacted settings. Only a stable channel ID and an unchanged
+// destination can reuse credentials, even when channels move between stages.
+fn merge_moderation_config(
+    update: &mut serde_json::Value,
+    old: &ThirdPartyModerationConfig,
+) -> Result<(), String> {
+    use serde_json::{Value, json};
+    let fields = update.as_object_mut().ok_or("审核渠道配置必须为对象")?;
+    let changed_destination = fields
+        .get("provider")
+        .is_some_and(|v| *v != json!(old.provider))
+        || fields
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .is_some_and(|url| url.trim_end_matches('/') != old.base_url.trim_end_matches('/'));
+    let clear_api = fields.remove("clearApiKey");
+    let clear_aliyun = fields.remove("clearAliyunAccessKey");
+    for (field, clear) in [
+        ("apiKey", clear_api == Some(Value::Bool(true))),
+        ("aliyunAccessKeyId", clear_aliyun == Some(Value::Bool(true))),
+        (
+            "aliyunAccessKeySecret",
+            clear_aliyun == Some(Value::Bool(true)),
+        ),
+    ] {
+        if clear {
+            fields.insert(field.into(), Value::String(String::new()));
+        } else if fields
+            .get(field)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
+            if changed_destination {
+                fields.insert(field.into(), Value::String(String::new()));
+            } else if fields.get(field).is_some_and(Value::is_string) {
+                fields.remove(field);
+            }
+        }
+    }
+    for field in [
+        "apiKeyConfigured",
+        "aliyunAccessKeyConfigured",
+        "aliyunAccessKeyIdMasked",
+        "aliyunAccessKeySecretConfigured",
+    ] {
+        fields.remove(field);
+    }
+    let mut base = serde_json::to_value(old).map_err(|e| e.to_string())?;
+    base.as_object_mut()
+        .expect("moderation config serializes as object")
+        .append(fields);
+    *update = base;
+    Ok(())
+}
+
+fn merge_moderation_stages(
+    update: &mut serde_json::Value,
+    current: &RequestScreeningConfig,
+) -> Result<(), String> {
+    let mut previous = current
+        .moderation_stages
+        .iter()
+        .flat_map(|stage| &stage.channels)
+        .map(|channel| (channel.id.as_str(), &channel.config))
+        .collect::<std::collections::HashMap<_, _>>();
+    if current.moderation_stages.is_empty() {
+        previous.insert("legacy", &current.third_party_moderation);
+    }
+    let defaults = ThirdPartyModerationConfig::default();
+    let stages = update.as_array_mut().ok_or("moderationStages必须为数组")?;
+    for stage in stages {
+        let channels = stage
+            .get_mut("channels")
+            .and_then(serde_json::Value::as_array_mut)
+            .ok_or("审核阶段须提供渠道列表")?;
+        for channel in channels {
+            let id = channel
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or("审核渠道须指定ID")?;
+            let old = previous.get(id).copied().unwrap_or(&defaults);
+            let config = channel.get_mut("config").ok_or("审核渠道须提供配置")?;
+            merge_moderation_config(config, old)?;
+        }
+    }
+    Ok(())
+}
+
 impl RequestScreeningUpdate {
     pub fn merge_update(
         &self,
@@ -402,62 +554,11 @@ impl RequestScreeningUpdate {
             }
         }
         let mut canonical_patch = self.0.clone();
-        if let Some(provider) = canonical_patch
-            .get_mut("thirdPartyModeration")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            let old = &current.third_party_moderation;
-            let changed_destination = provider
-                .get("provider")
-                .is_some_and(|v| *v != serde_json::json!(old.provider))
-                || provider
-                    .get("baseUrl")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|url| {
-                        url.trim_end_matches('/') != old.base_url.trim_end_matches('/')
-                    });
-            if changed_destination
-                && provider
-                    .get("apiKey")
-                    .and_then(|v| v.as_str())
-                    .is_none_or(|v| v.trim().is_empty())
-            {
-                provider.insert("clearApiKey".into(), serde_json::Value::Bool(true));
-            }
-            let clear_api_key = provider
-                .get("clearApiKey")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let clear_aliyun_key = provider
-                .get("clearAliyunAccessKey")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            if clear_api_key {
-                provider.insert("apiKey".into(), serde_json::Value::String(String::new()));
-            } else if provider
-                .get("apiKey")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(str::is_empty)
-            {
-                provider.remove("apiKey");
-            }
-            for field in ["aliyunAccessKeyId", "aliyunAccessKeySecret"] {
-                if clear_aliyun_key {
-                    provider.insert(field.into(), serde_json::Value::String(String::new()));
-                } else if provider
-                    .get(field)
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(str::is_empty)
-                {
-                    provider.remove(field);
-                }
-            }
-            provider.remove("apiKeyConfigured");
-            provider.remove("aliyunAccessKeyConfigured");
-            provider.remove("aliyunAccessKeyIdMasked");
-            provider.remove("aliyunAccessKeySecretConfigured");
-            provider.remove("clearApiKey");
-            provider.remove("clearAliyunAccessKey");
+        if let Some(provider) = canonical_patch.get_mut("thirdPartyModeration") {
+            merge_moderation_config(provider, &current.third_party_moderation)?;
+        }
+        if let Some(stages) = canonical_patch.get_mut("moderationStages") {
+            merge_moderation_stages(stages, current)?;
         }
         if let Some(rules) = patch.get("rules") {
             let list = rules.as_array().ok_or("rules必须为数组")?;
@@ -513,6 +614,10 @@ impl RequestScreeningUpdate {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct SessionProtectionConfig {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_downstream_user: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub match_history_prefix: bool,
     pub block_on_local_rule: bool,
     pub block_content_filtered_session: bool,
     pub block_cyber_session: bool,
@@ -543,13 +648,16 @@ pub enum UpstreamHandlingFeeMode {
     OutputTokens,
 }
 
-/// Explicit upstream refusal classes that may receive an additive usage charge.
+/// Explicit final refusal classes that may receive an additive usage charge.
 /// This is intentionally separate from the broader session-protection markers.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum UpstreamHandlingFeeReason {
     ContentFiltered,
     Cyber,
+    LocalRule,
+    ThirdPartyModeration,
+    ExistingSessionHold,
 }
 
 impl UpstreamHandlingFeeMode {
@@ -688,6 +796,8 @@ impl Default for SessionProtectionConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            require_downstream_user: false,
+            match_history_prefix: false,
             block_on_local_rule: true,
             block_content_filtered_session: true,
             block_cyber_session: true,
@@ -725,6 +835,8 @@ impl Default for RequestScreeningConfig {
             global_policy: None,
             schema_version: None,
             third_party_moderation: ThirdPartyModerationConfig::default(),
+            moderation_stages: Vec::new(),
+            observe_only: false,
         }
     }
 }
@@ -744,12 +856,17 @@ impl RequestScreeningConfig {
     pub fn enabled(&self) -> bool {
         self.rules.iter().any(|r| r.action != ScreeningAction::Off)
     }
-    pub fn validate(&self) -> Result<(), String> {
-        if let Some(global) = self.global_policy {
-            global.validate()?;
+    pub fn moderation_enabled(&self) -> bool {
+        if self.moderation_stages.is_empty() {
+            return self.third_party_moderation.enabled;
         }
-        self.session_protection.handling_fee.validate()?;
-        let moderation = &self.third_party_moderation;
+        self.moderation_stages
+            .iter()
+            .flat_map(|stage| &stage.channels)
+            .any(|channel| channel.config.enabled)
+    }
+
+    fn validate_moderation(&self, moderation: &ThirdPartyModerationConfig) -> Result<(), String> {
         if moderation.timeout_ms == 0 || moderation.timeout_ms > 30_000 {
             return Err("第三方审核超时须为1至30000毫秒".into());
         }
@@ -843,6 +960,80 @@ impl RequestScreeningConfig {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn validate_moderation_stages(&self) -> Result<(), String> {
+        if self.moderation_stages.len() > 8 {
+            return Err("模型审核最多8个阶段".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for (index, stage) in self.moderation_stages.iter().enumerate() {
+            if stage.channels.is_empty() {
+                return Err(format!("审核阶段 {} 须至少配置一个渠道", index + 1));
+            }
+            if stage.sample_percent > 100
+                || (stage.sample_percent == 0 && !stage.include_suspicious)
+            {
+                return Err(format!(
+                    "审核阶段 {} 抽检比例须为1至100，复核可疑请求时可设为0",
+                    index + 1
+                ));
+            }
+            for channel in &stage.channels {
+                if !(1..=64).contains(&channel.id.len())
+                    || !channel
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                {
+                    return Err("审核渠道 ID 须为1至64个字母、数字、点、下划线或连字符".into());
+                }
+                if !ids.insert(&channel.id) {
+                    return Err("审核渠道 ID 重复".into());
+                }
+                if ids.len() > 16 {
+                    return Err("模型审核最多16个渠道".into());
+                }
+                if channel.name.trim().is_empty()
+                    || channel.name.chars().count() > 64
+                    || channel.name.chars().any(char::is_control)
+                {
+                    return Err("审核渠道名称须为1至64个可见字符".into());
+                }
+                if !(1..=1000).contains(&channel.weight) {
+                    return Err("审核渠道权重须为1至1000".into());
+                }
+                if let Some(review) = channel.review_threshold_percent {
+                    if !matches!(
+                        channel.config.provider,
+                        ThirdPartyModerationProvider::OpenAi
+                            | ThirdPartyModerationProvider::TypeSafe
+                    ) {
+                        return Err("仅 OpenAI 和 TypeSafe 支持复核分数".into());
+                    }
+                    if !(1..channel.config.block_threshold_percent).contains(&review) {
+                        return Err("复核阈值须大于0且低于拦截阈值".into());
+                    }
+                }
+                self.validate_moderation(&channel.config).map_err(|error| {
+                    format!("审核阶段 {}「{}」{}", index + 1, channel.name, error)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(global) = self.global_policy {
+            global.validate()?;
+        }
+        self.session_protection.handling_fee.validate()?;
+        self.validate_moderation(&self.third_party_moderation)?;
+        self.validate_moderation_stages()?;
+        if self.observe_only && self.global_policy.is_none() {
+            return Err("全局仅记录模式须先配置检查范围".into());
         }
         if self.session_protection.upstream_error_markers.len() > 64
             || self
@@ -1085,6 +1276,12 @@ impl RequestScreeningConfig {
             global_policy: self.global_policy,
             schema_version: self.schema_version,
             third_party_moderation: (&self.third_party_moderation).into(),
+            moderation_stages: self
+                .moderation_stages
+                .iter()
+                .map(ModerationStage::response_view)
+                .collect(),
+            observe_only: self.observe_only,
         }
     }
 }
@@ -1327,6 +1524,115 @@ mod tests {
                 .is_empty()
         );
     }
+    #[test]
+    fn moderation_stages_follow_channel_ids_and_redact_secrets() {
+        use serde_json::json;
+        let mut old = RequestScreeningConfig::new_install();
+        old.third_party_moderation.enabled = true;
+        old.third_party_moderation.api_key = "legacy-secret".into();
+        let old_view = json!(old.response_view());
+        assert!(old_view.get("moderationStages").is_none());
+        assert!(old_view.get("observeOnly").is_none());
+        let migrated = RequestScreeningUpdate(json!({
+            "observeOnly": true,
+            "thirdPartyModeration": { "enabled":false, "clearApiKey":true },
+            "moderationStages": [
+                {"channels":[{"id":"legacy", "name":"原有", "config":old_view["thirdPartyModeration"]}]},
+                {"channels":[{"id":"second", "name":"复核", "config":{
+                    "enabled":true, "apiKey":"second-secret",
+                    "aliyunAccessKeyId":"ExampleId", "aliyunAccessKeySecret":"AliyunSecret"
+                }}]}
+            ]
+        })).merge_update(&old).unwrap();
+        assert!(migrated.observe_only && migrated.moderation_enabled());
+        assert!(migrated.third_party_moderation.api_key.is_empty());
+        let persisted: RequestScreeningConfig = serde_json::from_value(json!(migrated)).unwrap();
+        assert_eq!(migrated, persisted);
+        let mut view = json!(migrated.response_view());
+        let rendered = format!("{migrated:?}{view}");
+        for secret in [
+            "legacy-secret",
+            "second-secret",
+            "ExampleId",
+            "AliyunSecret",
+        ] {
+            assert!(!rendered.contains(secret));
+        }
+        assert_eq!(
+            view["moderationStages"][0]["channels"][0]["config"]["apiKeyConfigured"],
+            true
+        );
+        assert_eq!(
+            RequestScreeningUpdate(view.clone())
+                .merge_update(&migrated)
+                .unwrap(),
+            migrated
+        );
+        view["moderationStages"].as_array_mut().unwrap().swap(0, 1);
+        let moved = RequestScreeningUpdate(view.clone())
+            .merge_update(&migrated)
+            .unwrap();
+        assert_eq!(
+            moved.moderation_stages[0].channels[0].config.api_key,
+            "second-secret"
+        );
+        assert_eq!(
+            moved.moderation_stages[1].channels[0].config.api_key,
+            "legacy-secret"
+        );
+        let altered = &mut view["moderationStages"][0]["channels"][0]["config"];
+        altered["baseUrl"] = json!("https://example.org");
+        altered["enabled"] = json!(false);
+        view["moderationStages"][1]["channels"][0]["id"] = json!("new");
+        view["moderationStages"][1]["channels"][0]["config"]["enabled"] = json!(false);
+        let changed = RequestScreeningUpdate(view).merge_update(&moved).unwrap();
+        assert!(!changed.moderation_enabled());
+        for stage in changed.moderation_stages {
+            let config = &stage.channels[0].config;
+            assert!(config.api_key.is_empty());
+            assert!(
+                config.aliyun_access_key_id.is_empty()
+                    && config.aliyun_access_key_secret.is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn moderation_stages_validate_limits_and_explicit_empty_fallback() {
+        use serde_json::json;
+        let mut base = RequestScreeningConfig::new_install();
+        base.third_party_moderation.enabled = true;
+        base.third_party_moderation.api_key = "key".into();
+        let stage = json!({"channels":[{"id":"a","name":"审核","config":{}}]});
+        let patch =
+            |stages| RequestScreeningUpdate(json!({"moderationStages":stages})).merge_update(&base);
+        let disabled = patch(json!([stage])).unwrap();
+        assert!(!disabled.moderation_enabled());
+        let fallback = RequestScreeningUpdate(json!({"moderationStages":[]}))
+            .merge_update(&disabled)
+            .unwrap();
+        assert_eq!(fallback, base);
+        assert!(fallback.moderation_enabled());
+        assert!(patch(json!([stage, stage])).is_err());
+        assert!(patch(json!([{"channels":[]}])).is_err());
+        assert!(patch(json!([{"samplePercent":0, "channels":stage["channels"]}])).is_err());
+        let mut invalid = stage.clone();
+        invalid["channels"][0]["reviewThresholdPercent"] = json!(65);
+        assert!(patch(json!([invalid])).is_err());
+        invalid["channels"][0]["reviewThresholdPercent"] = json!(50);
+        invalid["channels"][0]["weight"] = json!(1001);
+        assert!(patch(json!([invalid])).is_err());
+        let channels = (0..17)
+            .map(|index| json!({"id":format!("id{index}"),"name":"检测","config":{}}))
+            .collect::<Vec<_>>();
+        assert!(patch(json!([{"channels":channels}])).is_err());
+        let stages = channels[..9]
+            .iter()
+            .map(|channel| json!({"channels":[channel]}))
+            .collect::<Vec<_>>();
+        assert!(patch(json!(stages)).is_err());
+    }
+
     #[test]
     fn request_screening_raw_user_full_match_validation_and_legacy_serialization() {
         let legacy = serde_json::to_value(ScreeningRule::default()).unwrap();

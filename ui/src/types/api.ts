@@ -3713,6 +3713,8 @@ export interface ScreeningRule {
 }
 export interface SessionProtectionConfig {
   enabled: boolean
+  matchHistoryPrefix?: boolean
+  requireDownstreamUser?: boolean
   blockOnLocalRule: boolean
   blockContentFilteredSession: boolean
   blockCyberSession: boolean
@@ -3732,7 +3734,7 @@ export interface SessionProtectionConfig {
     chargeableReasons?: UpstreamHandlingFeeReason[]
   }
 }
-export type UpstreamHandlingFeeReason = 'content_filtered' | 'cyber'
+export type UpstreamHandlingFeeReason = 'content_filtered' | 'cyber' | 'local_rule' | 'third_party_moderation' | 'existing_session_hold'
 export interface GlobalScreeningPolicy {
   enabled: boolean
   localPoolEnabled: boolean
@@ -3761,6 +3763,19 @@ export interface ThirdPartyModerationConfig {
   maxInputChars: number
   blockThresholdPercent: number
 }
+export interface ModerationChannel {
+  id: string
+  name: string
+  weight: number
+  reviewThresholdPercent?: number
+  config: ThirdPartyModerationConfig
+}
+export interface ModerationStage {
+  mode: 'parallel' | 'weighted'
+  samplePercent: number
+  includeSuspicious: boolean
+  channels: ModerationChannel[]
+}
 export interface RequestScreeningConfig {
   /** Missing preserves the pre-upgrade policy; it is not an explicit Off. */
   globalPolicy?: GlobalScreeningPolicy
@@ -3768,6 +3783,8 @@ export interface RequestScreeningConfig {
   rules: ScreeningRule[]
   sessionProtection?: SessionProtectionConfig
   thirdPartyModeration: ThirdPartyModerationConfig
+  moderationStages?: ModerationStage[]
+  observeOnly?: boolean
 }
 
 export interface ThinkingDefaults {

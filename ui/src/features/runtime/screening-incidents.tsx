@@ -17,7 +17,7 @@ import { IncidentSheet } from './screening-incident-sheet'
 
 const timeOptions = { '1': '近 1 小时', '24': '近 24 小时', '168': '近 7 天', '720': '近 30 天', '': '全部时间' }
 const reviewOptions = { '': '全部状态', pending: '待人工复核', reviewed: '已复核', blocked: '会话封禁中', confirm: '确认风险', false_positive: '误报', uncertain: '待查证' }
-const sourceTone = { local: 'primary', third_party: 'info', upstream: 'warning', error: 'error' } as const
+const sourceTone = { session: 'warning', local: 'primary', third_party: 'info', upstream: 'warning', error: 'error' } as const
 
 export function FilterSelect({ label, value, options, onChange, className }: {
   label: string; value: string; options: Record<string, string>; onChange: (next: string) => void; className?: string
@@ -77,13 +77,14 @@ function IncidentRow({ row, open, filter }: { row: Incident; open: (tab: string)
 export function ScreeningIncidents() {
   const [filters, setFilters] = useState<Filters>(defaultFilters)
   const [draft, setDraft] = useState('')
+  const [sessionOf, setSessionOf] = useState<string>()
   const [field, setField] = useState('all')
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(20)
   const [until, setUntil] = useState(() => Date.now())
   const [selected, setSelected] = useState<{ row: Incident; tab: string }>()
   const client = useQueryClient()
-  const params = incidentQuery(filters, until, page, limit)
+  const params = { ...incidentQuery(filters, until, page, limit), sessionOf }
   const records = useQuery({
     queryKey: ['screening-incidents', params],
     queryFn: async ({ signal }) => (await api.post<IncidentResponse>('/screening/incidents/search', params, { signal })).data,
@@ -98,8 +99,9 @@ export function ScreeningIncidents() {
     setPage(1)
     if (patch.hours !== undefined) setUntil(Date.now())
   }
-  const clear = () => { setDraft(''); setField('all'); update(defaultFilters) }
+  const clear = () => { setSessionOf(undefined); setDraft(''); setField('all'); update(defaultFilters) }
   const lookup = (keyword: string) => {
+    setSessionOf(undefined)
     setDraft(keyword)
     setField('all')
     update({ ...defaultFilters, hours: filters.hours, field: 'all', keyword })
@@ -111,10 +113,11 @@ export function ScreeningIncidents() {
     { label: '本地命中', count: stats?.local, icon: ShieldCheck, active: filters.kind === 'local', patch: { kind: 'local', review: '' } },
     { label: '第三方命中', count: stats?.thirdParty, icon: Cloud, active: filters.kind === 'third_party', patch: { kind: 'third_party', review: '' } },
     { label: '上游信号', count: stats?.upstream, icon: AlertTriangle, active: filters.kind === 'upstream', patch: { kind: 'upstream', review: '' } },
+    { label: '封控复用', count: stats?.session, icon: LockKeyhole, active: filters.kind === 'session', patch: { kind: 'session', review: '' } },
     { label: '审核异常', count: stats?.errors, icon: AlertTriangle, active: filters.kind === 'error', patch: { kind: 'error', review: '' } },
   ]
   return <div className="min-w-0 space-y-4">
-    <div className="grid grid-cols-3 gap-2 lg:grid-cols-6">
+    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-7">
       {shortcuts.map(({ label, count, icon: Icon, active, patch }) =>
         <button type="button" key={label} aria-pressed={active} onClick={() => update(patch)}
           className={cn('min-w-0 rounded-xl border bg-card p-2 text-left shadow-sm transition-colors hover:border-primary/60 sm:p-4', active && 'border-primary/60 bg-primary/5')}>
@@ -124,6 +127,7 @@ export function ScreeningIncidents() {
         </button>)}
     </div>
     <section className="min-w-0 rounded-xl border bg-card p-4 shadow-sm" aria-label="审查筛选">
+      {sessionOf && <Button className="mb-3" size="xs" variant="secondary" onClick={() => { setSessionOf(undefined); setPage(1) }}>仅查看同一 Key 下的此会话<X /></Button>}
       <form onSubmit={e => { e.preventDefault(); update({ keyword: draft.trim(), field }) }} className="flex flex-wrap gap-2">
         <FilterSelect label="搜索范围" value={field} options={fields} onChange={setField} className="w-full sm:w-36" />
         <div className="relative min-w-0 flex-1">
@@ -172,6 +176,13 @@ export function ScreeningIncidents() {
         </>}
     </section>
     {selected && <IncidentSheet key={selected.row.id} row={selected.row} initialTab={selected.tab}
+      onTrace={(keyword, field, session) => {
+        setSessionOf(session)
+        setSelected(undefined)
+        setDraft(keyword)
+        setField(field)
+        update({ ...defaultFilters, hours: '', field, keyword })
+      }}
       rawSearch={filters.field === 'raw' ? filters.keyword : ''}
       onClose={() => setSelected(undefined)} onChange={() => client.invalidateQueries({ queryKey: ['screening-incidents'] })} />}
   </div>

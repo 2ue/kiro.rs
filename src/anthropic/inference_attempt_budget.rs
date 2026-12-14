@@ -476,7 +476,7 @@ impl InferenceAttemptBudget {
         status: u16,
         error_type: Option<&str>,
         message: Option<&str>,
-        _pricing: &super::pricing::PricingCatalog,
+        pricing: &super::pricing::PricingCatalog,
     ) {
         let mut pending = self.deferred_usage.lock();
         let Some(pending) = pending.as_mut() else {
@@ -578,6 +578,7 @@ impl InferenceAttemptBudget {
             fee.clear_current_charge_eligibility();
         }
         record.error_metadata = self.merge_screening_metadata(record.error_metadata.take());
+        self.settle_screening_charge(record, pricing);
     }
     pub(crate) fn merge_deferred_external_attempts(
         &self,
@@ -667,6 +668,35 @@ impl InferenceAttemptBudget {
     }
     pub(crate) fn pool_control(&self) -> Option<super::pool_screening::PoolScreeningControl> {
         self.pool_screening().and_then(|p| p.pending())
+    }
+    pub(crate) fn settle_screening_charge(
+        &self,
+        record: &mut super::usage::UsageRecord,
+        pricing: &super::pricing::PricingCatalog,
+    ) {
+        if record.status != super::usage::UsageRecordStatus::Error {
+            return;
+        }
+        let Some(fee) = self.handling_fee() else {
+            return;
+        };
+        let Some(control) = self.pool_control().filter(|control| control.to.is_none()) else {
+            return;
+        };
+        if self
+            .pool_screening()
+            .is_some_and(|policy| policy.public_committed.load(Ordering::Acquire))
+        {
+            return;
+        }
+        fee.charge_screening(
+            control.cause,
+            &control.public_risk(),
+            pricing,
+            &record.model,
+            record.output_tokens,
+        );
+        fee.apply_screening_charge(record);
     }
     pub(crate) async fn gate_pool(
         &self,

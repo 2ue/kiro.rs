@@ -378,6 +378,7 @@ async fn handle_messages_endpoint_inner(
             runtime_config.request_screening.session_protection.clone(),
             &headers,
             original_body,
+            &raw_body,
             endpoint.clone(),
             request_api_key_id.clone(),
             key_name,
@@ -407,15 +408,38 @@ async fn handle_messages_endpoint_inner(
                     let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
                     let mut usage_context =
                         request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
-                    usage_context.conversation_id = context.session_id.clone();
+                    usage_context.conversation_id = context.conversation_id().cloned();
+                    let metadata = json!({
+                        "riskError":risk,
+                        "requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}
+                    });
+                    if let Err(error) = context
+                        .record(
+                            inference_attempt_budget.request_id(),
+                            None,
+                            "existing_session_hold",
+                            metadata.clone(),
+                            false,
+                        )
+                        .await
+                    {
+                        tracing::error!(%error, "failed to record held session follow-up");
+                    }
+                    if let Some(fee) = inference_attempt_budget.handling_fee() {
+                        fee.charge_screening(
+                            "existing_session_hold",
+                            &risk,
+                            &state.pricing_catalog,
+                            usage_context.model.as_deref().unwrap_or_default(),
+                            0,
+                        );
+                    }
                     record_pre_usage_rejection_with_metadata_and_context(
                         attribution.as_ref(),
                         RequestRejectionReason::RequestScreeningBlocked,
                         &endpoint,
                         &response,
-                        Some(
-                            json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
-                        ),
+                        Some(metadata),
                         Some(usage_context),
                     );
                     return response;
@@ -439,11 +463,14 @@ async fn handle_messages_endpoint_inner(
     let mut screening_hits = if explicit_global {
         Vec::new()
     } else {
-        match super::super::request_screening::inspect(
+        match super::super::request_screening::inspect_scoped(
             &raw_body,
             &runtime_config.request_screening,
             &endpoint,
             request_api_key_id.as_deref(),
+            session_protection
+                .as_ref()
+                .and_then(|p| p.downstream_user()),
             false,
         ) {
             Ok(hits) => hits,
@@ -551,6 +578,15 @@ async fn handle_messages_endpoint_inner(
             usage_context.conversation_id = session_protection
                 .as_ref()
                 .and_then(|p| p.session_id.clone());
+            if let Some(fee) = inference_attempt_budget.handling_fee() {
+                fee.charge_screening(
+                    "local_rule",
+                    &risk,
+                    &state.pricing_catalog,
+                    usage_context.model.as_deref().unwrap_or_default(),
+                    0,
+                );
+            }
             record_pre_usage_rejection_with_metadata_and_context(
                 attribution.as_ref(),
                 if reasoning_guard_blocked {
