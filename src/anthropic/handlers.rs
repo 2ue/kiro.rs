@@ -9768,7 +9768,12 @@ async fn post_messages_inner_impl(
         let config = runtime_config
             .forced_model_mapping_for(&endpoint)
             .expect("resolved forced config");
-        super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
+        super::forced_model::apply_resolved_forced_mapping(
+            &mut payload,
+            config,
+            forced,
+            local_injections.allows(crate::model::prompt_injection::InjectionId::IdentityPrompt),
+        )
     });
 
     if let Some(external) = external_fallback.as_mut() {

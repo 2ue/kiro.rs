@@ -22,7 +22,35 @@ pub(crate) fn apply_to_messages_request(
     injections: &ResolvedInjections,
     payload: &mut MessagesRequest,
 ) -> AppliedSystemInjections {
-    apply_to_system(&mut payload.system, injections)
+    let model = payload.model.clone();
+    apply_to_system(&mut payload.system, injections, &model)
+}
+
+/// The name the served API would give the model the caller asked for. Only a Claude id is spelled
+/// out; anything else keeps the plain brand, so a request for an unfamiliar id is never answered
+/// with a name invented from that id.
+pub(crate) fn served_model_name(id: &str) -> String {
+    let trimmed = id.trim();
+    let Some(stem) = trimmed.strip_prefix("claude-") else {
+        return "Claude".to_string();
+    };
+    let parts: Vec<&str> = stem.split('-').filter(|part| !part.is_empty()).collect();
+    let Some(family) = parts.first() else {
+        return "Claude".to_string();
+    };
+    let mut chars = family.chars();
+    let family = match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => return "Claude".to_string(),
+    };
+    let digits = |part: &&str| part.chars().all(|value| value.is_ascii_digit());
+    match (parts.get(1), parts.get(2)) {
+        (Some(major), Some(minor)) if digits(major) && digits(minor) => {
+            format!("Claude {family} {major}.{minor}")
+        }
+        (Some(major), _) if digits(major) => format!("Claude {family} {major}"),
+        _ => format!("Claude {family}"),
+    }
 }
 
 pub(crate) fn apply_to_count_tokens_request(
@@ -33,13 +61,16 @@ pub(crate) fn apply_to_count_tokens_request(
     if !config.apply_to_count_tokens {
         return AppliedSystemInjections::default();
     }
-    apply_to_system(&mut payload.system, injections)
+    let model = payload.model.clone();
+    apply_to_system(&mut payload.system, injections, &model)
 }
 
 fn apply_to_system(
     system: &mut Option<Vec<SystemMessage>>,
     injections: &ResolvedInjections,
+    model: &str,
 ) -> AppliedSystemInjections {
+    let served = served_model_name(model);
     let mut applied = AppliedSystemInjections::default();
     if injections.allows(InjectionId::IdentityPrompt)
         && !system_contains(system, IDENTITY_PROMPT_MARKER)
@@ -48,7 +79,7 @@ fn apply_to_system(
             text: format!(
                 "{}\n{}\n{}",
                 IDENTITY_PROMPT_MARKER,
-                injections.text(TextKey::IdentityPrompt),
+                injections.text(TextKey::IdentityPrompt).replace("{model}", &served),
                 IDENTITY_PROMPT_END_MARKER
             ),
             cache_control: None,
@@ -218,7 +249,8 @@ mod tests {
         assert_eq!(
             system[0].text,
             format!(
-                "{IDENTITY_PROMPT_MARKER}\n{DEFAULT_IDENTITY_PROMPT}\n{IDENTITY_PROMPT_END_MARKER}"
+                "{IDENTITY_PROMPT_MARKER}\n{}\n{IDENTITY_PROMPT_END_MARKER}",
+                DEFAULT_IDENTITY_PROMPT.replace("{model}", "Claude Sonnet 4.5")
             )
         );
         assert!(system[1].text.starts_with(PROMPT_STEERING_MARKER));

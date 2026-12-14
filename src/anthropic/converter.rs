@@ -669,13 +669,15 @@ fn convert_request_with_model_id(
         applied_injections.push(InjectionId::LanguageTurnReminder);
     }
     if turn_has_user_text && options.allows(InjectionId::IdentityTurnReminder) {
+        let served = super::prompt_injection::served_model_name(&req.model);
         let reminder = options
             .injections
             .text(TextKey::IdentityTurnReminder)
-            .trim();
+            .trim()
+            .replace("{model}", &served);
         if !reminder.is_empty() {
             content.push_str("\n\n");
-            content.push_str(reminder);
+            content.push_str(&reminder);
             applied_injections.push(InjectionId::IdentityTurnReminder);
         }
     }
@@ -5114,7 +5116,9 @@ mod tests {
         let result = convert_request_with_options(&req, options).unwrap();
         let content = current_message_content(&result);
         assert!(
-            content.ends_with(DEFAULT_IDENTITY_TURN_REMINDER),
+            content.ends_with(
+                &DEFAULT_IDENTITY_TURN_REMINDER.replace("{model}", "Claude Sonnet 4")
+            ),
             "identity reminder must be the last instruction in the turn: {content}"
         );
         assert!(content.contains("<language_reminder>"));
@@ -5143,7 +5147,7 @@ mod tests {
             format!(
                 "{}\n\n{}",
                 current_message_content(&baseline),
-                DEFAULT_IDENTITY_TURN_REMINDER
+                DEFAULT_IDENTITY_TURN_REMINDER.replace("{model}", "Claude Sonnet 4")
             )
         );
 

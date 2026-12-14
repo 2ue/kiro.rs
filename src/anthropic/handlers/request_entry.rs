@@ -1900,6 +1900,7 @@ mod tests {
                     &mut local,
                     &runtime.forced_model_mapping,
                     forced,
+                    true,
                 );
                 restore_local_thinking_intent(&mut local, &intent, Some(&forced));
                 super::super::super::thinking_policy::apply_parsed_for_model(
@@ -2063,6 +2064,7 @@ mod tests {
                     &mut local,
                     &runtime.forced_model_mapping,
                     forced,
+                    true,
                 );
                 restore_local_thinking_intent(&mut local, &intent, Some(&forced));
                 super::super::super::thinking_policy::apply_parsed_for_model(
@@ -2187,6 +2189,7 @@ mod tests {
                 &mut local,
                 &runtime.forced_model_mapping,
                 forced,
+                true,
             );
             restore_local_thinking_intent(&mut local, &intent, Some(&forced));
             assert_eq!(

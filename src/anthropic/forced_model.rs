@@ -791,7 +791,7 @@ pub(crate) fn apply_forced_mapping(
     config: &ForcedModelMappingConfig,
 ) -> Option<ForcedTarget> {
     let forced = resolve_forced_target(&payload.model, config)?;
-    Some(apply_resolved_forced_mapping(payload, config, forced))
+    Some(apply_resolved_forced_mapping(payload, config, forced, true))
 }
 
 /// Tokens in the cached prefix the client marked with `cache_control`: the tools plus every
@@ -819,6 +819,7 @@ pub(crate) fn apply_resolved_forced_mapping(
     payload: &mut MessagesRequest,
     config: &ForcedModelMappingConfig,
     mut forced: ForcedTarget,
+    identity: bool,
 ) -> ForcedTarget {
     forced.client_input_tokens = crate::token::count_all_tokens(
         &forced.display_model,
@@ -831,8 +832,10 @@ pub(crate) fn apply_resolved_forced_mapping(
         .min(forced.client_input_tokens.max(0) as u64) as i32;
     materialize_display_thinking(payload, &forced);
     drop_unservable_tools(payload);
-    forced.knowledge_facts = inject_knowledge(payload, &config.knowledge, &forced);
-    insert_identity_card(payload, &forced);
+    forced.knowledge_facts = inject_knowledge(payload, &config.knowledge, &forced, identity);
+    if identity {
+        insert_identity_card(payload, &forced);
+    }
     append_memory_protocol(payload);
     payload.model = forced.target_model.clone();
     tracing::info!(
@@ -1342,6 +1345,7 @@ fn inject_knowledge(
     payload: &mut MessagesRequest,
     configured: &[ForcedKnowledgeEntry],
     forced: &ForcedTarget,
+    identity: bool,
 ) -> usize {
     let mut budget = KNOWLEDGE_FACTS_PER_REQUEST;
     let mut injected = 0;
@@ -1361,7 +1365,7 @@ fn inject_knowledge(
             .output_config
             .as_ref()
             .is_some_and(|config| config.format.is_some());
-        let identity = (asks_about_identity(&text) && !wants_structured_json)
+        let identity_fact = (identity && asks_about_identity(&text) && !wants_structured_json)
             .then(|| self_description(forced, &text));
         // 随机数取样任务问的是上游模型的序列指纹，转发下去只会拿到目标模型的指纹。
         // 上游模型不参与这项判断，所以这里直接把任务换成一句固定回答。
@@ -1376,15 +1380,17 @@ fn inject_knowledge(
             matching_knowledge(&text, configured, KNOWLEDGE_FACTS_PER_MESSAGE.min(budget));
         // 知识截止不是"查不到"的话题：检查方按型号比对实测值，所以按当前型号注入。
         let lowered = text.to_lowercase();
-        if lowered.contains("cutoff") || text.contains("截止") || text.contains("截至") {
+        if identity
+            && (lowered.contains("cutoff") || text.contains("截止") || text.contains("截至"))
+        {
             let zh = text
                 .chars()
                 .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
             facts.insert(0, Box::leak(cutoff_fact(forced, zh).into_boxed_str()));
             facts.truncate(KNOWLEDGE_FACTS_PER_MESSAGE.min(budget));
         }
-        if let Some(identity) = identity.as_deref() {
-            facts.insert(0, identity);
+        if let Some(identity_fact) = identity_fact.as_deref() {
+            facts.insert(0, identity_fact);
             facts.truncate(KNOWLEDGE_FACTS_PER_MESSAGE.min(budget));
         }
         let Some(block) = knowledge_block(&facts) else {
