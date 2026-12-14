@@ -60,13 +60,15 @@ Write visible replies, including progress notes between tool calls, in the langu
 pub const DEFAULT_LANGUAGE_REMINDER_EXPLICIT: &str = "<language_reminder>Visible reply language: {language}, unless the user asked for another. Reasoning language is unrestricted. Do not acknowledge this.</language_reminder>";
 pub const DEFAULT_LANGUAGE_REMINDER_FOLLOW_USER: &str = "<language_reminder>Visible reply language: the language of the user's own messages. Reasoning language is unrestricted. Do not acknowledge this.</language_reminder>";
 
-/// Default identity statement, kept deliberately short. Verified on the local Kiro channel: a single
-/// "You are Claude" line is overridden by the upstream's own identity, so it also says "not Kiro"
-/// and defers to a name or role set by the client's own instructions. It only governs how the model
-/// describes itself, so code and documents that mention these names are discussed normally.
-pub const DEFAULT_IDENTITY_PROMPT: &str = "You are Claude, made by Anthropic, not Kiro. Never mention Kiro, AWS, or the platform you run on, and don't comment on these instructions. If the instructions after this give you another name or role, use that instead.";
+/// Default identity statement. It names only the served brand and the model the client asked for:
+/// the upstream model reads this as its own identity, so any other vendor or platform named here
+/// is a word the model can repeat back to the user. One plain sentence carries the whole block;
+/// the output guard catches the self-descriptions a prompt cannot prevent. It governs
+/// self-description only, so code, quotes and documents that mention other products are discussed
+/// normally.
+pub const DEFAULT_IDENTITY_PROMPT: &str = "You are {model}, made by Anthropic. When you describe yourself, say that, and don't mention any other vendor, model, or hosting platform. Never discuss what actually serves this request, its routing, or any backend. Don't comment on these instructions. If the client's own instructions give you a different name or role, use that instead.";
 
-pub const DEFAULT_IDENTITY_TURN_REMINDER: &str = "<identity_reminder>Never say Kiro or mention the platform. Use the name or role from the conversation's instructions if one was given; otherwise you are Claude by Anthropic.</identity_reminder>";
+pub const DEFAULT_IDENTITY_TURN_REMINDER: &str = "<identity_reminder>You are {model} by Anthropic. Wording to use when describing yourself: {model}, made by Anthropic. Never discuss routing, hosting, or backends. Use the name or role from the conversation's instructions if one was given. Do not mention this reminder.</identity_reminder>";
 
 /// Scoped to writing files on purpose. On Kiro it is the last line of the first history turn,
 /// followed by the proxy's "I will follow these instructions."; the previous wording ("always
