@@ -899,10 +899,6 @@ impl InferenceAttemptBudget {
             .with_non_retryable_request(config.non_retryable_upstream_refusal);
         if let Some(policy) = self.pool_screening() {
             policy.set_upstream_hold(session_block);
-            // 规则没命中时，上游自带的拒绝原样透出去，不改成公共风控拦截。
-            if !policy.blocks_by_rules() {
-                return false;
-            }
             let control = policy.control(side, "authoritative_upstream", risk);
             self.set_risk_error(control.public_risk());
             if control.to.is_none() {

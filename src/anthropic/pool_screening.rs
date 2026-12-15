@@ -188,13 +188,6 @@ impl RequestPoolScreening {
     pub fn take_websearch_budget_raise(&self) -> bool {
         !self.websearch_budget_raised.swap(true, Ordering::AcqRel)
     }
-    /// 规则是否真的命中了请求。上游自带的拒绝只有在规则命中时才对下游表现为风控拦截，
-    /// 否则要把上游的原始拒绝透出去。
-    pub fn blocks_by_rules(&self) -> bool {
-        self.facts.get().is_some_and(|facts| {
-            facts.hold.is_some() || facts.hits.iter().any(blocking_hit)
-        })
-    }
     pub fn set_upstream_hold(&self, hold: bool) {
         self.upstream_hold.store(hold, Ordering::Release);
     }

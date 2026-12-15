@@ -7531,7 +7531,6 @@ fn handler_thinking_display_follows_official_defaults() {
 }
 
 #[test]
-#[ignore = "screening refusal/fee accounting regression, being fixed separately"]
 fn handler_native_reasoning_reaches_client_before_reasoning_ends() {
     run_handler_fixture_on_large_stack_thread(
         "native-reasoning-early-output-fixture",
@@ -20331,7 +20330,6 @@ fn return_request_model_switch_controls_whether_external_client_model_is_kept() 
 }
 
 #[test]
-#[ignore = "screening refusal/fee accounting regression, being fixed separately"]
 fn policy_refusal_bills_only_committed_batches_and_reports_the_actual_public_error() {
     run_handler_fixture_on_large_stack_thread("policy-committed-billing", || async {
         let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
@@ -21554,7 +21552,6 @@ async fn call_handling_fee_protocol_fixture(
 }
 
 #[test]
-#[ignore = "screening refusal/fee accounting regression, being fixed separately"]
 fn handling_fee_e2e_enabled_policy_early_stop_seals_no_charge_all_protocols() {
     run_handling_fee_e2e_fixture("fee-policy-stop-final-decision", || async {
         let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
@@ -24434,7 +24431,6 @@ fn global_pool_screening_risk_target_external_failure_never_returns_local() {
 }
 
 #[test]
-#[ignore = "screening refusal/fee accounting regression, being fixed separately"]
 fn global_pool_screening_committed_local_refusal_cannot_transfer() {
     use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
     run_handler_fixture_on_large_stack_thread("global-risk-committed", || async {
