@@ -58,7 +58,7 @@ fn legacy_native_reasoning_capability(model_id: &str) -> Option<KiroReasoningFie
         return None;
     }
     let family = parts.next()?;
-    if !matches!(family, "opus" | "sonnet") {
+    if !matches!(family, "opus" | "sonnet" | "fable" | "mythos") {
         return None;
     }
     let version = parts.next()?;
@@ -73,8 +73,10 @@ fn legacy_native_reasoning_capability(model_id: &str) -> Option<KiroReasoningFie
     let (efforts, default_effort) = match (family, major, minor) {
         ("opus", 4, Some(minor)) if minor >= 7 => (EFFORTS_WITH_XHIGH, "xhigh"),
         ("opus", 4, Some(6)) | ("sonnet", 4, Some(6)) => (EFFORTS_WITHOUT_XHIGH, "high"),
-        ("opus", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "xhigh"),
-        ("sonnet", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "high"),
+        ("opus", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "medium"),
+        ("sonnet", major, _) | ("fable", major, _) | ("mythos", major, _) if major >= 5 => {
+            (EFFORTS_WITH_XHIGH, "high")
+        }
         _ => return None,
     };
     Some(KiroReasoningFieldCapability {
