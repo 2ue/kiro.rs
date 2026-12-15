@@ -6292,15 +6292,30 @@ mod tests {
                 .unwrap_or_else(|| panic!("round {round}: default intersection"));
             assert_eq!(capability.default_effort, None);
 
-            for unsafe_catalogs in [
-                vec![
-                    vec![model(Some(schema(
-                        "output_config",
-                        &["high"],
-                        Some("high"),
-                    )))],
-                    vec![model(Some(schema("reasoning", &["high"], Some("high"))))],
-                ],
+            for unsafe_catalogs in [vec![
+                vec![model(Some(schema(
+                    "output_config",
+                    &["high"],
+                    Some("high"),
+                )))],
+                vec![model(Some(schema("reasoning", &["high"], Some("high"))))],
+            ]] {
+                let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
+                let target = merged
+                    .iter()
+                    .find(|model| model.model_id == "claude-cohort-test")
+                    .unwrap_or_else(|| panic!("round {round}: target model"));
+                assert_eq!(
+                    target.additional_model_request_fields_schema,
+                    Some(serde_json::Value::Null),
+                    "round {round}: heterogeneous path must fail closed"
+                );
+            }
+
+            // A credential whose catalog does not list the model must not veto the models the
+            // other credentials do advertise: the contract is intersected over the catalogs that
+            // carry it.
+            let missing_in_one = super::merge_model_discovery_catalogs(
                 vec![
                     vec![model(Some(schema(
                         "output_config",
@@ -6312,18 +6327,21 @@ mod tests {
                         ..Default::default()
                     }],
                 ],
-            ] {
-                let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
-                let target = merged
-                    .iter()
-                    .find(|model| model.model_id == "claude-cohort-test")
-                    .unwrap_or_else(|| panic!("round {round}: target model"));
-                assert_eq!(
-                    target.additional_model_request_fields_schema,
-                    Some(serde_json::Value::Null),
-                    "round {round}: heterogeneous path/missing model must fail closed"
-                );
-            }
+                true,
+            );
+            let target = missing_in_one
+                .iter()
+                .find(|model| model.model_id == "claude-cohort-test")
+                .unwrap_or_else(|| panic!("round {round}: single-catalog target"));
+            let capability =
+                crate::anthropic::model_capabilities::KiroReasoningFieldCapability::from_schema(
+                    target
+                        .additional_model_request_fields_schema
+                        .as_ref()
+                        .expect("round {round}: partial cohort keeps the capability"),
+                )
+                .unwrap_or_else(|| panic!("round {round}: partial cohort capability"));
+            assert_eq!(capability.efforts, ["high"].map(str::to_string));
 
             let absent = super::merge_model_discovery_catalogs(
                 vec![

@@ -215,10 +215,9 @@ impl KiroReasoningFieldCapability {
                         continue;
                     };
                     if !efforts.iter().any(|effort| effort == value) {
-                        None
-                    } else {
-                        Some(value.to_string())
+                        continue;
                     }
+                    Some(value.to_string())
                 }
             };
             let capability = Self {
