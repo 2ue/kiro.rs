@@ -57,7 +57,7 @@ export function RulesPanel({ config, update, initialRule, guard, setGuard, test 
   const remove = async () => {
     if (!rule || !await confirm({
       title: '删除规则「' + (rule.name || rule.id) + '」', tone: 'danger', confirmText: '删除规则',
-      message: '保存配置后生效。已有审查记录和会话封禁将保留。',
+      message: '保存配置后生效。已有风控记录和会话封禁将保留。',
     })) return
     const next = rules.filter(r => r.id !== rule.id)
     update(next)

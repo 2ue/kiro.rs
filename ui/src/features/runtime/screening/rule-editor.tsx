@@ -74,7 +74,7 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
       </div>
       {problem ? <Notice warn>{problem}</Notice> : <p className="text-[13px] leading-5 text-muted-foreground">
         {rule.action === 'off' ? '本条规则不参与筛查或试测。可先改为「仅记录」验证命中情况。'
-          : rule.action === 'observe' ? '命中后保留审查记录，继续后续检查。' : rule.action === 'external_only' && legacy
+          : rule.action === 'observe' ? '命中后保留风控记录，继续后续检查。' : rule.action === 'external_only' && legacy
             ? '按旧策略只使用外部池。' : '命中后按「命中处置」设置处理。'}
       </p>}
     </Group>

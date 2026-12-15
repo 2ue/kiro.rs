@@ -24260,12 +24260,20 @@ fn global_pool_screening_external_to_local_real_route_and_lock() {
                         )
                         .await
                         .unwrap();
-                    let release = tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(400)).await;
+                    // Release only after the blocked external route has queued
+                    // its local handoff, even when preflight takes longer on CI.
+                    let release = async {
+                        tokio::time::timeout(Duration::from_secs(5), async {
+                            while manager.base_snapshot().queued_requests == 0 {
+                                tokio::time::sleep(Duration::from_millis(5)).await;
+                            }
+                        })
+                        .await
+                        .expect("risk handoff must enter the local dispatch queue");
                         drop(held);
-                    });
-                    let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
-                    release.await.unwrap();
+                    };
+                    let ((status, id, body), ()) =
+                        tokio::join!(call_handler_eventstream_fault(app, stream), release);
                     assert_eq!(
                         external.state.hits(),
                         0,
@@ -24489,6 +24497,7 @@ fn global_pool_screening_committed_local_refusal_cannot_transfer() {
 
 #[test]
 fn global_pool_screening_existing_hold_uses_uninspected_side_without_release() {
+    use crate::model::config::ExternalPoolRouteMode;
     use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
     run_handler_fixture_on_large_stack_thread("global-existing-hold", || async {
         let external = ExternalMessagesUpstream::start().await;
@@ -24517,71 +24526,108 @@ fn global_pool_screening_existing_hold_uses_uninspected_side_without_release() {
         )
         .await
         .unwrap();
-        for (
-            enabled,
-            local_scope,
-            external_scope,
-            fallback,
-            expected_local,
-            expected_external,
-            expected_ok,
-        ) in [
-            (false, true, true, false, 1, 0, true),
-            (true, true, false, true, 0, 1, true),
-            (true, false, true, true, 1, 0, true),
-            (true, true, true, false, 0, 0, false),
-        ] {
-            let local =
-                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
-                    .await;
-            let before = external.state.hits();
-            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
-                &local.base_url,
-                2,
-                1,
-                |config| {
-                    config.external_pools.external_pools_enabled = true;
-                    config.request_screening.rules.clear();
-                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
-                        enabled,
-                        local_pool_enabled: local_scope,
-                        external_pool_enabled: external_scope,
-                        risk_fallback_enabled: fallback,
-                    });
-                    config.request_screening.session_protection = SessionProtectionConfig {
-                        enabled: true,
-                        ..Default::default()
-                    };
-                },
-                Some(external_manager.clone()),
-                Some(store.clone()),
-            );
-            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
-            request
-                .headers_mut()
-                .insert("x-kiro-session-id", session.parse().unwrap());
-            let response = app.oneshot(request).await.unwrap();
-            let status = response.status();
-            let id = response_request_id(&response);
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            assert_eq!(
-                status.is_success(),
+        for stream in [false, true] {
+            for (
+                enabled,
+                local_scope,
+                external_scope,
+                fallback,
+                route_constraint,
+                expected_local,
+                expected_external,
                 expected_ok,
-                "{}",
-                String::from_utf8_lossy(&body)
-            );
-            assert_eq!(local.hits(), expected_local);
-            assert_eq!(external.state.hits() - before, expected_external);
-            usage_record_for_request(&recorder, &id);
-            assert_eq!(
-                crate::storage::screening::blocked(store.pool(), &key, &session)
+            ) in [
+                (false, true, true, false, "allow", 1, 0, true),
+                (true, true, false, false, "allow", 0, 0, false),
+                (true, true, false, true, "allow", 0, 1, true),
+                (true, false, true, true, "allow", 1, 0, true),
+                (true, true, true, false, "allow", 0, 0, false),
+                (true, true, false, true, "deny_external", 0, 0, false),
+                (true, false, true, true, "deny_local", 0, 0, false),
+                (true, false, true, true, "strict_external", 0, 0, false),
+            ] {
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let before = external.state.hits();
+                let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        match route_constraint {
+                            "deny_external" => {
+                                config.external_pools.external_pool_route_mode =
+                                    ExternalPoolRouteMode::DenyList;
+                                config.external_pools.external_pool_route_rules =
+                                    vec!["/cc".into()];
+                            }
+                            "deny_local" => {
+                                config.external_pools.local_pool_route_mode =
+                                    ExternalPoolRouteMode::DenyList;
+                                config.external_pools.local_pool_route_rules = vec!["/cc".into()];
+                            }
+                            "strict_external" => {
+                                config.external_pools.external_direct_policy_enabled = true;
+                            }
+                            _ => {}
+                        }
+                        config.request_screening.rules.clear();
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled,
+                            local_pool_enabled: local_scope,
+                            external_pool_enabled: external_scope,
+                            risk_fallback_enabled: fallback,
+                        });
+                        config.request_screening.session_protection = SessionProtectionConfig {
+                            enabled: true,
+                            ..Default::default()
+                        };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let mut request =
+                    handler_eventstream_fault_request_for_path("/cc/v1/messages", stream);
+                request
+                    .headers_mut()
+                    .insert("x-kiro-session-id", session.parse().unwrap());
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let id = response_request_id(&response);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                     .await
-                    .unwrap()
-                    .as_deref(),
-                Some(incident)
-            );
+                    .unwrap();
+                assert_eq!(
+                    status.is_success(),
+                    expected_ok,
+                    "{}",
+                    String::from_utf8_lossy(&body)
+                );
+                assert_eq!(local.hits(), expected_local);
+                assert_eq!(external.state.hits() - before, expected_external);
+                let record = usage_record_for_request(&recorder, &id);
+                if !expected_ok {
+                    assert_eq!(status, StatusCode::FORBIDDEN);
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["error"]["code"], "local_session_blocked");
+                    let policy = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+                    assert_eq!(policy["cause"], "existing_session_hold");
+                    assert_eq!(policy["targetRouteAllowed"], route_constraint == "allow");
+                    assert_eq!(policy["riskFallbackEnabled"], fallback);
+                    assert_eq!(policy["riskFallbackEligible"], false);
+                    assert!(policy["target"].is_null());
+                }
+                assert_eq!(
+                    crate::storage::screening::blocked(store.pool(), &key, &session)
+                        .await
+                        .unwrap()
+                        .as_deref(),
+                    Some(incident)
+                );
+            }
         }
         drop(external_manager);
         store.drop_test_schema().await.unwrap();
@@ -25794,6 +25840,228 @@ fn global_pool_screening_selected_credential_revoked_during_gate_never_sends() {
             drop(manager);
             store.drop_test_schema().await.unwrap();
         }
+    });
+}
+
+#[test]
+fn background_summary_terminal_refusal_blocks_prepared_external_dispatch() {
+    use crate::external_pool::TestDispatchAfterPrepareGate;
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("summary-terminal-dispatch", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated PostgreSQL and Redis required");
+        let prepared = TestDispatchAfterPrepareGate::new();
+        external_manager.set_dispatch_after_prepare_gate(prepared.clone());
+
+        let summary_entered = Arc::new(tokio::sync::Notify::new());
+        let release_summary = Arc::new(tokio::sync::Notify::new());
+        let local_hits = Arc::new(AtomicUsize::new(0));
+        let summary_hits = Arc::new(AtomicUsize::new(0));
+        let local = Router::new()
+            .route(
+                "/generateAssistantResponse",
+                post({
+                    let summary_entered = summary_entered.clone();
+                    let release_summary = release_summary.clone();
+                    let local_hits = local_hits.clone();
+                    let summary_hits = summary_hits.clone();
+                    move |Json(body): Json<Value>| {
+                        let summary_entered = summary_entered.clone();
+                        let release_summary = release_summary.clone();
+                        let local_hits = local_hits.clone();
+                        let summary_hits = summary_hits.clone();
+                        async move {
+                            local_hits.fetch_add(1, Ordering::Relaxed);
+                            if body
+                                .to_string()
+                                .contains("You write the working record of a long conversation")
+                            {
+                                summary_hits.fetch_add(1, Ordering::Release);
+                                summary_entered.notify_one();
+                                release_summary.notified().await;
+                                handler_eventstream_bytes_response(eventstream_test_frame(
+                                    "metadataEvent",
+                                    json!({"stopReason":"CONTENT_FILTERED"}),
+                                ))
+                            } else {
+                                if summary_hits.load(Ordering::Acquire) == 0 {
+                                    summary_entered.notified().await;
+                                }
+                                (
+                                    StatusCode::SERVICE_UNAVAILABLE,
+                                    Json(json!({"message":"temporary local fixture failure"})),
+                                )
+                                    .into_response()
+                            }
+                        }
+                    }
+                }),
+            )
+            .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let local_server = tokio::spawn(async move { axum::serve(listener, local).await.unwrap() });
+        let (app, recorder, _tokens) = handler_eventstream_fault_router_with_store(
+            &base_url,
+            2,
+            1,
+            |config| {
+                config.inference_upstream_max_attempts = 2;
+                config.credential_max_concurrent_requests = 1;
+                config.kiro_upstream_stream_retry_on_status_error = false;
+                config.external_pools.external_pools_enabled = true;
+                config.external_pools.local_pool_preflight_enabled = false;
+                config.external_pools.fallback_on_local_transient_exhausted = true;
+                config.external_pools.external_pool_retry_max_attempts = 0;
+                config.external_pools.external_pool_max_queued_requests = 0;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+                let backoff = &mut config.forced_model_mapping.context_backoff;
+                backoff.summary_precompact_ratio = 0.3;
+                backoff.summary_target_ratio = 0.2;
+                config.request_screening.rules.clear();
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: true,
+                    external_pool_enabled: false,
+                    risk_fallback_enabled: false,
+                });
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    block_content_filtered_session: true,
+                    upstream_error_markers: Vec::new(),
+                    ..Default::default()
+                };
+            },
+            Some(external_manager.clone()),
+            Some(store.clone()),
+        );
+        let session = uuid::Uuid::new_v4().to_string();
+        let body = json!({
+            "model":"claude-sonnet-4-20250514", "max_tokens":128,
+            "messages":[
+                {"role":"user","content":format!("summary dispatch race {session}")},
+                {"role":"assistant","content":"Here is the draft."},
+                {"role":"user","content":"lorem ipsum dolor sit amet consectetur ".repeat(7500)},
+                {"role":"assistant","content":"I have the draft."},
+                {"role":"user","content":"Keep the project filenames."}
+            ]
+        });
+        let mut request = multimodal_handler_request("/cc/v1/messages", body.to_string());
+        request
+            .headers_mut()
+            .insert("x-kiro-session-id", session.parse().unwrap());
+        let request_finished = Arc::new(tokio::sync::Notify::new());
+        let execute_request = {
+            let request_finished = request_finished.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let id = response_request_id(&response);
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                request_finished.notify_one();
+                (id, status, bytes)
+            }
+        };
+        let coordinate = async {
+            prepared.prepared.wait().await;
+            assert_eq!(summary_hits.load(Ordering::Acquire), 1);
+            assert_eq!(external.state.hits(), 0);
+
+            // Keep the shared decision visible while its parent-budget stop awaits persistence.
+            let mut connection = store.pool().acquire().await.unwrap().detach();
+            sqlx::query("BEGIN").execute(&mut connection).await.unwrap();
+            sqlx::query("LOCK TABLE screening_evidence IN SHARE MODE")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+            release_summary.notify_one();
+            tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    let blocked: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='screening_evidence'::regclass AND mode='RowExclusiveLock' AND NOT granted)",
+                    )
+                    .fetch_one(&mut connection)
+                    .await
+                    .unwrap();
+                    if blocked {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("summary refusal must reach persistence after setting the shared decision");
+            prepared.resume.wait().await;
+            let finished_before_persist =
+                tokio::time::timeout(Duration::from_secs(1), request_finished.notified()).await;
+            sqlx::query("COMMIT")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+            assert!(
+                finished_before_persist.is_ok(),
+                "external dispatch must obey the shared decision before parent stop propagation"
+            );
+        };
+        let ((request_id, status, bytes), ()) =
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(execute_request, coordinate)
+            })
+            .await
+            .expect("background summary and prepared external dispatch must complete");
+        let error: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+        assert_eq!(error["error"]["code"], "content_filtered");
+        assert_eq!(error["error"]["source"], "upstream");
+        assert_eq!(local_hits.load(Ordering::Relaxed), 2);
+        assert_eq!(summary_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(external.state.hits(), 0);
+        assert!(external.state.bodies().is_empty());
+
+        let incidents = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let incidents = crate::storage::screening::list(store.pool(), 20, None)
+                    .await
+                    .unwrap();
+                if !incidents.is_empty() {
+                    break incidents;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("summary refusal incident must finish after releasing the table lock");
+        assert_eq!(incidents.len(), 1, "{incidents:?}");
+        assert_eq!(incidents[0]["source"], "upstream_refusal");
+        assert_eq!(incidents[0]["data"]["poolSide"], "local");
+        assert_eq!(incidents[0]["sessionBlocked"], true);
+        assert!(incidents.iter().all(|incident| {
+            incident["source"] != "external_upstream_refusal"
+                && incident["data"]["externalPoolId"].is_null()
+        }));
+        let records = recorder.records_snapshot();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = usage_record_for_request(&recorder, &request_id);
+        assert_eq!(record.status, UsageRecordStatus::Error);
+        assert_eq!(record.public_error_status_code, Some(403));
+        assert_eq!(record.output_tokens, 0);
+        assert!(record.external_attempts.is_empty());
+        let trace = record.latency_trace.unwrap().inference_attempts.unwrap();
+        assert_eq!(
+            trace.consumed, 1,
+            "only the main local HTTP send is charged"
+        );
+        local_server.abort();
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
     });
 }
 
@@ -28725,6 +28993,130 @@ fn too_long_unchanged_retry_still_sends_changed_trim_or_refit() {
                 assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 2);
             }
         }
+    });
+}
+
+#[test]
+fn global_pool_screening_forced_summary_shares_review_and_handoff() {
+    use crate::model::request_screening::GlobalScreeningPolicy;
+    run_handler_fixture_on_large_stack_thread("forced-summary-screening", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let mock = Router::new().route(
+            "/v1/moderations",
+            post(move |Json(body): Json<Value>| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    assert_eq!(body["input"], "Keep the project filenames.");
+                    if body["model"] == "unavailable" {
+                        Json(json!({"results":[]}))
+                    } else {
+                        Json(json!({"results":[{"flagged":body["model"] == "block"}]}))
+                    }
+                }
+            }),
+        );
+        let serve = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        for on_demand in [true, false] {
+            for model in ["block", "unavailable", "pass"] {
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.inference_upstream_max_attempts = 1;
+                        config.external_pools.external_pools_enabled = true;
+                        config.forced_model_mapping.enabled = true;
+                        config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+                        let backoff = &mut config.forced_model_mapping.context_backoff;
+                        backoff.summary_precompact_ratio = 0.3;
+                        backoff.summary_target_ratio = 0.2;
+                        let screening = &mut config.request_screening;
+                        screening.rules.clear();
+                        screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: true,
+                            external_pool_enabled: false,
+                            risk_fallback_enabled: true,
+                        });
+                        screening.third_party_moderation.enabled = true;
+                        screening.third_party_moderation.base_url = base_url.clone();
+                        screening.third_party_moderation.model = model.into();
+                        screening.third_party_moderation.api_key = "mock".into();
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let mut body = json!({
+                    "model":"claude-sonnet-4-20250514", "max_tokens":128,
+                    "messages":[{"role":"user","content":"Keep the project filenames."}]
+                });
+                if on_demand {
+                    body["compaction"] = json!({"type":"summarize"});
+                } else {
+                    // Above the precompact line, below both the model window and one summary chunk.
+                    body["messages"] = json!([
+                        {"role":"user","content":format!("summary test {model}")},
+                        {"role":"assistant","content":"Here is the draft."},
+                        {"role":"user","content":"lorem ipsum dolor sit amet consectetur ".repeat(7500)},
+                        {"role":"assistant","content":"I have the draft."},
+                        {"role":"user","content":"Keep the project filenames."}
+                    ]);
+                }
+                let reviews = calls.load(Ordering::Relaxed);
+                let sends = external.state.hits();
+                let request = multimodal_handler_request("/cc/v1/messages", body.to_string());
+                let response = app.oneshot(request).await.unwrap();
+                let id = response_request_id(&response);
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                let expected = if model == "unavailable" {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::OK
+                };
+                assert_eq!(status, expected, "{model} on_demand={on_demand}: {text}");
+                assert_eq!(external.state.hits() - sends, usize::from(model == "block"));
+                if model == "pass" && !on_demand {
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        while local.hits() < 2 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .expect("background summary and main request must both run");
+                    assert_eq!(local.hits(), 2);
+                    let record = usage_record_for_request(&recorder, &id);
+                    let trace = record.latency_trace.unwrap().inference_attempts.unwrap();
+                    assert_eq!(trace.consumed, 1, "summary uses an independent budget");
+                } else if model == "pass" {
+                    assert!(text.contains("compaction"), "{text}");
+                    assert_eq!(local.hits(), 1);
+                } else {
+                    assert_eq!(local.hits(), 0, "{model} on_demand={on_demand}");
+                }
+                assert_eq!(calls.load(Ordering::Relaxed) - reviews, 1);
+            }
+        }
+        serve.abort();
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
     });
 }
 

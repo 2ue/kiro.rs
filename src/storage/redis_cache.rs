@@ -3788,38 +3788,33 @@ impl RedisStore {
         duration: StdDuration,
         reason: Option<String>,
     ) -> anyhow::Result<SchedulerCooldownState> {
-        let duration = duration.max(StdDuration::from_secs(1));
-        let now = now_ms();
-        let state = SchedulerCooldownState {
-            until_ms: now + duration.as_millis() as i64,
-            reason,
-            model: None,
-        };
-        let encoded = serde_json::to_string(&state)?;
-        let ttl_ms = (state.until_ms - now).max(1);
+        let ttl_ms = i64::try_from(duration.max(StdDuration::from_secs(1)).as_millis())?;
+        // Dispatch checks the absolute fence against Redis TIME in the lease script.
         let script = r#"
+            local clock = redis.call('TIME')
+            local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+            local new_until = now + tonumber(ARGV[1])
             local existing = redis.call('GET', KEYS[1])
             if existing then
                 local ok, existing_data = pcall(cjson.decode, existing)
                 if ok and existing_data and existing_data.until_ms then
                     local existing_until = tonumber(existing_data.until_ms)
-                    local new_until = tonumber(ARGV[1])
-                    if existing_until and new_until and existing_until >= new_until then
+                    if existing_until and existing_until >= new_until then
                         return existing
                     end
                 end
             end
-            redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
-            return ARGV[2]
+            local encoded = cjson.encode({until_ms = new_until, reason = cjson.decode(ARGV[2])})
+            redis.call('SET', KEYS[1], encoded, 'PX', ARGV[1])
+            return encoded
         "#;
         let mut manager = self.scheduler_manager();
         let stored: String = redis::cmd("EVAL")
             .arg(script)
             .arg(1)
             .arg(self.key(scheduler_cooldown_key(credential_id)))
-            .arg(state.until_ms)
-            .arg(&encoded)
             .arg(ttl_ms)
+            .arg(serde_json::to_string(&reason)?)
             .query_async(&mut manager)
             .await?;
         Ok(serde_json::from_str(&stored)?)
@@ -3830,16 +3825,17 @@ impl RedisStore {
         &self,
         credential_id: u64,
     ) -> anyhow::Result<Option<SchedulerCooldownState>> {
-        let key = scheduler_cooldown_key(credential_id);
-        let state = self.get_json::<SchedulerCooldownState>(&key).await?;
-        if state
-            .as_ref()
-            .is_some_and(|state| state.until_ms <= now_ms())
-        {
-            self.del(key).await?;
-            return Ok(None);
-        }
-        Ok(state)
+        let mut manager = self.scheduler_manager();
+        let (stored, (seconds, micros)): (Option<String>, (i64, i64)) = redis::pipe()
+            .atomic()
+            .get(self.key(scheduler_cooldown_key(credential_id)))
+            .cmd("TIME")
+            .query_async(&mut manager)
+            .await?;
+        let state: Option<SchedulerCooldownState> =
+            stored.as_deref().map(serde_json::from_str).transpose()?;
+        // Redis expires the key. A separate DEL could erase a concurrent renewal.
+        Ok(state.filter(|value| value.until_ms > seconds * 1000 + micros / 1000))
     }
 
     pub async fn clear_scheduler_cooldown(&self, credential_id: u64) -> anyhow::Result<()> {

@@ -101,6 +101,7 @@ struct Facts {
     error: Option<String>,
     hold: Option<String>,
     third_party: Option<Value>,
+    moderation_elapsed: std::time::Duration,
 }
 
 fn blocking_hit(hit: &request_screening::ScreeningHit) -> bool {
@@ -108,6 +109,21 @@ fn blocking_hit(hit: &request_screening::ScreeningHit) -> bool {
         hit.action,
         ScreeningAction::Block | ScreeningAction::ExternalOnly
     )
+}
+
+fn history_review_passed(trace: Option<&Value>) -> bool {
+    trace
+        .and_then(|trace| trace.get("channels"))
+        .and_then(Value::as_array)
+        .is_some_and(|channels| {
+            channels.iter().any(|channel| {
+                channel.get("status") == Some(&json!("passed"))
+                    && channel
+                        .get("historyReview")
+                        .and_then(|history| history.get("triggered"))
+                        == Some(&json!(true))
+            })
+        })
 }
 
 #[derive(Debug)]
@@ -299,7 +315,11 @@ impl RequestPoolScreening {
                     .is_some_and(|control| control.to.is_some()))
     }
     pub fn permits(&self, side: PoolSide) -> bool {
-        self.target().is_none_or(|target| target == side)
+        self.state
+            .lock()
+            .pending
+            .as_ref()
+            .is_none_or(|control| control.to == Some(side))
     }
     pub fn control(
         &self,
@@ -347,6 +367,13 @@ impl RequestPoolScreening {
         state.pending = Some(control.clone());
         control
     }
+    pub(crate) fn moderation_elapsed(&self) -> std::time::Duration {
+        self.facts
+            .get()
+            .map(|facts| facts.moderation_elapsed)
+            .unwrap_or_default()
+    }
+
     async fn evaluate(&self, protection: Option<&Arc<ProtectionContext>>) -> Result<Facts, String> {
         if let Some(context) = protection {
             let hold = context.existing_block().await.map_err(|error| {
@@ -386,13 +413,16 @@ impl RequestPoolScreening {
             ..Default::default()
         };
         if self.config.moderation_enabled() && !facts.hits.iter().any(blocking_hit) {
+            let started = std::time::Instant::now();
             let result = super::moderation_pipeline::evaluate(
                 &self.config,
                 &self.body,
                 &self.request_id,
                 &mut facts.hits,
+                protection.map(Arc::as_ref),
             )
             .await;
+            facts.moderation_elapsed = started.elapsed();
             facts.error = result.error;
             facts.third_party = result.trace;
         }
@@ -403,17 +433,19 @@ impl RequestPoolScreening {
         side: PoolSide,
         protection: Option<&Arc<ProtectionContext>>,
     ) -> Result<(), PoolScreeningControl> {
-        if !self.permits(side) {
-            return Err(self
-                .state
-                .lock()
-                .pending
-                .clone()
-                .expect("risk target has receipt"));
-        }
         // After a risk handoff the target is globally uninspected. No repeat
         // counters, hold lookup or content parsing may run on its retries.
-        if self.target().is_some() || !self.applies(side) {
+        {
+            let state = self.state.lock();
+            if let Some(control) = &state.pending {
+                return if control.to == Some(side) {
+                    Ok(())
+                } else {
+                    Err(control.clone())
+                };
+            }
+        }
+        if !self.applies(side) {
             return Ok(());
         }
         let facts = self
@@ -453,6 +485,9 @@ impl RequestPoolScreening {
             metadata["localScreening"] = self.local_screening_receipt();
             {
                 let mut state = self.state.lock();
+                if let Some(existing) = &state.pending {
+                    return Err(existing.clone());
+                }
                 state.metadata = Some(metadata.clone());
                 state.pending = Some(control.clone());
             }
@@ -511,10 +546,30 @@ impl RequestPoolScreening {
                 "block"
             });
         }
+        let recovered = facts.hits.is_empty()
+            && facts
+                .third_party
+                .as_ref()
+                .is_some_and(|trace| trace["hadFailure"] == true);
+        let history_sampled_pass =
+            facts.hits.is_empty() && history_review_passed(facts.third_party.as_ref());
+        if recovered {
+            metadata["action"] = json!("allow");
+        } else if history_sampled_pass {
+            metadata["action"] = json!("pass");
+        }
         if let Some(third_party) = &facts.third_party {
             metadata["thirdPartyModeration"] = third_party.clone();
         }
-        self.state.lock().metadata = Some(metadata);
+        {
+            let mut state = self.state.lock();
+            // Concurrent attempts may finish waiting for the same facts after
+            // the first one has already attached its decision and receipt.
+            if let Some(existing) = &state.pending {
+                return Err(existing.clone());
+            }
+            state.metadata = Some(metadata);
+        }
         if let Some((cause, risk)) = risk {
             let control = self.control(side, cause, risk.clone());
             if let Some(p) = protection
@@ -530,10 +585,14 @@ impl RequestPoolScreening {
             }
             return Err(control);
         }
-        if (!facts.hits.is_empty() || facts.hold.is_some())
+        if (recovered || history_sampled_pass || !facts.hits.is_empty() || facts.hold.is_some())
             && let Some(p) = protection
         {
-            let source = if facts.hold.is_some() {
+            let source = if recovered {
+                "screening_recovered"
+            } else if history_sampled_pass {
+                "third_party_moderation"
+            } else if facts.hold.is_some() {
                 "existing_session_hold"
             } else {
                 match side {
@@ -562,6 +621,21 @@ impl RequestPoolScreening {
 mod tests {
     use super::*;
     use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningMatch, ScreeningRule};
+
+    #[test]
+    fn history_review_pass_is_recorded_only_for_triggered_passed_channel() {
+        let trace = json!({"channels":[
+            {"status":"passed", "historyReview":{"triggered":true}},
+        ]});
+        assert!(history_review_passed(Some(&trace)));
+        assert!(!history_review_passed(Some(&json!({"channels":[
+            {"status":"passed", "historyReview":{"triggered":false}},
+        ]}))));
+        assert!(!history_review_passed(Some(&json!({"channels":[
+            {"status":"blocked", "historyReview":{"triggered":true}},
+        ]}))));
+    }
+
     fn policy(
         local: bool,
         external: bool,
@@ -923,6 +997,15 @@ mod tests {
         let error = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
         assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.to, None);
+        assert!(!p.permits(PoolSide::Local));
+        assert!(!p.permits(PoolSide::External));
+        assert_eq!(
+            p.gate(PoolSide::External, Some(&ctx))
+                .await
+                .unwrap_err()
+                .receipt_id,
+            error.receipt_id
+        );
         assert_eq!(calls.load(Ordering::Relaxed), 3);
         assert_eq!(
             p.metadata().unwrap()["evaluationError"],
@@ -932,11 +1015,15 @@ mod tests {
         let config = &mut Arc::get_mut(&mut p).unwrap().config;
         config.rules.clear();
         config.third_party_moderation.timeout_ms = 250;
+        let mut receipt = None;
         for _ in 0..2 {
             let error = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
             assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(error.to, None);
             assert_eq!(p.metadata().unwrap()["evaluationError"], "第三方审核超时");
+            if let Some(previous) = receipt.replace(error.receipt_id.clone()) {
+                assert_eq!(previous, error.receipt_id);
+            }
         }
         assert_eq!(calls.load(Ordering::Relaxed), 4);
         let (mut p, ctx) = make_policy(true, false, true, Off, Block, "normal");
@@ -949,9 +1036,50 @@ mod tests {
         assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.to, None);
         assert_eq!(calls.load(Ordering::Relaxed), 4);
+        let (mut p, ctx) = make_policy(true, false, true, Off, Block, "bad-response");
+        let config = &mut Arc::get_mut(&mut p).unwrap().config;
+        config.moderation_stages = serde_json::from_value(json!([{
+            "onFailure":"allow", "channels":[{
+                "id":"first", "name":"初审", "config":config.third_party_moderation
+            }]
+        }]))
+        .unwrap();
+        let budget = super::super::inference_attempt_budget::InferenceAttemptBudget::new(2);
+        budget.set_pool_screening(p.clone());
+        budget.set_protection(ctx);
+        budget.set_dispatch_deadline_after(std::time::Duration::from_secs(1));
+        budget.set_first_output_deadline_after(3);
+        let dispatch = budget.dispatch_deadline().unwrap();
+        let first_output = budget.first_output_deadline();
+        for _ in 0..2 {
+            budget.gate_pool(PoolSide::Local).await.unwrap();
+            assert!(p.pending().is_none());
+            assert!(!p.moderation_elapsed().is_zero());
+            assert_eq!(
+                budget.dispatch_deadline(),
+                Some(dispatch + p.moderation_elapsed())
+            );
+            assert_eq!(budget.first_output_deadline(), first_output);
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
         let items = crate::storage::screening::list(store.pool(), 50, None)
             .await
             .unwrap();
+        let recovered = items
+            .iter()
+            .filter(|item| item["requestId"] == p.request_id)
+            .collect::<Vec<_>>();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0]["source"], "screening_recovered");
+        assert_eq!(recovered[0]["sessionBlocked"], false);
+        let facts = &recovered[0]["data"]["requestScreening"];
+        assert_eq!(facts["action"], "allow");
+        assert_eq!(facts["matchedRules"], 0);
+        assert_eq!(facts["thirdPartyModeration"]["status"], "allowed");
+        assert_eq!(
+            facts["thirdPartyModeration"]["channels"][0]["failureAction"],
+            "allow"
+        );
         assert!(
             items
                 .iter()
@@ -1171,6 +1299,47 @@ mod tests {
             let _ = &mut p;
         }
     }
+    #[tokio::test]
+    async fn global_pool_screening_terminal_decision_blocks_independent_budgets() {
+        use crate::anthropic::inference_attempt_budget::{
+            InferenceAttemptBudget, InferenceAttemptKind, InferenceAttemptRejection,
+        };
+        for source in [PoolSide::Local, PoolSide::External] {
+            let policy = policy(
+                source == PoolSide::Local,
+                source == PoolSide::External,
+                false,
+                true,
+                true,
+            );
+            let first = InferenceAttemptBudget::new(2);
+            let second = InferenceAttemptBudget::new(2);
+            first.set_pool_screening(policy.clone());
+            second.set_pool_screening(policy.clone());
+            assert!(policy.permits(source) && policy.permits(source.other()));
+            let refusal = first.gate_pool(source).await.unwrap_err();
+            assert_eq!(refusal.cause, "local_rule");
+            assert_eq!(refusal.to, None);
+            assert!(first.policy_stopped());
+            assert!(!second.policy_stopped());
+            policy.mark_handoff_handled();
+            assert!(policy.pending().is_none());
+            for kind in [
+                InferenceAttemptKind::ExternalPool,
+                InferenceAttemptKind::LocalCredential,
+            ] {
+                assert_eq!(
+                    second.reserve(kind, 0),
+                    Err(InferenceAttemptRejection::PolicyBlocked)
+                );
+            }
+            assert_eq!(second.snapshot().consumed, 0);
+            let blocked = second.gate_pool(source.other()).await.unwrap_err();
+            assert_eq!(blocked.receipt_id, refusal.receipt_id);
+            assert!(second.policy_stopped());
+        }
+    }
+
     #[tokio::test]
     async fn global_pool_screening_handoff_keeps_original_budget_and_deadlines() {
         use crate::anthropic::inference_attempt_budget::{

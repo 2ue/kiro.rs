@@ -914,7 +914,9 @@ async fn handle_messages_endpoint_inner(
         ))
         .await;
     }
-    if should_try_raw_external_routes(requires_normalized_body) {
+    if should_try_raw_external_routes(requires_normalized_body)
+        && inference_attempt_budget.permits_pool(super::super::pool_screening::PoolSide::External)
+    {
         if let Some(response) = maybe_raw_external_direct_response(
             &state,
             headers.clone(),

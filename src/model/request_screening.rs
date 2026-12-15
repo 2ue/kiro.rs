@@ -38,6 +38,55 @@ pub enum ThirdPartyModerationProvider {
     Qwen3Guard,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum QwenVerdict {
+    Safe,
+    Controversial,
+    Unsafe,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QwenAction {
+    Pass,
+    Observe,
+    ForceReview,
+    Block,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct QwenActions {
+    pub safe: QwenAction,
+    pub controversial: QwenAction,
+    pub r#unsafe: QwenAction,
+}
+
+impl QwenActions {
+    pub(crate) fn action(self, verdict: QwenVerdict) -> QwenAction {
+        match verdict {
+            QwenVerdict::Safe => self.safe,
+            QwenVerdict::Controversial => self.controversial,
+            QwenVerdict::Unsafe => self.r#unsafe,
+        }
+    }
+
+    fn needs_next_stage(self) -> bool {
+        [self.safe, self.controversial, self.r#unsafe].contains(&QwenAction::ForceReview)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryReview {
+    pub window_minutes: u16,
+    pub min_requests: u16,
+    pub sample_percent: u8,
+    #[serde(default)]
+    pub include_upstream: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct ThirdPartyModerationConfig {
@@ -142,6 +191,22 @@ pub enum ModerationMode {
     #[default]
     Parallel,
     Weighted,
+    Failover,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModerationFailurePolicy {
+    #[default]
+    Reject,
+    Allow,
+    NextStage,
+}
+
+impl ModerationFailurePolicy {
+    fn is_reject(&self) -> bool {
+        *self == Self::Reject
+    }
 }
 
 fn full_sample() -> u8 {
@@ -157,10 +222,15 @@ fn default_weight() -> u16 {
 pub struct ModerationStage<T = ThirdPartyModerationConfig> {
     #[serde(default)]
     pub mode: ModerationMode,
+    // Omit the historical default to keep existing screening hashes stable.
+    #[serde(default, skip_serializing_if = "ModerationFailurePolicy::is_reject")]
+    pub on_failure: ModerationFailurePolicy,
     #[serde(default = "full_sample")]
     pub sample_percent: u8,
     #[serde(default)]
     pub include_suspicious: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_review: Option<HistoryReview>,
     pub channels: Vec<ModerationChannel<T>>,
 }
 
@@ -173,15 +243,23 @@ pub struct ModerationChannel<T = ThirdPartyModerationConfig> {
     pub weight: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_threshold_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qwen_actions: Option<QwenActions>,
     pub config: T,
 }
 
 impl ModerationStage {
+    pub(crate) fn has_enabled_channel(&self) -> bool {
+        self.channels.iter().any(|channel| channel.config.enabled)
+    }
+
     fn response_view(&self) -> ModerationStage<ThirdPartyModerationConfigResponse> {
         ModerationStage {
             mode: self.mode,
+            on_failure: self.on_failure,
             sample_percent: self.sample_percent,
             include_suspicious: self.include_suspicious,
+            history_review: self.history_review,
             channels: self
                 .channels
                 .iter()
@@ -190,6 +268,7 @@ impl ModerationStage {
                     name: channel.name.clone(),
                     weight: channel.weight,
                     review_threshold_percent: channel.review_threshold_percent,
+                    qwen_actions: channel.qwen_actions,
                     config: (&channel.config).into(),
                 })
                 .collect(),
@@ -862,8 +941,7 @@ impl RequestScreeningConfig {
         }
         self.moderation_stages
             .iter()
-            .flat_map(|stage| &stage.channels)
-            .any(|channel| channel.config.enabled)
+            .any(ModerationStage::has_enabled_channel)
     }
 
     fn validate_moderation(&self, moderation: &ThirdPartyModerationConfig) -> Result<(), String> {
@@ -981,6 +1059,22 @@ impl RequestScreeningConfig {
                     index + 1
                 ));
             }
+            if let Some(history) = stage.history_review {
+                if !(1..=1440).contains(&history.window_minutes)
+                    || !(1..=100).contains(&history.min_requests)
+                {
+                    return Err(format!(
+                        "审核阶段 {} 历史窗口须为1至1440分钟，风险请求数须为1至100",
+                        index + 1
+                    ));
+                }
+                if history.sample_percent <= stage.sample_percent || history.sample_percent > 100 {
+                    return Err(format!(
+                        "审核阶段 {} 历史风险抽检比例须高于基础比例且不超过100%",
+                        index + 1
+                    ));
+                }
+            }
             for channel in &stage.channels {
                 if !(1..=64).contains(&channel.id.len())
                     || !channel
@@ -1005,6 +1099,17 @@ impl RequestScreeningConfig {
                 if !(1..=1000).contains(&channel.weight) {
                     return Err("审核渠道权重须为1至1000".into());
                 }
+                if let Some(actions) = channel.qwen_actions {
+                    if channel.config.provider != ThirdPartyModerationProvider::Qwen3Guard {
+                        return Err("仅 Qwen3Guard 可配置三级审核动作".into());
+                    }
+                    if !matches!(actions.safe, QwenAction::Pass | QwenAction::ForceReview)
+                        || actions.controversial == QwenAction::Pass
+                        || actions.r#unsafe == QwenAction::Pass
+                    {
+                        return Err("Qwen3Guard 安全结果可通过或强制复核，争议与不安全结果可仅记录、强制复核或拦截".into());
+                    }
+                }
                 if let Some(review) = channel.review_threshold_percent {
                     if !matches!(
                         channel.config.provider,
@@ -1020,6 +1125,30 @@ impl RequestScreeningConfig {
                 self.validate_moderation(&channel.config).map_err(|error| {
                     format!("审核阶段 {}「{}」{}", index + 1, channel.name, error)
                 })?;
+            }
+        }
+        if let Some((index, stage)) = self
+            .moderation_stages
+            .iter()
+            .enumerate()
+            .rfind(|(_, stage)| stage.has_enabled_channel())
+        {
+            if stage.on_failure == ModerationFailurePolicy::NextStage {
+                return Err(format!(
+                    "审核阶段 {} 选择失败后转下一阶段，须在后续阶段启用至少一个渠道",
+                    index + 1
+                ));
+            }
+            if stage.channels.iter().any(|channel| {
+                channel.config.enabled
+                    && channel
+                        .qwen_actions
+                        .is_some_and(QwenActions::needs_next_stage)
+            }) {
+                return Err(format!(
+                    "审核阶段 {} 选择强制复核，须在后续阶段启用至少一个渠道",
+                    index + 1
+                ));
             }
         }
         Ok(())
@@ -1595,6 +1724,133 @@ mod tests {
                     && config.aliyun_access_key_secret.is_empty()
             );
         }
+    }
+
+    #[test]
+    fn moderation_qwen_actions_and_history_require_valid_stages_and_round_trip() {
+        use serde_json::json;
+        let base = RequestScreeningConfig::new_install();
+        let patch =
+            |stages| RequestScreeningUpdate(json!({"moderationStages":stages})).merge_update(&base);
+        let mut stages = json!([
+            {"channels":[{"id":"q","name":"初审","config":{"enabled":true,"provider":"qwen3_guard"},
+              "qwenActions":{"safe":"force_review","controversial":"observe","unsafe":"block"}}]},
+            {"samplePercent":5,"historyReview":{"windowMinutes":60,"minRequests":2,"samplePercent":90,"includeUpstream":true},
+             "channels":[{"id":"b","name":"复核","config":{"enabled":true,"apiKey":"fixture"}}]}
+        ]);
+        let saved = patch(stages.clone()).unwrap();
+        let response = json!(saved.response_view());
+        assert_eq!(
+            response["moderationStages"][0]["channels"][0]["qwenActions"],
+            stages[0]["channels"][0]["qwenActions"]
+        );
+        assert_eq!(
+            RequestScreeningUpdate(response)
+                .merge_update(&saved)
+                .unwrap(),
+            saved
+        );
+        for (key, value) in [
+            ("windowMinutes", 1441),
+            ("minRequests", 0),
+            ("samplePercent", 5),
+            ("samplePercent", 101),
+        ] {
+            let mut bad = stages.clone();
+            bad[1]["historyReview"][key] = json!(value);
+            assert!(patch(bad).is_err());
+        }
+        for (key, value) in [
+            ("safe", "block"),
+            ("controversial", "pass"),
+            ("unsafe", "pass"),
+        ] {
+            let mut bad = stages.clone();
+            bad[0]["channels"][0]["qwenActions"][key] = json!(value);
+            assert!(patch(bad).is_err());
+        }
+        stages[1]["channels"][0]["config"]["enabled"] = json!(false);
+        assert!(patch(stages.clone()).unwrap_err().contains("强制复核"));
+        stages[0]["channels"][0]["config"]["provider"] = json!("open_ai");
+        assert!(patch(stages).unwrap_err().contains("仅 Qwen3Guard"));
+    }
+
+    #[test]
+    fn moderation_stages_preserve_legacy_reject_and_round_trip_failure_policies() {
+        use serde_json::json;
+        let base = RequestScreeningConfig::new_install();
+        let legacy = RequestScreeningUpdate(json!({
+            "moderationStages": [{"channels": [{
+                "id": "primary", "name": "初审", "config": {"enabled": true, "apiKey": "test"}
+            }]}]
+        }))
+        .merge_update(&base)
+        .unwrap();
+        assert_eq!(
+            legacy.moderation_stages[0].on_failure,
+            ModerationFailurePolicy::Reject
+        );
+        assert!(
+            json!(legacy)["moderationStages"][0]
+                .get("onFailure")
+                .is_none()
+        );
+        let mut view = json!(legacy.response_view());
+        assert!(view["moderationStages"][0].get("onFailure").is_none());
+        view["moderationStages"][0]["onFailure"] = json!("reject");
+        assert_eq!(
+            RequestScreeningUpdate(view.clone())
+                .merge_update(&legacy)
+                .unwrap(),
+            legacy
+        );
+        view["moderationStages"][0]["mode"] = json!("failover");
+        view["moderationStages"][0]["onFailure"] = json!("allow");
+        let updated = RequestScreeningUpdate(view.clone())
+            .merge_update(&legacy)
+            .unwrap();
+        assert_eq!(updated.moderation_stages[0].mode, ModerationMode::Failover);
+        assert_eq!(
+            updated.moderation_stages[0].on_failure,
+            ModerationFailurePolicy::Allow
+        );
+        assert_eq!(json!(updated.response_view()), view);
+        assert_eq!(
+            serde_json::from_value::<RequestScreeningConfig>(json!(updated)).unwrap(),
+            updated
+        );
+        view["moderationStages"][0]["onFailure"] = json!("unknown");
+        assert!(RequestScreeningUpdate(view).merge_update(&updated).is_err());
+    }
+
+    #[test]
+    fn moderation_stages_next_stage_requires_a_later_enabled_channel() {
+        use serde_json::json;
+        let base = RequestScreeningConfig::new_install();
+        let patch =
+            |stages| RequestScreeningUpdate(json!({"moderationStages":stages})).merge_update(&base);
+        let first = json!({"onFailure":"next_stage", "channels":[
+            {"id":"first", "name":"初审", "config":{"enabled":true,"apiKey":"test"}}
+        ]});
+        let disabled = json!({"onFailure":"next_stage", "channels":[
+            {"id":"disabled", "name":"暂停", "config":{"enabled":false}}
+        ]});
+        let last = json!({"channels":[
+            {"id":"last", "name":"复核", "config":{"enabled":true,"apiKey":"test"}}
+        ]});
+        assert!(patch(json!([first])).is_err());
+        assert!(patch(json!([first, disabled])).is_err());
+        assert!(
+            patch(json!([last, first, disabled]))
+                .unwrap_err()
+                .contains("审核阶段 2")
+        );
+        assert!(patch(json!([last, disabled])).is_ok());
+        let valid = patch(json!([first, disabled, last])).unwrap();
+        assert_eq!(
+            json!(valid.response_view())["moderationStages"][0]["onFailure"],
+            "next_stage"
+        );
     }
 
     #[test]

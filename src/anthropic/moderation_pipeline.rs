@@ -1,10 +1,12 @@
 use super::{
     request_screening::{ScreeningHit, extract_third_party_input},
+    session_protection::ProtectionContext,
     third_party_moderation::{ModerationResult, failure_summary, moderate},
 };
 use crate::model::request_screening::{
-    ModerationChannel, ModerationMode, ModerationStage, RequestScreeningConfig, ScreeningAction,
-    ScreeningMatch, ThirdPartyModerationProvider,
+    ModerationChannel, ModerationFailurePolicy, ModerationMode, ModerationStage, QwenAction,
+    QwenVerdict, RequestScreeningConfig, ScreeningAction, ScreeningMatch, ScreeningScope,
+    ThirdPartyModerationProvider,
 };
 use futures::future::join_all;
 use serde_json::{Value, json};
@@ -20,13 +22,16 @@ pub(super) struct ModerationEvaluation {
 fn legacy_stage(config: &RequestScreeningConfig) -> ModerationStage {
     ModerationStage {
         mode: ModerationMode::Parallel,
+        on_failure: ModerationFailurePolicy::Reject,
         sample_percent: 100,
         include_suspicious: false,
+        history_review: None,
         channels: vec![ModerationChannel {
             id: "legacy".into(),
             name: "第三方内容审核".into(),
             weight: 1,
             review_threshold_percent: None,
+            qwen_actions: None,
             config: config.third_party_moderation.clone(),
         }],
     }
@@ -45,20 +50,46 @@ fn draws(request_id: &str, stage: usize) -> (u32, u32) {
     )
 }
 
-fn weighted_channel(stage: &ModerationStage, draw: u32) -> Option<&str> {
-    let enabled = stage
+type InputCache<'a> = HashMap<(&'a [ScreeningScope], usize), Result<Arc<str>, String>>;
+
+fn channel_input<'a, 'cache>(
+    channel: &'a ModerationChannel,
+    body: &[u8],
+    inputs: &'cache mut InputCache<'a>,
+) -> &'cache Result<Arc<str>, String> {
+    let key = (
+        channel.config.scopes.as_slice(),
+        channel.config.max_input_chars,
+    );
+    inputs
+        .entry(key)
+        .or_insert_with(|| extract_third_party_input(body, key.0, key.1).map(Arc::from))
+}
+
+fn weighted_channel<'a>(
+    stage: &'a ModerationStage,
+    draw: u32,
+    body: &[u8],
+    inputs: &mut InputCache<'a>,
+) -> Option<&'a str> {
+    let candidates: Vec<_> = stage
         .channels
         .iter()
-        .filter(|channel| channel.config.enabled);
-    let total: u32 = enabled
-        .clone()
+        .filter(|channel| channel.config.enabled)
+        // Keep errors eligible so a selected invalid input still fails closed.
+        .filter(
+            |channel| !matches!(channel_input(channel, body, inputs), Ok(text) if text.is_empty()),
+        )
+        .collect();
+    let total: u32 = candidates
+        .iter()
         .map(|channel| u32::from(channel.weight))
         .sum();
-    if stage.mode != ModerationMode::Weighted || total == 0 {
+    if total == 0 {
         return None;
     }
     let mut ticket = draw % total;
-    for channel in enabled {
+    for channel in candidates {
         let weight = u32::from(channel.weight);
         if ticket < weight {
             return Some(&channel.id);
@@ -69,9 +100,74 @@ fn weighted_channel(stage: &ModerationStage, draw: u32) -> Option<&str> {
 }
 
 enum Outcome {
+    Empty,
     Skipped(&'static str),
+    InvalidInput(String),
     Failed(String),
     Judged(ModerationResult),
+}
+
+async fn check_stage<'a>(
+    stage: &'a ModerationStage,
+    body: &[u8],
+    inputs: &mut InputCache<'a>,
+    route: u32,
+    skip_stage: Option<&'static str>,
+    forced: bool,
+) -> Vec<Outcome> {
+    let selected = if stage.mode == ModerationMode::Weighted && skip_stage.is_none() {
+        weighted_channel(stage, route, body, inputs)
+    } else {
+        None
+    };
+    let mut prepare = |channel: &'a ModerationChannel, stop: Option<&'static str>| {
+        let settings = &channel.config;
+        let mut skip = if !settings.enabled {
+            Some("渠道未启用")
+        } else {
+            skip_stage.or(stop)
+        };
+        let input = if skip.is_none() {
+            let input = channel_input(channel, body, inputs);
+            if selected.is_some_and(|id| id != channel.id)
+                && !matches!(input, Ok(text) if text.is_empty())
+            {
+                skip = Some("分流至其他渠道");
+            }
+            input.clone()
+        } else {
+            Ok(Arc::default())
+        };
+        check(channel, input, skip)
+    };
+    let mut outcomes = if stage.mode == ModerationMode::Failover {
+        let mut stop = None;
+        let mut outcomes = Vec::with_capacity(stage.channels.len());
+        for channel in &stage.channels {
+            let outcome = prepare(channel, stop).await;
+            match outcome {
+                Outcome::Judged(_) => stop = Some("前序渠道已完成审核"),
+                Outcome::InvalidInput(_) => stop = Some("审核输入异常"),
+                _ => {}
+            }
+            outcomes.push(outcome);
+        }
+        outcomes
+    } else {
+        join_all(stage.channels.iter().map(|channel| prepare(channel, None))).await
+    };
+    // A forced handoff must produce a judgment or use its own failure policy.
+    if forced
+        && outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, Outcome::Empty | Outcome::Skipped(_)))
+        && let Some(index) = outcomes
+            .iter()
+            .position(|outcome| matches!(outcome, Outcome::Empty))
+    {
+        outcomes[index] = Outcome::Failed("强制送审后所选范围无文本，未完成审核".into());
+    }
+    outcomes
 }
 
 async fn check(
@@ -83,9 +179,9 @@ async fn check(
         return Outcome::Skipped(reason);
     }
     let input = match input {
-        Ok(text) if text.is_empty() => return Outcome::Skipped("所选范围无文本"),
+        Ok(text) if text.is_empty() => return Outcome::Empty,
         Ok(text) => text,
-        Err(error) => return Outcome::Failed(error),
+        Err(error) => return Outcome::InvalidInput(error),
     };
     let mut result = match moderate(&channel.config, &input).await {
         Ok(result) => result,
@@ -149,11 +245,70 @@ fn channel_trace(stage: usize, mode: ModerationMode, channel: &ModerationChannel
     })
 }
 
+// One snapshot for all stages, loaded only if history could change the draw.
+async fn history_counts(
+    stages: &[ModerationStage],
+    request_id: &str,
+    protection: Option<&ProtectionContext>,
+) -> Result<HashMap<usize, u32>, ()> {
+    let Some(context) = protection else {
+        return Ok(HashMap::new());
+    };
+    let (indices, policies): (Vec<_>, Vec<_>) = stages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, stage)| stage.history_review.map(|policy| (index, policy)))
+        .unzip();
+    match context.history_counts(request_id, &policies).await {
+        Ok(Some(counts)) => Ok(indices.into_iter().zip(counts).collect()),
+        Ok(None) => Ok(HashMap::new()),
+        Err(error) => {
+            tracing::warn!(%request_id, %error, "历史风险查询失败，按配置的较高比例抽检");
+            Err(())
+        }
+    }
+}
+
+fn judgment(
+    channel: &ModerationChannel,
+    result: &mut ModerationResult,
+    observe_only: bool,
+    entry: &mut Value,
+) -> (ScreeningAction, bool) {
+    let mut action = if result.review {
+        ScreeningAction::Observe
+    } else {
+        channel.config.action
+    };
+    let mut force_review = false;
+    if let Some(verdict) = result.qwen_verdict {
+        entry["qwenVerdict"] = json!(verdict);
+        if let Some(actions) = channel.qwen_actions {
+            let selected = actions.action(verdict);
+            entry["qwenAction"] = json!(selected);
+            force_review = selected == QwenAction::ForceReview;
+            result.flagged = selected == QwenAction::Block;
+            // A Safe verdict may request another check without creating a risk hit.
+            result.review = verdict != QwenVerdict::Safe && !result.flagged;
+            action = match selected {
+                QwenAction::Block => ScreeningAction::Block,
+                QwenAction::Observe | QwenAction::ForceReview => ScreeningAction::Observe,
+                QwenAction::Pass => ScreeningAction::Off,
+            };
+        }
+    }
+    if observe_only && action == ScreeningAction::Block {
+        action = ScreeningAction::Observe;
+    }
+    (action, force_review)
+}
+
 pub(super) async fn evaluate(
     config: &RequestScreeningConfig,
     body: &[u8],
     request_id: &str,
     hits: &mut Vec<ScreeningHit>,
+    protection: Option<&ProtectionContext>,
 ) -> ModerationEvaluation {
     if !config.moderation_enabled() {
         return ModerationEvaluation::default();
@@ -171,68 +326,90 @@ pub(super) async fn evaluate(
     let mut suspicious = !hits.is_empty();
     let mut blocked = false;
     let mut error = None;
+    let mut failure_target = None;
+    let mut review_target = None;
+    let history = tokio::sync::OnceCell::new();
+    let mut had_failure = false;
 
     for (index, stage) in stages.iter().enumerate() {
         let (sample, route) = draws(request_id, index);
-        let selected = weighted_channel(stage, route);
+        let forced = error.is_none()
+            && !blocked
+            && (failure_target == Some(index) || review_target == Some(index));
+        let mut history_trace = None;
+        let draw = (sample % 100) as u8;
         let skip_stage = if error.is_some() {
             Some("前序阶段审核异常")
         } else if blocked {
             Some("前序阶段已拦截")
-        } else if (stage.include_suspicious && suspicious)
-            || sample % 100 < u32::from(stage.sample_percent)
+        } else if forced || (stage.include_suspicious && suspicious) || draw < stage.sample_percent
         {
             None
-        } else if stage.sample_percent == 0 {
+        } else if let Some(policy) = stage.history_review
+            && stage.has_enabled_channel()
+            && draw < policy.sample_percent
+        {
+            let counts = history
+                .get_or_init(|| history_counts(stages, request_id, protection))
+                .await;
+            let count = counts.as_ref().ok().and_then(|counts| counts.get(&index));
+            let triggered = counts.is_err()
+                || count.is_some_and(|count| *count >= u32::from(policy.min_requests));
+            history_trace = Some(json!({
+                "windowMinutes": policy.window_minutes, "minRequests": policy.min_requests,
+                "samplePercent": policy.sample_percent, "includeUpstream": policy.include_upstream,
+                "count": count, "unavailable": counts.is_err(), "triggered": triggered
+            }));
+            match count {
+                None if counts.is_err() => None,
+                None => Some("缺少可靠的下游用户或会话标识，沿用基础抽检比例"),
+                Some(n) if *n < u32::from(policy.min_requests) => Some("历史风险请求数未达阈值"),
+                Some(_) => None,
+            }
+        } else if stage.sample_percent == 0 && stage.history_review.is_none() {
             Some("前序未发现可疑内容")
         } else {
             Some("未抽中")
         };
-        let checks = stage.channels.iter().map(|channel| {
-            let settings = &channel.config;
-            let skip = if !settings.enabled {
-                Some("渠道未启用")
-            } else if skip_stage.is_some() {
-                skip_stage
-            } else if selected.is_some_and(|id| id != channel.id) {
-                Some("分流至其他渠道")
-            } else {
-                None
-            };
-            let input = if skip.is_none() {
-                let key = (settings.scopes.as_slice(), settings.max_input_chars);
-                inputs
-                    .entry(key)
-                    .or_insert_with(|| extract_third_party_input(body, key.0, key.1).map(Arc::from))
-                    .clone()
-            } else {
-                Ok(Arc::default())
-            };
-            check(channel, input, skip)
-        });
-
-        // Retain configuration order and every result, including siblings of
-        // a failed call. An incomplete parallel check must fail closed.
-        let outcomes = join_all(checks).await;
+        let outcomes = check_stage(stage, body, &mut inputs, route, skip_stage, forced).await;
+        let invalid_input = outcomes
+            .iter()
+            .any(|o| matches!(o, Outcome::InvalidInput(_)));
+        let mut failures = Vec::new();
+        let mut judged = false;
+        let mut force_review = false;
         for (channel, outcome) in stage.channels.iter().zip(outcomes) {
             let mut entry = channel_trace(index + 1, stage.mode, channel);
+            if channel.config.enabled {
+                if forced && failure_target == Some(index) {
+                    entry["forcedByFailure"] = json!(true);
+                }
+                if forced && review_target == Some(index) {
+                    entry["forcedByVerdict"] = json!(true);
+                }
+                if let Some(history) = &history_trace {
+                    entry["historyReview"] = history.clone();
+                }
+            }
             match outcome {
+                Outcome::Empty => {
+                    entry["status"] = json!("skipped");
+                    entry["reason"] = json!("所选范围无文本");
+                }
                 Outcome::Skipped(reason) => {
                     entry["status"] = json!("skipped");
                     entry["reason"] = json!(reason);
                 }
-                Outcome::Failed(reason) => {
-                    tracing::warn!(%request_id, channel_id = %channel.id, %reason, "第三方审核未完成，停止请求");
+                Outcome::InvalidInput(reason) | Outcome::Failed(reason) => {
                     entry["status"] = json!("failed");
                     entry["reason"] = json!(reason);
-                    error.get_or_insert(reason);
+                    failures.push((records.len(), reason));
                 }
-                Outcome::Judged(result) => {
-                    let action = if result.review || config.observe_only {
-                        ScreeningAction::Observe
-                    } else {
-                        channel.config.action
-                    };
+                Outcome::Judged(mut result) => {
+                    judged = true;
+                    let (action, review) =
+                        judgment(channel, &mut result, config.observe_only, &mut entry);
+                    force_review |= review;
                     let matched = result.flagged || result.review;
                     entry["status"] = if !matched {
                         json!("passed")
@@ -243,7 +420,7 @@ pub(super) async fn evaluate(
                         json!("observed")
                     };
                     entry["flagged"] = json!(result.flagged);
-                    entry["reviewSuggested"] = json!(result.review);
+                    entry["reviewSuggested"] = json!(result.review || review);
                     entry["categories"] = json!(result.categories);
                     entry["scores"] = json!(result.scores);
                     entry["action"] = json!(action);
@@ -255,13 +432,80 @@ pub(super) async fn evaluate(
             }
             records.push(entry);
         }
+        let next_enabled = || {
+            stages
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(|(_, stage)| stage.has_enabled_channel())
+                .map(|(index, _)| index)
+        };
+        if force_review && !blocked {
+            review_target = next_enabled();
+            if review_target.is_none() {
+                error = Some("强制复核缺少后续启用渠道".to_string());
+            }
+        }
+        if failures.is_empty() {
+            continue;
+        }
+        had_failure = true;
+        // Only the last attempted backup can exhaust a failover stage.
+        let action = if stage.mode == ModerationMode::Failover && judged {
+            "failover"
+        } else if invalid_input || stage.on_failure == ModerationFailurePolicy::Reject {
+            // Strict parallel review requires every requested judgment.
+            "reject"
+        } else if blocked {
+            "blocked"
+        } else if stage.on_failure == ModerationFailurePolicy::Allow {
+            "allow"
+        } else {
+            failure_target = next_enabled();
+            if failure_target.is_some() {
+                "next_stage"
+            } else {
+                "reject"
+            }
+        };
+        let failure_count = failures.len();
+        for (attempt, (record, reason)) in failures.into_iter().enumerate() {
+            let action = if stage.mode == ModerationMode::Failover && attempt + 1 < failure_count {
+                "failover"
+            } else {
+                action
+            };
+            tracing::warn!(%request_id, channel_id = %records[record]["channelId"], %reason, action, "第三方审核渠道异常");
+            if action == "reject" {
+                error.get_or_insert(reason);
+            }
+            records[record]["failureAction"] = json!(action);
+        }
     }
-    // Preserve the existing summary used by historical search and detail views.
-    let mut summary = ["failed", "blocked", "observed", "passed", "skipped"]
+    // Preserve the historical summary while keeping recovered failures in the trace.
+    let mut summary = records
         .iter()
-        .find_map(|&status| records.iter().find(|record| record["status"] == status))
+        .find(|record| record["failureAction"] == "reject")
+        .or_else(|| {
+            ["blocked", "observed"]
+                .iter()
+                .find_map(|&status| records.iter().find(|record| record["status"] == status))
+        })
+        .or_else(|| {
+            records
+                .iter()
+                .find(|record| record["failureAction"] == "allow")
+        })
+        .or_else(|| records.iter().find(|record| record["status"] == "passed"))
+        .or_else(|| records.first())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if had_failure {
+        summary["hadFailure"] = json!(true);
+    }
+    if summary["failureAction"] == "allow" {
+        summary["status"] = json!("allowed");
+    }
     summary["channels"] = Value::Array(records);
     model_hits.sort_by_key(|hit| hit.action != ScreeningAction::Block);
     hits.splice(..0, model_hits);
@@ -300,10 +544,25 @@ mod tests {
                             json!({"flagged":true,"categories":{"flag":true}})
                         }
                         "review" => json!({"flagged":false,"category_scores":{"check":0.35}}),
-                        "bad" => json!({"error":"raw-provider-error"}),
+                        "bad" | "bad-backup" => json!({"error":"raw-provider-error"}),
                         _ => json!({"flagged":false}),
                     };
                     Json(json!({"results":[result]}))
+                }
+            }),
+        );
+        let qwen_calls = calls.clone();
+        let app = app.route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = qwen_calls.clone();
+                async move {
+                    let verdict = body["model"].as_str().unwrap().to_string();
+                    captured.lock().push(body);
+                    let category = if verdict == "Safe" { "None" } else { "PII" };
+                    Json(json!({"choices":[{"message":{
+                        "content":format!("Safety: {verdict}\nCategories: {category}")
+                    }}]}))
                 }
             }),
         );
@@ -325,6 +584,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn qwen_verdict_can_force_one_full_review_without_creating_a_safe_hit() {
+        let (base, calls, task) = fixture().await;
+        let mut off = channel(&base, "disabled");
+        off["config"]["enabled"] = json!(false);
+        let text = "完整输入🙂".repeat(1800);
+        let body =
+            serde_json::to_vec(&json!({"messages":[{"role":"user","content":text}]})).unwrap();
+        for (verdict, action, expected_calls, hit_count) in [
+            ("Safe", "force_review", 2, 0),
+            ("Safe", "pass", 1, 0),
+            ("Controversial", "force_review", 2, 1),
+            ("Controversial", "block", 1, 1),
+            ("Unsafe", "force_review", 2, 1),
+            ("Unsafe", "block", 1, 1),
+        ] {
+            let mut first = channel(&base, verdict);
+            first["config"]["provider"] = json!("qwen3_guard");
+            let mut actions = json!({"safe":"pass","controversial":"observe","unsafe":"block"});
+            actions[verdict.to_lowercase()] = json!(action);
+            first["qwenActions"] = actions;
+            let config = policy(json!([
+                {"channels":[first]}, {"channels":[off]},
+                {"samplePercent":1, "channels":[channel(&base,"second")]},
+                {"samplePercent":1, "channels":[channel(&base,"third")]}
+            ]));
+            let mut hits = Vec::new();
+            let request_id = "no-sample";
+            assert!(draws(request_id, 2).0 % 100 >= 1 && draws(request_id, 3).0 % 100 >= 1);
+            let result = evaluate(&config, &body, request_id, &mut hits, None).await;
+            assert_eq!(result.error, None);
+            assert_eq!(hits.len(), hit_count);
+            let trace = result.trace.unwrap();
+            assert_eq!(trace["channels"][0]["qwenVerdict"], verdict.to_lowercase());
+            assert_eq!(trace["channels"][0]["qwenAction"], action);
+            assert_eq!(trace["channels"][3]["status"], "skipped");
+            if let Some(hit) = hits.first() {
+                assert_eq!(hit.action == ScreeningAction::Block, action == "block");
+            }
+            let sent = std::mem::take(&mut *calls.lock());
+            assert_eq!(sent.len(), expected_calls);
+            assert_eq!(sent[0]["messages"][0]["content"], text);
+            if expected_calls == 2 {
+                assert_eq!(trace["channels"][2]["forcedByVerdict"], true);
+                assert!(trace["channels"][2].get("forcedByFailure").is_none());
+                assert_eq!(sent[1]["input"], text);
+            }
+        }
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn qwen_actions_respect_observation_and_missing_identity_keeps_base_sampling() {
+        let (base, calls, task) = fixture().await;
+        let mut qwen = channel(&base, "Unsafe");
+        qwen["config"]["provider"] = json!("qwen3_guard");
+        qwen["qwenActions"] = json!({"safe":"pass","controversial":"block","unsafe":"observe"});
+        let mut config = policy(json!([
+            {"channels":[qwen]},
+            {"includeSuspicious":true,"samplePercent":0,"channels":[channel(&base,"pass")],
+             "historyReview":{"windowMinutes":10,"minRequests":1,"samplePercent":100}}
+        ]));
+        let mut hits = Vec::new();
+        evaluate(&config, BODY, "observe", &mut hits, None).await;
+        assert_eq!(hits[0].action, ScreeningAction::Observe);
+        assert_eq!(calls.lock().drain(..).count(), 2);
+        config.moderation_stages[0].channels[0].config.model = "Controversial".into();
+        config.observe_only = true;
+        hits.clear();
+        evaluate(&config, BODY, "global", &mut hits, None).await;
+        assert_eq!(hits[0].action, ScreeningAction::Observe);
+        assert_eq!(calls.lock().drain(..).count(), 2);
+        config.moderation_stages[0].channels[0].config.model = "Safe".into();
+        hits.clear();
+        let result = evaluate(&config, BODY, "anonymous", &mut hits, None).await;
+        assert!(hits.is_empty());
+        assert_eq!(calls.lock().len(), 1);
+        assert_eq!(result.trace.unwrap()["channels"][1]["status"], "skipped");
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn parallel_checks_are_concurrent_and_skip_later_stages_after_block() {
         let (base, calls, task) = fixture().await;
         let mut system = channel(&base, "pair-pass");
@@ -334,7 +674,7 @@ mod tests {
             {"channels":[channel(&base,"paid")]}
         ]));
         let mut hits = Vec::new();
-        let result = evaluate(&config, BODY, "request", &mut hits).await;
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
         assert_eq!(result.error, None);
         let trace = result.trace.unwrap();
         assert_eq!(trace["channelId"], "pair-block");
@@ -368,7 +708,7 @@ mod tests {
         ]));
         config.observe_only = true;
         let mut hits = Vec::new();
-        let result = evaluate(&config, BODY, "request", &mut hits).await;
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
         assert_eq!(result.error, None);
         assert_eq!(calls.lock().len(), 3);
         assert!(
@@ -383,7 +723,7 @@ mod tests {
         assert_eq!(trace["channels"][2]["status"], "passed");
         config.moderation_stages[0].channels[0].review_threshold_percent = Some(36);
         hits.clear();
-        let result = evaluate(&config, BODY, "request", &mut hits).await;
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
         assert!(hits.is_empty());
         assert_eq!(result.trace.unwrap()["channels"][1]["status"], "skipped");
         assert_eq!(calls.lock().len(), 5);
@@ -398,7 +738,7 @@ mod tests {
             {"channels":[channel(&base,"paid")]}
         ]));
         let mut hits = Vec::new();
-        let result = evaluate(&config, BODY, "request", &mut hits).await;
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
         assert_eq!(
             result.error.as_deref(),
             Some("第三方审核未返回有效的判定结果")
@@ -421,6 +761,159 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_review_sends_passed_requests_to_a_second_model() {
+        let (base, calls, task) = fixture().await;
+        let config = policy(json!([
+            {"channels":[channel(&base, "pass")]},
+            {"channels":[channel(&base, "block")]},
+            {"channels":[channel(&base, "unused")]}
+        ]));
+        let mut hits = Vec::new();
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
+        assert_eq!(result.error, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "block");
+        assert_eq!(
+            result.trace.unwrap()["channels"][2]["reason"],
+            "前序阶段已拦截"
+        );
+        let calls = calls.lock();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["model"], "pass");
+        assert_eq!(calls[1]["model"], "block");
+        assert_eq!(calls[1]["input"], calls[0]["input"]);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn failover_stops_at_first_judgment_and_applies_policy_once_exhausted() {
+        let (base, calls, task) = fixture().await;
+        let mut no_text = channel(&base, "tools");
+        no_text["config"]["scopes"] = json!(["tool_results"]);
+        for (backup, status) in [
+            ("pass", "passed"),
+            ("block", "blocked"),
+            ("bad-backup", "allowed"),
+        ] {
+            let config = policy(json!([{"mode":"failover","onFailure":"allow",
+                "channels":[channel(&base,"bad"),no_text,channel(&base,backup)]}]));
+            let mut hits = Vec::new();
+            let result = evaluate(&config, BODY, "request", &mut hits, None).await;
+            assert_eq!(result.error, None);
+            let trace = result.trace.unwrap();
+            assert_eq!(trace["status"], status);
+            assert_eq!(trace["hadFailure"], true);
+            assert_eq!(trace["channels"][0]["failureAction"], "failover");
+            assert_eq!(trace["channels"][1]["status"], "skipped");
+            if status == "allowed" {
+                assert_eq!(trace["channels"][2]["failureAction"], "allow");
+            }
+            assert_eq!(hits.len(), usize::from(backup == "block"));
+            assert_eq!(calls.lock().drain(..).count(), 2);
+        }
+        let config = policy(
+            json!([{"mode":"failover","channels":[channel(&base,"pass"),channel(&base,"block")]}]),
+        );
+        let result = evaluate(&config, BODY, "request", &mut Vec::new(), None).await;
+        assert_eq!(result.trace.unwrap()["channels"][1]["status"], "skipped");
+        assert_eq!(calls.lock().len(), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn forced_handoff_bypasses_sampling_once_and_requires_an_actual_review() {
+        let (base, calls, task) = fixture().await;
+        let mut off = channel(&base, "off");
+        off["config"]["enabled"] = json!(false);
+        let mut config = policy(json!([
+            {"onFailure":"next_stage","channels":[channel(&base,"bad")]},
+            {"channels":[off]},
+            {"includeSuspicious":true,"samplePercent":0,"channels":[channel(&base,"pass")]},
+            {"includeSuspicious":true,"samplePercent":0,"channels":[channel(&base,"block")]}
+        ]));
+        let result = evaluate(&config, BODY, "request", &mut Vec::new(), None).await;
+        assert_eq!(result.error, None);
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["status"], "passed");
+        assert_eq!(trace["channels"][0]["failureAction"], "next_stage");
+        assert_eq!(trace["channels"][2]["forcedByFailure"], true);
+        assert_eq!(trace["channels"][3]["status"], "skipped");
+        assert_eq!(calls.lock().len(), 2);
+        config.moderation_stages[2].channels[0].config.scopes = vec![ScreeningScope::ToolResults];
+        let result = evaluate(&config, BODY, "request", &mut Vec::new(), None).await;
+        assert!(result.error.unwrap().contains("无文本"));
+        assert_eq!(result.trace.unwrap()["status"], "failed");
+        assert_eq!(calls.lock().len(), 3);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn allowing_failure_keeps_other_judgments_and_later_stages() {
+        let (base, calls, task) = fixture().await;
+        for (sibling, last, status) in [
+            ("pass", "unused", "allowed"),
+            ("block", "unused", "blocked"),
+            ("pass", "block", "blocked"),
+        ] {
+            let config = policy(json!([
+                {"onFailure":"allow","channels":[channel(&base,sibling), channel(&base,"bad")]},
+                {"includeSuspicious":true,"samplePercent":if last == "unused" {0} else {100},"channels":[channel(&base,last)]}
+            ]));
+            let result = evaluate(&config, BODY, "request", &mut Vec::new(), None).await;
+            assert_eq!(result.error, None);
+            assert_eq!(result.trace.unwrap()["status"], status);
+        }
+        assert_eq!(calls.lock().len(), 7);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn invalid_input_is_not_a_channel_outage() {
+        let (base, calls, task) = fixture().await;
+        let mut small = channel(&base, "small");
+        small["config"]["maxInputChars"] = json!(2);
+        let config = policy(json!([{"mode":"failover","onFailure":"allow",
+            "channels":[small, channel(&base,"unused")]}]));
+        for body in [BODY, b"{}"] {
+            let result = evaluate(&config, body, "request", &mut Vec::new(), None).await;
+            assert!(result.error.is_some());
+            assert_eq!(result.trace.unwrap()["failureAction"], "reject");
+        }
+        assert!(calls.lock().is_empty());
+        let mixed = policy(json!([{"onFailure":"allow","channels":[channel(&base,"bad"),small]}]));
+        let result = evaluate(&mixed, BODY, "request", &mut Vec::new(), None).await;
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channelId"], "bad");
+        assert_eq!(trace["reason"], result.error.unwrap());
+        assert_eq!(trace["channels"][1]["failureAction"], "reject");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn weighted_review_excludes_empty_scopes_even_on_forced_handoff() {
+        let (base, calls, task) = fixture().await;
+        let mut tools = channel(&base, "tools");
+        tools["config"]["scopes"] = json!(["tool_results"]);
+        let config = policy(json!([
+            {"mode":"weighted","channels":[tools,channel(&base,"block")]}
+        ]));
+        let stage = &config.moderation_stages[0];
+        for forced in [false, true] {
+            let outcomes = check_stage(stage, BODY, &mut InputCache::new(), 0, None, forced).await;
+            assert!(matches!(outcomes[0], Outcome::Empty));
+            assert!(matches!(&outcomes[1], Outcome::Judged(result) if result.flagged));
+        }
+        let captured = calls.lock();
+        assert_eq!(captured.len(), 2);
+        assert!(
+            captured
+                .iter()
+                .all(|call| call["model"] == "block" && call["input"] == "prompt")
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn weighted_routing_reuses_one_enabled_channel_and_skips_empty_scopes() {
         let (base, calls, task) = fixture().await;
         let mut disabled = channel(&base, "disabled");
@@ -436,18 +929,18 @@ mod tests {
         let stage = &config.moderation_stages[0];
         for draw in 0..4 {
             assert_eq!(
-                weighted_channel(stage, draw),
+                weighted_channel(stage, draw, BODY, &mut InputCache::new()),
                 Some(if draw == 3 { "b" } else { "a" })
             );
         }
         let mut hits = Vec::new();
-        let result = evaluate(&config, BODY, "request", &mut hits).await;
+        let result = evaluate(&config, BODY, "request", &mut hits, None).await;
         assert_eq!(result.error, None);
         assert_eq!(
             result.trace.unwrap()["channels"][3]["reason"],
             "所选范围无文本"
         );
-        evaluate(&config, BODY, "request", &mut hits).await;
+        evaluate(&config, BODY, "request", &mut hits, None).await;
         let captured = calls.lock();
         assert_eq!(captured.len(), 2);
         assert_eq!(captured[0], captured[1]);

@@ -3768,12 +3768,24 @@ export interface ModerationChannel {
   name: string
   weight: number
   reviewThresholdPercent?: number
+  qwenActions?: {
+    safe: 'pass' | 'force_review'
+    controversial: 'observe' | 'force_review' | 'block'
+    unsafe: 'observe' | 'force_review' | 'block'
+  }
   config: ThirdPartyModerationConfig
 }
 export interface ModerationStage {
-  mode: 'parallel' | 'weighted'
+  mode: 'parallel' | 'weighted' | 'failover'
+  onFailure?: 'reject' | 'allow' | 'next_stage'
   samplePercent: number
   includeSuspicious: boolean
+  historyReview?: {
+    windowMinutes: number
+    minRequests: number
+    samplePercent: number
+    includeUpstream: boolean
+  }
   channels: ModerationChannel[]
 }
 export interface RequestScreeningConfig {

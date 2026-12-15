@@ -34,6 +34,9 @@ const AuditPage = React.lazy(() =>
 const RuntimePage = React.lazy(() =>
   import('@/features/runtime/runtime-page').then((m) => ({ default: m.RuntimePage }))
 )
+const ScreeningSettingsPage = React.lazy(() =>
+  import('@/features/runtime/screening-settings-page').then((m) => ({ default: m.ScreeningSettingsPage }))
+)
 const PromptInjectionPage = React.lazy(() =>
   import('@/features/prompt-injection/prompt-injection-page').then((m) => ({ default: m.PromptInjectionPage }))
 )
@@ -96,13 +99,14 @@ const router = createBrowserRouter(
         { path: 'external-pools', element: <Lazy><ExternalPoolsPage /></Lazy> },
         { path: 'proxies', element: <Lazy><ProxiesPage /></Lazy> },
         // 分析域
-        { path: 'screening-records', element: <Lazy><ScreeningRecordsPage /></Lazy> },
         { path: 'usage', element: <Lazy><UsagePage /></Lazy> },
+        { path: 'screening-records', element: <Lazy><ScreeningRecordsPage /></Lazy> },
         { path: 'external-pool-risk', element: <Lazy><ExternalPoolRiskPage /></Lazy> },
         { path: 'audit', element: <Lazy><AuditPage /></Lazy> },
         // 设置域
         { path: 'external-pools-config', element: <Lazy><ExternalPoolsConfigPage /></Lazy> },
         { path: 'runtime', element: <Lazy><RuntimePage /></Lazy> },
+        { path: 'request-screening', element: <Lazy><ScreeningSettingsPage /></Lazy> },
         { path: 'cache-policies', element: <Lazy><CachePoliciesPage /></Lazy> },
         { path: 'prompt-injection', element: <Lazy><PromptInjectionPage /></Lazy> },
         { path: 'route-scenarios', element: <Lazy><RouteScenariosPage /></Lazy> },

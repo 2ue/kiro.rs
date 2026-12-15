@@ -69,3 +69,7 @@ Baseline: `origin/main ef936041`，2026-12-02。
 
 
 管理语义接线：`NoClaudeModels`纳入账号异常结构化原因，优先于残留额度耗尽快照；路由场景复用同一不可用原因集合排除该账号（手动禁用与连续失败仍保留）。UI显示“无可用 Claude 模型”，库存来源筛选支持该移入原因。既有health分类回归扩充该原因并断言路由不可用；仍不本地运行Cargo。目录`models`缺失/null现在全局显式解析失败，合法显式空数组才为空目录；defaultModel/supportedInputTypes等原nullable兼容保留，未知模型namespace仅放弃自动健康写回/NoClaude禁用，不阻断普通目录读取或推理。
+
+## 2026-12-02 k1 再次生产只读复核
+
+k1仍运行0.0.274，尚无本主题已合入0.0.275/276的拒答保护与目录复核。固定5分钟1183请求中342个empty/refusal，全部零费；少数账号集中重复。已核对发布CI，目标普通主线0.0.276可用；完整Rust/PG/Redis门禁在其发布任务成功，不再将该已发布实现描述为未验证候选。生产部署另计，当前仅准备固定digest应用级升级/回滚，尚未修改生产。[本轮证据](../../../../../feature/evidence/k1-empty-response-followup-20261202/README.md)。

@@ -132,7 +132,7 @@ export function ScreeningIncidents() {
         <FilterSelect label="搜索范围" value={field} options={fields} onChange={setField} className="w-full sm:w-36" />
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input aria-label="搜索筛查记录" className="pl-9 pr-8" placeholder={hints[field]} maxLength={200} value={draft} onChange={e => setDraft(e.target.value)} />
+          <Input aria-label="搜索风控记录" className="pl-9 pr-8" placeholder={hints[field]} maxLength={200} value={draft} onChange={e => setDraft(e.target.value)} />
           {(draft || filters.keyword) && <button type="button" aria-label="清除搜索词" className="absolute right-2 top-2.5 text-muted-foreground" onClick={() => { setDraft(''); update({ keyword: '' }) }}><X className="size-4" /></button>}
         </div>
         <Button type="submit">搜索</Button>
@@ -155,13 +155,13 @@ export function ScreeningIncidents() {
         </div>
       </div>
     </section>
-    <section className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm" aria-label="审查记录列表" aria-busy={records.isFetching}>
+    <section className="min-w-0 overflow-hidden rounded-xl border bg-card shadow-sm" aria-label="风控记录列表" aria-busy={records.isFetching}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3">
-        <div className="flex items-center gap-2 text-sm font-medium">审查记录 <Badge>{records.data?.total.toLocaleString() ?? '—'} 条</Badge>
+        <div className="flex items-center gap-2 text-sm font-medium">风控记录 <Badge>{records.data?.total.toLocaleString() ?? '—'} 条</Badge>
         </div>
-        <Link to="/runtime?section=screening" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><SlidersHorizontal className="size-3.5" />筛查设置<ArrowRight className="size-3.5" /></Link>
+        <Link to="/request-screening" className="inline-flex items-center gap-1 text-xs text-primary hover:underline"><SlidersHorizontal className="size-3.5" />筛查设置<ArrowRight className="size-3.5" /></Link>
       </div>
-      {records.isPending ? <p role="status" className="p-10 text-center text-sm text-muted-foreground">正在读取审查记录…</p>
+      {records.isPending ? <p role="status" className="p-10 text-center text-sm text-muted-foreground">正在读取风控记录…</p>
         : records.isError ? <div role="alert" className="space-y-3 p-8 text-center text-sm"><p>读取失败，请缩短时间范围后重试。</p><Button variant="outline" onClick={() => records.refetch()}>重试</Button></div>
         : !records.data.items.length ? <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
           <FileSearch className="size-8 text-muted-foreground" /><strong className="text-sm">没有符合条件的记录</strong>

@@ -13,14 +13,14 @@ export const signals: Record<string, string> = {
 }
 
 export const actions: Record<string, string> = {
-  observe: '仅记录', block: '拦截', external_only: '仅外部池', transfer: '风险转池',
+  observe: '仅记录', pass: '审核通过', block: '拦截', external_only: '仅外部池', transfer: '风险转池',
 }
 export const verdicts: Record<string, string> = {
   confirm: '确认风险', false_positive: '误报', uncertain: '待查证', release: '解除封禁',
 }
 export const sides: Record<string, string> = { local: '本地账号', external: '外部池' }
 export const sources: Record<string, string> = {
-  system: '系统提示', current_user: '当前用户', tool_result: '工具结果',
+  system: '系统提示', current_user: '当前用户', tool_result: '工具结果', tool_results: '工具结果',
   user_history: '用户历史', third_party: '第三方内容审核', repeated_request: '重复请求',
 }
 export const fields: Record<string, string> = {
@@ -60,15 +60,41 @@ export const identityLabels: Record<string, string> = {
 
 export interface ModerationTrace {
   stage: number
+  mode?: string
   channelId: string
   channelName: string
   provider: string
   model: string
   status: string
+  failureAction?: string
+  forcedByFailure?: boolean
+  forcedByVerdict?: boolean
+  qwenVerdict?: 'safe' | 'controversial' | 'unsafe'
+  qwenAction?: 'pass' | 'observe' | 'force_review' | 'block'
+  historyReview?: {
+    count: number | null
+    windowMinutes: number
+    minRequests: number
+    samplePercent: number
+    includeUpstream: boolean
+    unavailable: boolean
+    triggered?: boolean
+  }
   reason?: string
   scope?: string[]
   categories?: string[]
   scores?: Record<string, number>
+}
+
+export function historyReviewLabel(history: ModerationTrace['historyReview']) {
+  if (!history) return ''
+  if (history.unavailable) return '历史查询失败，按 ' + history.samplePercent + '% 抽检'
+  if (history.count == null) return ''
+  const count = history.count >= 100 ? '至少 100' : history.count
+  const span = '近 ' + history.windowMinutes + ' 分钟，同一会话有 ' + count + ' 次风险请求'
+  const sources = history.includeUpstream ? '（含可信上游）' : ''
+  return span + sources + (history.count >= history.minRequests
+    ? '，按 ' + history.samplePercent + '% 抽检' : '，未达 ' + history.minRequests + ' 次')
 }
 
 export interface Screening {
@@ -85,11 +111,13 @@ export interface Screening {
   facts?: Screening | null
   thirdPartyModeration?: {
     channels?: ModerationTrace[]
-    provider: string
-    model: string
+    status?: string
+    hadFailure?: boolean
+    provider?: string
+    model?: string
     categories?: string[]
     scores?: Record<string, number>
-    flagged: boolean
+    flagged?: boolean
     reviewSuggested?: boolean
   }
 }
@@ -175,20 +203,37 @@ export function actionLabel(row: Incident) {
   const meta = row.data.requestScreening ?? row.data.poolScreening
   if (meta?.target) return '转至' + (sides[meta.target] || meta.target)
   if (row.kind === 'upstream') return row.sessionBlocked ? '会话已封禁' : row.verdict ? '已复核' : '待分析'
-  if (row.kind === 'error') return '审核失败'
-  return actions[factsFor(row).action ?? ''] ?? '命中'
+  const facts = factsFor(row)
+  if (row.kind === 'error') {
+    const trace = facts.thirdPartyModeration
+    if (facts.evaluationFailed || trace?.status === 'failed') return '审核失败'
+    if (trace?.status === 'allowed') return '故障放行'
+    if (trace?.status === 'passed') return '审核通过'
+    return facts.action === 'allow' ? '已放行' : '审核失败'
+  }
+  return actions[facts.action ?? ''] ?? '命中'
+}
+
+export const failureActions: Record<string, string> = {
+  failover: '切换备用渠道', allow: '按策略放行该渠道', next_stage: '转下一启用阶段',
+  reject: '停止请求', blocked: '其他渠道已拦截',
 }
 
 export function incidentTitle(row: Incident) {
   const facts = factsFor(row)
   if (row.kind === 'upstream') return signalLabels(row).join(' · ')
   if (row.kind === 'session') return '沿用已有封控，跳过重复审核'
-  if (row.kind === 'error') return facts.evaluationError || '审核未完成'
-  if (row.kind === 'third_party' && facts.thirdPartyModeration) {
-    const { provider, categories } = facts.thirdPartyModeration
-    return [provider, ...(categories ?? []).slice(0, 2)].join(' · ')
+  const trace = facts.thirdPartyModeration
+  if (row.kind === 'error') {
+    const failed = trace?.channels?.find(channel => channel.failureAction === 'reject')
+      ?? trace?.channels?.find(channel => channel.status === 'failed')
+    if (failed) return [failed.channelName || failed.provider, failed.reason || facts.evaluationError || '审核异常'].join(' · ')
+    return facts.evaluationError || '审核未完成'
   }
-  return facts.hits?.[0]?.name || kinds[row.kind]
+  const title = row.kind === 'third_party' && trace
+    ? [trace.provider, ...(trace.categories ?? []).slice(0, 2)].filter(Boolean).join(' · ')
+    : facts.hits?.[0]?.name
+  return [title || kinds[row.kind], trace?.hadFailure && '含渠道异常'].filter(Boolean).join(' · ')
 }
 
 export function displayBody(raw: string) {

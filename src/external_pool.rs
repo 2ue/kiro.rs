@@ -5292,14 +5292,14 @@ struct PoolDispatchFenceFlight {
 }
 
 #[cfg(test)]
-struct TestDispatchAfterPrepareGate {
-    prepared: tokio::sync::Barrier,
-    resume: tokio::sync::Barrier,
+pub(crate) struct TestDispatchAfterPrepareGate {
+    pub(crate) prepared: tokio::sync::Barrier,
+    pub(crate) resume: tokio::sync::Barrier,
 }
 
 #[cfg(test)]
 impl TestDispatchAfterPrepareGate {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             prepared: tokio::sync::Barrier::new(2),
             resume: tokio::sync::Barrier::new(2),
@@ -7262,7 +7262,7 @@ impl ExternalPoolManager {
         let mut same_pool_retry_counts: HashMap<u64, u32> = HashMap::new();
         let mut attempt_rejection = None;
         let mut preselected_pool: Option<ExternalPool> = None;
-        let dispatch_deadline = external_dispatch_deadline(&route, &config);
+        let mut dispatch_deadline = external_dispatch_deadline(&route, &config);
         let authoritative_pools = match preloaded_snapshot {
             Some(snapshot) => snapshot,
             None => self.load_authoritative_pool_snapshot().await,
@@ -7628,6 +7628,8 @@ impl ExternalPoolManager {
                 }
                 return ExternalPoolForwardOutcome::Control(control);
             }
+            // The gate may have completed moderation since the initial capacity check.
+            dispatch_deadline = external_dispatch_deadline(&route, &config);
             if dispatch_deadline.is_some_and(|deadline| Instant::now() >= deadline)
                 && !pre_output_failover_allowed
                 && !local_handoff_allowed
@@ -7762,22 +7764,27 @@ impl ExternalPoolManager {
                 }
                 Err(forward_err) => {
                     if let Some(control) = route.inference_attempt_budget.pool_control() {
-                        if let Some(policy) = route.inference_attempt_budget.pool_screening() {
-                            policy.record_source_evidence(crate::anthropic::pool_screening::PoolSide::External,json!({
-                                "attempt":current_attempt,"poolId":pool_id,"poolName":pool.name,
-                                "priorAttempts":attempts,"status":forward_err.err.status.map(|s|s.as_u16()),
-                                "errorType":error_type_for_external_error(&forward_err.err),"rawUpstreamError":forward_err.err.raw_upstream_error,
-                            }));
-                        }
-                        let budget = &route.inference_attempt_budget;
-                        if let Some(protection) = budget.protection()
-                            && let Err(error) = protection.record(
-                                &route.request_id, None, "external_upstream_refusal",
-                                budget.external_policy_incident(pool_id, &pool.name, &control.risk, forward_err.err.raw_upstream_error.as_ref()),
-                                budget.pool_screening().is_some_and(|p|p.upstream_hold_requested()),
-                            ).await
+                        if control.from == crate::anthropic::pool_screening::PoolSide::External
+                            && control.cause == "authoritative_upstream"
+                            && forward_err.attempt_rejection.is_none()
                         {
-                            tracing::error!(%error, request_id=%route.request_id, "external refusal evidence persistence failed");
+                            if let Some(policy) = route.inference_attempt_budget.pool_screening() {
+                                policy.record_source_evidence(crate::anthropic::pool_screening::PoolSide::External,json!({
+                                    "attempt":current_attempt,"poolId":pool_id,"poolName":pool.name,
+                                    "priorAttempts":attempts,"status":forward_err.err.status.map(|s|s.as_u16()),
+                                    "errorType":error_type_for_external_error(&forward_err.err),"rawUpstreamError":forward_err.err.raw_upstream_error,
+                                }));
+                            }
+                            let budget = &route.inference_attempt_budget;
+                            if let Some(protection) = budget.protection()
+                                && let Err(error) = protection.record(
+                                    &route.request_id, None, "external_upstream_refusal",
+                                    budget.external_policy_incident(pool_id, &pool.name, &control.risk, forward_err.err.raw_upstream_error.as_ref()),
+                                    budget.pool_screening().is_some_and(|p|p.upstream_hold_requested()),
+                                ).await
+                            {
+                                tracing::error!(%error, request_id=%route.request_id, "external refusal evidence persistence failed");
+                            }
                         }
                         if control.to.is_none() {
                             self.record_external(
@@ -8163,7 +8170,7 @@ impl ExternalPoolManager {
     }
 
     #[cfg(test)]
-    fn set_dispatch_after_prepare_gate(&self, gate: Arc<TestDispatchAfterPrepareGate>) {
+    pub(crate) fn set_dispatch_after_prepare_gate(&self, gate: Arc<TestDispatchAfterPrepareGate>) {
         *self.dispatch_after_prepare_gate.lock() = Some(gate);
     }
 

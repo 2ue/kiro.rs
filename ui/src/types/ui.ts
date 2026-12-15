@@ -34,6 +34,7 @@ export type PageKey =
   | 'externalPoolRisk'
   | 'audit'
   | 'runtime'
+  | 'requestScreening'
   | 'cachePolicies'
   | 'promptInjection'
   | 'routeScenarios'
@@ -76,14 +77,15 @@ export const navPages: NavPage[] = [
   { key: 'proxies', path: 'proxies', label: '代理', description: '网络代理资源', icon: Network, domain: 'resources' },
 
   // 分析域
-  { key: 'screeningRecords', path: 'screening-records', label: '请求筛查记录', description: '命中证据、上游信号和人工复核', icon: ShieldCheck, domain: 'analytics' },
   { key: 'usage', path: 'usage', label: '用量', description: '请求趋势与明细', icon: BarChart3, domain: 'analytics' },
+  { key: 'screeningRecords', path: 'screening-records', label: '风控记录', description: '命中证据、上游信号和人工复核', icon: ShieldCheck, domain: 'analytics' },
   { key: 'externalPoolRisk', path: 'external-pool-risk', label: '外部池风控', description: '缓存与成本风险检查', icon: Gauge, domain: 'analytics' },
   { key: 'audit', path: 'audit', label: '审计', description: '关键操作记录', icon: FileClock, domain: 'analytics' },
 
   // 设置域
   { key: 'externalConfig', path: 'external-pools-config', label: '外部池配置', description: '外部池调度、重试、冷却与计费策略', icon: Boxes, domain: 'settings' },
   { key: 'runtime', path: 'runtime', label: '运行', description: '调度、限流、冷却、缓存、兼容', icon: SlidersHorizontal, domain: 'settings' },
+  { key: 'requestScreening', path: 'request-screening', label: '请求筛查', description: '筛查范围、审核渠道、阶段与命中处置', icon: ShieldCheck, domain: 'settings' },
   { key: 'cachePolicies', path: 'cache-policies', label: '路由策略', description: '按路由管理缓存、提示词注入和功能', icon: Zap, domain: 'settings' },
   { key: 'promptInjection', path: 'prompt-injection', label: '提示词注入', description: '每段注入的默认开关、文本和预览', icon: MessageSquareText, domain: 'settings' },
   { key: 'routeScenarios', path: 'route-scenarios', label: '路由场景', description: '保存多套路由规则并一键切换', icon: Route, domain: 'settings' },
@@ -102,11 +104,12 @@ export const pageMeta: Record<PageKey, { title: string; subtitle: string }> = {
   external: { title: '外部池', subtitle: '搜索、筛选与批量管理外部账号' },
   externalConfig: { title: '外部池配置', subtitle: '统一管理外部池调度、重试、冷却与计费策略' },
   proxies: { title: '代理', subtitle: '维护网络代理资源与连通状态' },
-  screeningRecords: { title: '请求筛查记录', subtitle: '命中证据、上游信号和人工复核' },
+  screeningRecords: { title: '风控记录', subtitle: '命中证据、上游信号和人工复核' },
   usage: { title: '用量', subtitle: '请求趋势、Top 维度与明细记录' },
   externalPoolRisk: { title: '外部池风控', subtitle: '检查外部池缓存分布与成本风险' },
   audit: { title: '审计', subtitle: '关键操作与变更记录' },
   runtime: { title: '运行配置', subtitle: '调度、限流、冷却、缓存与兼容策略' },
+  requestScreening: { title: '请求筛查', subtitle: '筛查范围、审核渠道、阶段与命中处置' },
   cachePolicies: { title: '路由策略', subtitle: '按路由管理缓存、提示词注入和功能' },
   promptInjection: { title: '提示词注入', subtitle: '代理写进上游请求的每段提示词：默认开关、文本、关闭影响和预览' },
   routeScenarios: { title: '路由场景', subtitle: '把本地、外部和各账号的路由规则存成多套场景，一键切换' },

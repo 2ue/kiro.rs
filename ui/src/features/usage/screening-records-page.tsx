@@ -16,12 +16,12 @@ function metadata(record: UsageRecord): Screening | undefined {
 export function ScreeningRecordsPage() {
   return <div className="min-w-0 space-y-5">
     <header className="space-y-1.5">
-      <h1 className="text-xl font-semibold">请求筛查记录</h1>
+      <h1 className="text-xl font-semibold">风控记录</h1>
       <p className="text-sm leading-6 text-muted-foreground">审查规则命中和上游返回的疑似漏检信号。打开详情可查看请求原文、复核记录和处置结果。</p>
     </header>
     <Tabs defaultValue="incidents">
       <TabsList aria-label="记录类型">
-        <TabsTrigger value="incidents">审查记录</TabsTrigger>
+        <TabsTrigger value="incidents">风控记录</TabsTrigger>
         <TabsTrigger value="usage">历史用量</TabsTrigger>
       </TabsList>
       <TabsContent value="incidents" className="mt-4"><ScreeningIncidents /></TabsContent>
@@ -47,7 +47,7 @@ function ScreeningUsageRecords() {
   return <div className="space-y-5">
     <p className="text-sm text-muted-foreground">历史用量沿用用量记录的保留周期，仅包含有限的匹配片段。汇总覆盖选定时间和路由。</p>
     <div className="flex flex-wrap gap-3">
-      <Input aria-label="筛查记录路由" placeholder="筛选路由，如 /cc" className="w-56" value={endpoint} onChange={e => { setEndpoint(e.target.value); setPage(1) }} />
+      <Input aria-label="风控记录路由" placeholder="筛选路由，如 /cc" className="w-56" value={endpoint} onChange={e => { setEndpoint(e.target.value); setPage(1) }} />
       <Select value={hours} onValueChange={v => { setHours(v); setPage(1); setRefresh(Date.now()) }}><SelectTrigger className="w-36" aria-label="筛查时间范围"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">最近1小时</SelectItem><SelectItem value="24">最近24小时</SelectItem><SelectItem value="168">最近7天</SelectItem><SelectItem value="720">最近30天</SelectItem></SelectContent></Select>
       <Select value={action} onValueChange={v => { setAction(v as Action); setPage(1) }}><SelectTrigger className="w-44" aria-label="筛查处理动作"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(labels).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>
       <Button variant="outline" onClick={() => setRefresh(Date.now())}>刷新</Button>

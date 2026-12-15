@@ -10213,7 +10213,7 @@ async fn post_messages_inner_impl(
         {
             return response;
         }
-        if inference_attempt_budget.policy_stopped() {
+        if inference_attempt_budget.policy_interrupted() {
             return inference_attempt_budget
                 .policy_error_response(inference_attempt_budget.request_id());
         }

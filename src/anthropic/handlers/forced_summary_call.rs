@@ -1,7 +1,7 @@
 //! 强制模型收敛的摘要调用：用目标模型把早期对话浓缩成工作记录（分析文档 12 篇）。
 //!
 //! 走与普通请求相同的转换、调度和准入；用独立的尝试预算，不占主请求的重试次数。摘要只计入
-//! 内部成本，不进用户 usage。任何失败都返回 `None`，由调用方回退到硬裁剪。
+//! 内部成本，不进用户 usage。普通摘要失败回退到硬裁剪，筛查处置由主请求接管。
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -126,8 +126,15 @@ async fn summarize_once(
         selection.select(model, ids);
         let _ = budget.forced_dispatch.set(selection);
     }
-    if context.request_budget.policy_stopped() {
+    if context.request_budget.policy_interrupted() {
         return None;
+    }
+    // 摘要分段独立计次，共用原请求的审核事实、转池状态和配置快照。
+    if let Some(policy) = context.request_budget.pool_screening() {
+        budget.set_pool_screening(policy.clone());
+    }
+    if let Some(config) = context.request_budget.provider_config() {
+        budget.freeze_provider_config(config);
     }
     if let Some(protection) = context.request_budget.protection() {
         budget.set_protection(protection.clone());
@@ -154,7 +161,9 @@ async fn summarize_once(
         }
     };
     let (response, completion) = api_response.into_parts();
-    let runtime = context.provider.runtime_config_snapshot();
+    let runtime = budget
+        .provider_config()
+        .unwrap_or_else(|| context.provider.runtime_config_snapshot());
     let content_type = response
         .headers()
         .get(REQWEST_CONTENT_TYPE)
@@ -365,6 +374,16 @@ pub(super) async fn apply_summary_checkpoint(
         payload.messages = current;
         return existing.is_some();
     }
+    // 后台摘要可以比主请求更早发送，也可能在主请求已转池后继续执行。
+    // 启动前由主请求完成审核，避免后台任务迟到的判定与主请求路由竞争。
+    if context
+        .request_budget
+        .gate_pool(super::super::pool_screening::PoolSide::Local)
+        .await
+        .is_err()
+    {
+        return false;
+    }
     let pending = forced_summary::start_or_join(key, move || summarize(context, previous, chunks));
     if estimate <= budget_tokens {
         // Fits as is: the next checkpoint is prepared in the background for a later request.
@@ -415,8 +434,8 @@ pub(super) async fn on_demand_compaction_response(
     } else {
         summarize_with(context, None, chunks, instructions).await
     };
-    if request_budget.policy_stopped() {
-        return request_budget.policy_error_response(&envelope::request_id());
+    if request_budget.policy_interrupted() {
+        return request_budget.policy_error_response(request_budget.request_id());
     }
     let (content, stop_reason) = match summary {
         Some(summary) => {

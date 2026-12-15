@@ -1188,7 +1188,13 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn dispatch_deadline(&self) -> Option<Instant> {
-        self.dispatch_deadline.get().copied()
+        let deadline = *self.dispatch_deadline.get()?;
+        // Shared capacity waits exclude the single cached moderation run.
+        // Request and first-output deadlines remain absolute.
+        let moderation = self
+            .pool_screening()
+            .map(|policy| policy.moderation_elapsed());
+        Some(deadline + moderation.unwrap_or_default())
     }
 
     pub(crate) fn dispatch_remaining(&self) -> Option<Duration> {

@@ -46,7 +46,7 @@ export function ResponsePanel({ config, onChange, protection: p, update }: Actio
         onChange={v => update({ nonRetryableUpstreamRefusal: v === '400' })}
         hint="适用于因上游拒绝而终止的请求，以及已封禁会话的后续请求。" />
     </Group>
-    <Notice>审核服务超时、输入过长或无法判定时固定返回 503，不受上述选项影响。</Notice>
+    <Notice>审核超时或无法判定时，按「审核阶段」中的渠道故障设置处理。输入提取失败或超限时固定返回 503。</Notice>
   </>
 }
 
@@ -71,7 +71,7 @@ export function ProtectionPanel({ protection: p, update, paused }: ActionProps &
         onChange={matchHistoryPrefix => update({ matchHistoryPrefix })}
         hint="同一 Key 和下游用户优先按会话 UUID 识别。无 UUID 时须完整匹配首条用户输入至被封轮次，至少包含用户、助手、用户三条消息。公共开场无效。非严格模式开启此项后，可用 Claude 元数据中的设备或账号补充用户标识。" />
       {paused && <Notice>当前没有受检的账号池，以下动作暂停执行。</Notice>}
-      {p.enabled && <Notice>命中已有封控后直接执行当前统一命中动作，跳过本地规则与所有模型。请在审查记录中填写原因后解封。</Notice>}
+      {p.enabled && <Notice>命中已有封控后直接执行当前统一命中动作，跳过本地规则与所有模型。请在风控记录中填写原因后解封。</Notice>}
     </div>
     <Group title="触发条件与处置动作" hint={p.enabled ? '可分别选择封禁会话和禁用账号。横线表示该条件不支持此动作。' : '保护已关闭，下表保留原设置。启用后可编辑。'}>
       <table className="w-full table-fixed text-left text-sm">

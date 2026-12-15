@@ -6052,6 +6052,85 @@ async fn external_pool_dispatch_prepares_then_fences_before_attempt_and_http_sen
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_pool_screening_local_refusal_stops_prepared_external_dispatch() {
+    use crate::anthropic::pool_screening::{PoolSide, RequestPoolScreening};
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, RequestScreeningConfig, SessionProtectionConfig,
+    };
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let fake = AuxiliaryFallbackFakeServer::start().await;
+    let mut pool = create_pool_request("shared-screening", 1, true);
+    pool.base_url = fake.base_url.clone();
+    postgres.create_external_pool(pool).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 1,
+        ..Default::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    let policy = RequestPoolScreening::new(
+        RequestScreeningConfig {
+            global_policy: Some(GlobalScreeningPolicy {
+                enabled: true,
+                local_pool_enabled: true,
+                external_pool_enabled: false,
+                risk_fallback_enabled: false,
+            }),
+            session_protection: SessionProtectionConfig {
+                enabled: true,
+                block_content_filtered_session: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        route.raw_body.clone(),
+        Default::default(),
+        route.endpoint.clone(),
+        None,
+        route.request_id.clone(),
+        true,
+        true,
+    );
+    let main = route.inference_attempt_budget.clone();
+    let summary = InferenceAttemptBudget::new(2);
+    main.set_pool_screening(policy.clone());
+    summary.set_pool_screening(policy);
+    let gate = TestDispatchAfterPrepareGate::new();
+    manager.set_dispatch_after_prepare_gate(gate.clone());
+    let task_manager = manager.clone();
+    let task = tokio::spawn(async move {
+        task_manager
+            .forward_with_failover_result(config, route)
+            .await
+    });
+    timeout(Duration::from_secs(15), gate.prepared.wait())
+        .await
+        .expect("external gate passed before the local refusal");
+    let metadata = serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED"})).unwrap();
+    assert!(summary.observe_upstream_refusal(PoolSide::Local, &metadata));
+    let refusal = main.pool_control().unwrap();
+    assert_eq!(refusal.to, None);
+    assert!(summary.policy_stopped());
+    assert!(!main.policy_stopped());
+    gate.resume.wait().await;
+    let outcome = timeout(Duration::from_secs(15), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let drained = manager.drain_release_intents(Duration::from_secs(5)).await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(fake.snapshot().3, 0, "external HTTP sends after refusal");
+    assert_eq!(main.snapshot().consumed, 0);
+    assert!(drained.drained);
+    assert!(
+        matches!(outcome, ExternalPoolForwardOutcome::Control(control)
+        if control.receipt_id == refusal.receipt_id)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn malformed_external_pool_rows_are_isolated_and_fail_closed_for_five_rounds() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;

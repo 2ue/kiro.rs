@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   Gauge,
   Eye,
@@ -126,7 +126,6 @@ const runtimeSections: Array<{
   { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
-  { key: 'screening', title: '请求筛查', desc: '账号池、审核流程与命中处置', icon: <Shield className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
   { key: 'versionEndpoint', title: '版本与端点', desc: '客户端版本生命周期和同账号端点故障转移', icon: <GitBranch className="h-4 w-4" /> },
@@ -641,7 +640,7 @@ function hydrateRuntimeConfig(data: RuntimeConfig): RuntimeConfig {
   }
 }
 
-export function RuntimePage() {
+export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean }) {
   const config = useRuntimeConfig()
   const queryClient = useQueryClient()
   const updateConfig = useUpdateRuntimeConfig()
@@ -653,7 +652,8 @@ export function RuntimePage() {
 
   const [searchParams, setSearchParams] = useSearchParams()
   const section = searchParams.get('section')
-  const activeSection = runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
+  const activeSection: RuntimeSectionKey = screeningOnly || section === 'screening'
+    ? 'screening' : runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
   const activeTab = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const tab = activeTab.current
@@ -755,35 +755,47 @@ export function RuntimePage() {
     }))
 
   const save = () => {
-    if (!hasDraftChanges || conflict) return
+    if (!hasDraftChanges || conflict || !savedDraft) return
     const problem = screeningProblem(draft.requestScreening)
     if (problem) {
-      setSearchParams({ section: 'screening', panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
+      setSearchParams({ ...(!screeningOnly && { section: 'screening' }), panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
         ...(problem.channel && { channel: problem.channel }) }, { replace: true })
       return toast.error(problem.message)
     }
-    const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
-    if (invalidDefinedCacheRoute)
-      return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
-    // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
-    const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
-    if (forcedModelMappingProblem) {
-      setActiveSection('forcedModelMapping')
-      return toast.error(forcedModelMappingProblem)
+    let next: RuntimeConfig
+    if (screeningOnly) {
+      next = {
+        ...savedDraft,
+        requestScreening: loadedRequestScreening(draft.requestScreening, emptyRuntimeConfig.requestScreening),
+        reasoningExtractionGuard: {
+          enabled: Boolean(draft.reasoningExtractionGuard?.enabled),
+          mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit',
+        },
+      }
+    } else {
+      const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
+      if (invalidDefinedCacheRoute)
+        return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
+      // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
+      const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
+      if (forcedModelMappingProblem) {
+        setActiveSection('forcedModelMapping')
+        return toast.error(forcedModelMappingProblem)
+      }
+      next = normalizeConfig(draft)
+      if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
+        return toast.error('临时冷却秒数不能大于最大冷却秒数')
+      if ([next.credentialRateLimitCooldownSecs, next.credentialServerErrorCooldownSecs, next.credentialNetworkErrorCooldownSecs, next.credentialStreamErrorCooldownSecs, next.credentialProtocolErrorCooldownSecs, next.credentialAuthErrorCooldownSecs].some((value) => value > next.credentialMaxCooldownSecs))
+        return toast.error('错误类型基础冷却秒数不能大于最大冷却秒数')
+      if (next.promptCacheCapJitterMinTokens > next.promptCacheCapJitterMaxTokens)
+        return toast.error('触顶扣减下限不能大于上限')
+      if (next.payloadGuardMaxBytes > 0 && next.payloadGuardMaxBytes < 65536)
+        return toast.error('处理阈值必须为 0 或不小于 65536 字节')
+      if (next.payloadGuardMaxBytes - next.payloadGuardSafetyMarginBytes < 65536 && next.payloadGuardMaxBytes > 0)
+        return toast.error('安全余量不能过大,处理阈值减去安全余量需不小于 65536 字节')
+      if (next.missingMaxTokens.defaultValue < 1 || next.missingMaxTokens.defaultValue > 200000)
+        return toast.error('缺失 max_tokens 的补充值必须在 1 到 200000 之间')
     }
-    const next = normalizeConfig(draft)
-    if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
-      return toast.error('临时冷却秒数不能大于最大冷却秒数')
-    if ([next.credentialRateLimitCooldownSecs, next.credentialServerErrorCooldownSecs, next.credentialNetworkErrorCooldownSecs, next.credentialStreamErrorCooldownSecs, next.credentialProtocolErrorCooldownSecs, next.credentialAuthErrorCooldownSecs].some((value) => value > next.credentialMaxCooldownSecs))
-      return toast.error('错误类型基础冷却秒数不能大于最大冷却秒数')
-    if (next.promptCacheCapJitterMinTokens > next.promptCacheCapJitterMaxTokens)
-      return toast.error('触顶扣减下限不能大于上限')
-    if (next.payloadGuardMaxBytes > 0 && next.payloadGuardMaxBytes < 65536)
-      return toast.error('处理阈值必须为 0 或不小于 65536 字节')
-    if (next.payloadGuardMaxBytes - next.payloadGuardSafetyMarginBytes < 65536 && next.payloadGuardMaxBytes > 0)
-      return toast.error('安全余量不能过大,处理阈值减去安全余量需不小于 65536 字节')
-    if (next.missingMaxTokens.defaultValue < 1 || next.missingMaxTokens.defaultValue > 200000)
-      return toast.error('缺失 max_tokens 的补充值必须在 1 到 200000 之间')
     const editable = stripReadOnlyRuntimeFields(next)
     updateConfig.mutate(editable, {
       onSuccess: (data) => {
@@ -799,9 +811,9 @@ export function RuntimePage() {
         const message = extractErrorMessage(e)
         const ruleId = message.match(/规则 ([\w-]+) /)?.[1]
         if (ruleId && draft.requestScreening.rules.some(r => r.id === ruleId))
-          setSearchParams({ section: 'screening', panel: 'rules', rule: ruleId }, { replace: true })
+          setSearchParams({ ...(!screeningOnly && { section: 'screening' }), panel: 'rules', rule: ruleId }, { replace: true })
         // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
-        if (message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
+        if (!screeningOnly && message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
         toast.error(`保存失败: ${message}`)
       },
     })
@@ -830,9 +842,15 @@ export function RuntimePage() {
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
   const saveDisabled = updateConfig.isPending || !hasDraftChanges || conflict
 
+  if (!screeningOnly && section === 'screening' && !hasDraftChanges) {
+    const destination = new URLSearchParams(searchParams)
+    destination.delete('section')
+    return <Navigate replace to={{ pathname: '/request-screening', search: destination.toString() }} />
+  }
+
   return (
     <PageContainer className="pb-24">
-      <PageHeader
+      {!screeningOnly && <PageHeader
         title="运行配置"
         subtitle="调度、限流、冷却、缓存与兼容等运行时参数，保存后新请求立即生效"
         actions={
@@ -849,7 +867,7 @@ export function RuntimePage() {
             </Button>
           </>
         }
-      />
+      />}
 
       {conflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
         <span>运行配置已在其他位置更新。请先保留需要的草稿内容，再加载最新配置以免覆盖规则变更。</span>
@@ -871,8 +889,8 @@ export function RuntimePage() {
         }}
       />
 
-      <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <aside className="min-w-0 rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
+      <div className={screeningOnly ? 'min-w-0' : 'grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]'}>
+        {!screeningOnly && <aside className="min-w-0 rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
           <div className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible" role="tablist" aria-label="运行配置分类">
             {runtimeSections.map((section) => {
               const active = section.key === activeSection
@@ -903,7 +921,7 @@ export function RuntimePage() {
               )
             })}
           </div>
-        </aside>
+        </aside>}
 
         <section className="min-w-0 rounded-xl bg-card p-4 shadow-sm">
           {activeSection !== 'screening' && <div className="mb-5 flex items-start gap-3">
@@ -2064,7 +2082,8 @@ export function RuntimePage() {
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-semibold">
-              {hasDraftChanges ? '运行配置有未保存改动' : '运行配置已是最新'}
+              {screeningOnly ? hasDraftChanges ? '请求筛查有未保存改动' : '请求筛查配置已保存'
+                : hasDraftChanges ? '运行配置有未保存改动' : '运行配置已是最新'}
             </div>
             <div className="mt-0.5 text-xs text-muted-foreground">保存后，新的请求会立即使用这些配置。</div>
           </div>

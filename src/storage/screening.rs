@@ -1,4 +1,5 @@
 //! Durable incidents, session holds and append-only human / AI review history.
+use crate::model::request_screening::HistoryReview;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
@@ -38,6 +39,73 @@ pub(crate) async fn blocked_prefix(
     .bind(prefixes)
     .fetch_optional(pool)
     .await?)
+}
+
+/// Count a request once across pools, retries and channels. Keep separate latest
+/// timestamps so an upstream retry cannot extend a local-only review window.
+pub(crate) async fn history_counts(
+    pool: &PgPool,
+    key: &str,
+    subject: &str,
+    sessions: &[String],
+    request_id: &str,
+    policies: &[HistoryReview],
+) -> anyhow::Result<Vec<u32>> {
+    let (windows, upstream): (Vec<i32>, Vec<bool>) = policies
+        .iter()
+        .map(|p| (i32::from(p.window_minutes), p.include_upstream))
+        .unzip();
+    let Some(longest) = windows.iter().max() else {
+        return Ok(Vec::new());
+    };
+    let counts = sqlx::query_scalar::<_, i32>(
+        r#"
+        WITH candidates AS (
+            SELECT i.id, i.request_id, i.created_at, i.source, i.data,
+                COALESCE(NULLIF(i.data#>'{requestScreening,facts}','null'),
+                         NULLIF(i.data->'requestScreening','null'),
+                         NULLIF(i.data#>'{poolScreening,facts}','null'),i.data->'poolScreening') AS facts,
+                i.source IN ('upstream_refusal','external_upstream_refusal') AS upstream
+            FROM screening_incidents i
+            WHERE i.request_key_id=$1 AND i.data->>'downstreamUserHash'=$2
+                AND i.conversation_id=ANY($3) AND i.request_id<>$4
+                AND i.created_at BETWEEN now()-make_interval(mins => $5) AND now()
+        ), requests AS (
+            SELECT request_id, max(created_at) AS any_at,
+                max(created_at) FILTER (WHERE NOT upstream) AS local_at
+            FROM candidates c
+            WHERE CASE WHEN upstream THEN
+                COALESCE(c.data->>'riskKind','content_refusal')='content_refusal'
+                AND NOT (COALESCE(c.data->'signals','[]') ?| ARRAY['selected_model','model_access_restricted'])
+                AND (upper(trim(c.data#>>'{upstreamRefusal,stopReason}')) IN ('CONTENT_FILTERED','CONTENT_FILTER','CYBER')
+                    OR upper(trim(c.data#>>'{upstreamRefusal,stopDetails,refusal,category}'))='CYBER')
+            ELSE
+                c.source IN ('local_rule','third_party_moderation','request_screening_observe',
+                    'request_screening_observe_local','request_screening_observe_external','screening_error')
+                AND ((jsonb_typeof(c.facts->'matchedRules')='number' AND c.facts->'matchedRules'>'0'::jsonb)
+                    OR jsonb_typeof(c.facts#>'{hits,0}')='object')
+            END
+            AND (SELECT r.verdict FROM screening_reviews r
+                 WHERE r.incident_id=c.id AND r.actor='human' AND r.verdict<>'release'
+                 ORDER BY r.id DESC LIMIT 1) IS DISTINCT FROM 'false_positive'
+            GROUP BY request_id
+        )
+        SELECT least(100, count(r.request_id))::int
+        FROM unnest($6::int[], $7::boolean[]) WITH ORDINALITY AS p(minutes, include_upstream, ord)
+        LEFT JOIN requests r ON (CASE WHEN p.include_upstream THEN r.any_at ELSE r.local_at END)
+            >= now()-make_interval(mins => p.minutes)
+        GROUP BY p.ord ORDER BY p.ord"#,
+    )
+    .bind(key)
+    .bind(subject)
+    .bind(sessions)
+    .bind(request_id)
+    .bind(longest)
+    .bind(&windows)
+    .bind(&upstream)
+    .fetch_all(pool)
+    .await?;
+    Ok(counts.into_iter().map(|count| count as u32).collect())
 }
 
 pub(crate) async fn record(
@@ -142,7 +210,7 @@ impl IncidentQuery {
             ),
             (
                 &self.action,
-                &["block", "observe", "external_only", "transfer"][..],
+                &["pass", "block", "observe", "external_only", "transfer"][..],
             ),
             (
                 &self.review,
@@ -178,7 +246,7 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
                      NULLIF(i.data#>'{poolScreening,facts}','null'),i.data->'poolScreening') AS facts,
                 CASE
                  WHEN i.source='existing_session_hold' THEN 'session'
-                 WHEN i.source='screening_error' THEN 'error'
+                 WHEN i.source IN ('screening_error','screening_recovered') THEN 'error'
                  WHEN i.source IN ('upstream_refusal','external_upstream_refusal','upstream_empty') THEN 'upstream'
                  WHEN i.source='third_party_moderation'
                     OR i.data#>>'{requestScreening,facts,thirdPartyModeration,flagged}'='true'
@@ -206,6 +274,8 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
     sql.push(r#"
         ), filtered AS MATERIALIZED (
             SELECT i.id, i.created_at, i.kind, i.side, i.signals,
+                (i.kind='error' OR (i.kind IN ('local','third_party')
+                    AND i.facts#>>'{thirdPartyModeration,hadFailure}'='true')) AS has_error,
                 (SELECT r.verdict FROM screening_reviews r WHERE r.incident_id=i.id AND r.actor='human'
                    AND r.verdict<>'release' ORDER BY r.id DESC LIMIT 1) AS verdict,
                 EXISTS (SELECT 1 FROM screening_session_blocks b WHERE b.request_key_id=i.request_key_id
@@ -256,7 +326,10 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
             .push(")) > 0");
     }
     sql.push("), selected AS (SELECT * FROM filtered WHERE TRUE");
-    if let Some(kind) = &q.kind {
+    // A recovered channel failure may coexist with a real rule or model hit.
+    if q.kind.as_deref() == Some("error") {
+        sql.push(" AND has_error");
+    } else if let Some(kind) = &q.kind {
         sql.push(" AND kind = ").push_bind(kind);
     }
     match q.review.as_deref() {
@@ -284,7 +357,7 @@ pub(crate) async fn search(pool: &PgPool, q: &IncidentQuery) -> anyhow::Result<V
               'thirdParty',count(*) FILTER(WHERE kind='third_party'),
               'local',count(*) FILTER(WHERE kind='local'),
               'session',count(*) FILTER(WHERE kind='session'),
-              'errors',count(*) FILTER(WHERE kind='error'),
+              'errors',count(*) FILTER(WHERE has_error),
               'blocked',count(*) FILTER(WHERE blocked)) FROM filtered),
           'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
               'id',i.id,'requestId',i.request_id,'requestKeyId',i.request_key_id,
@@ -520,6 +593,125 @@ mod tests {
         assert!(release(pool, "inc_0", "确认解除").await.unwrap());
         assert_eq!(run(json!({"review":"blocked"})).await["total"], 0);
         assert_eq!(run(json!({"review":"false_positive"})).await["total"], 1);
+        for (source, status) in [
+            ("screening_recovered", "passed"),
+            ("third_party_moderation", "blocked"),
+        ] {
+            let trace = json!({"hadFailure":true, "status":status, "channels":[
+                {"status":"failed", "failureAction":"next_stage", "channelName":"初审"},
+                {"status":status, "forcedByFailure":true, "channelName":"兜底复核"}
+            ]});
+            let facts = json!({"thirdPartyModeration": trace});
+            let metadata = if status == "blocked" {
+                json!({"facts":facts})
+            } else {
+                facts
+            };
+            record(
+                pool,
+                NewIncident {
+                    id: format!("inc_{status}"),
+                    request_id: format!("req_{status}"),
+                    request_key_id: None,
+                    conversation_id: None,
+                    credential_id: None,
+                    source: source.into(),
+                    data: json!({"requestScreening":metadata}),
+                    raw_body: String::new(),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        }
+        let errors = run(json!({"kind":"error"})).await;
+        assert_eq!(errors["total"], 3);
+        assert_eq!(errors["summary"]["errors"], 3);
+        assert_eq!(
+            run(json!({"kind":"error","field":"rule","keyword":"兜底复核"})).await["total"],
+            2
+        );
+        let blocked = run(json!({"kind":"third_party","keyword":"next_stage"})).await;
+        assert_eq!(blocked["total"], 1);
+        assert_eq!(blocked["items"][0]["id"], "inc_blocked");
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn history_sampled_pass_is_searchable_without_increasing_risk_count() {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let session = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
+        record(
+            store.pool(),
+            NewIncident {
+                id: "inc_history_pass".into(),
+                request_id: "req_history_pass".into(),
+                request_key_id: Some("key_history".into()),
+                conversation_id: Some(session.into()),
+                credential_id: None,
+                source: "third_party_moderation".into(),
+                data: json!({
+                    "downstreamUserHash":"subject_hash",
+                    "requestScreening":{
+                        "action":"pass",
+                        "matchedRules":0,
+                        "hits":[],
+                        "thirdPartyModeration":{
+                            "status":"passed",
+                            "channels":[{"status":"passed","historyReview":{"triggered":true}}]
+                        }
+                    }
+                }),
+                raw_body: r#"{"messages":[{"role":"user","content":"complete request"}]}"#.into(),
+            },
+            false,
+        )
+        .await
+        .unwrap();
+
+        let page = search(
+            store.pool(),
+            &IncidentQuery {
+                kind: Some("third_party".into()),
+                action: Some("pass".into()),
+                keyword: "req_history_pass".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["summary"]["thirdParty"], 1);
+        assert_eq!(page["items"][0]["source"], "third_party_moderation");
+        assert_eq!(
+            page["items"][0]["data"]["requestScreening"]["thirdPartyModeration"]["channels"][0]["historyReview"]
+                ["triggered"],
+            true
+        );
+
+        let count = history_counts(
+            store.pool(),
+            "key_history",
+            "subject_hash",
+            &[session.into()],
+            "next_request",
+            &[HistoryReview {
+                window_minutes: 60,
+                min_requests: 1,
+                sample_percent: 100,
+                include_upstream: false,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(count, [0]);
         store.drop_test_schema().await.unwrap();
     }
 

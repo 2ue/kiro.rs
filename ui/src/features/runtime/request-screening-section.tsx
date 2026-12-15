@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowDown, ArrowRight, Check, ChevronRight, CircleCheck, CircleStop, Cloud, Coins, ExternalLink,
-  FlaskConical, RotateCcw, Save, Server, ShieldCheck,
+  FlaskConical, RotateCcw, Save, Server, Settings2, ShieldCheck,
 } from 'lucide-react'
 import { useConfirm } from '@/components/patterns'
 import {
@@ -19,6 +19,7 @@ import type { GlobalScreeningPolicy, RequestScreeningConfig, RuntimeConfig, Sess
 import { FeePanel, ProtectionPanel, ResponsePanel } from './screening/actions'
 import { Notice } from './screening/controls'
 import { ModerationPanel } from './screening/stages'
+import { ChannelsPanel } from './screening/moderation'
 import { initialSample } from './screening/rule-tools'
 import { RulePreview, RulesPanel } from './screening/rules'
 
@@ -91,7 +92,8 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
   const opener = useRef<HTMLElement | null>(null)
   const open = (next?: Panel, rule?: string, channel?: string) => {
     if (!panel) opener.current = document.activeElement as HTMLElement
-    setParams({ section: 'screening', ...(next && { panel: next }), ...(rule && { rule }), ...(channel && { channel }) }, { replace: true })
+    setParams({ ...(params.get('section') === 'screening' && { section: 'screening' }),
+      ...(next && { panel: next }), ...(rule && { rule }), ...(channel && { channel }) }, { replace: true })
   }
   const dirty = JSON.stringify(value) !== JSON.stringify(saved) || JSON.stringify(guard) !== JSON.stringify(savedGuard)
   const config = { ...value, thirdPartyModeration: { ...emptyRuntimeConfig.requestScreening.thirdPartyModeration, ...value.thirdPartyModeration } }
@@ -99,7 +101,7 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
   const { scope, paused, legacy, counts, missingPool, transfer, fallback, target } = screeningSummary(config)
   const problem = screeningProblem(config)
   const stages = moderationStages(config)
-  const stageNames = stages.map(stageSummary).filter(Boolean)
+  const stageNames = stages.map(stage => stageSummary(stage, config.observeOnly)).filter(Boolean)
   const activeChannels = stages.flatMap(s => s.channels).filter(c => c.config.enabled).length
   const p = protectionSettings(value.sessionProtection)
   const fee = p.handlingFee
@@ -134,8 +136,9 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
       </div>
       <div className="flex flex-wrap items-center gap-1 @xs:gap-2 [&_svg]:hidden @xs:[&_svg]:block">
         {dirty && <Button variant="ghost" size="sm" disabled={saving} onClick={undo}><RotateCcw />撤销改动</Button>}
-        <Button size="sm" variant="ghost" asChild><Link to="/screening-records" target="_blank" rel="noreferrer">审查记录<ExternalLink /></Link></Button>
+        <Button size="sm" variant="ghost" asChild><Link to="/screening-records" target="_blank" rel="noreferrer">风控记录<ExternalLink /></Link></Button>
         <Button size="sm" variant="outline" onClick={() => open('test')}><FlaskConical />本地试测</Button>
+        <Button size="sm" variant="outline" onClick={() => open('channels')}><Settings2 />审核渠道</Button>
       </div>
     </header>
 
@@ -199,9 +202,9 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
             <ArrowDown className="mx-1 size-5 shrink-0 text-primary/60" />
             {activeChannels ? config.observeOnly ? '全局仅记录，本地命中后仍进入模型审核。' : '未命中或仅记录时进入模型审核。' : '模型审核已关闭，未拦截的请求直接发往上游。'}
           </div>
-          <Step index={3} title="模型审核" paused={inactive}
+          <Step index={3} title="审核阶段" paused={inactive}
             status={<Badge tone={inactive ? 'neutral' : problem?.panel === 'moderation' ? 'warning' : 'success'} dot>{modeText}</Badge>}
-            action="配置审核" onClick={() => open('moderation')}
+            action="配置阶段" onClick={() => open('moderation')}
             summary={activeChannels ? stageNames.join(' → ')
               : '可选 OpenAI、TypeSafe、阿里云或自建 Qwen'} />
         </div>
@@ -224,8 +227,8 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
           </button>
         </div>
       </div>
-      {!!activeChannels && !paused && <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-        <span className="font-mono font-semibold text-foreground">503</span>审核超时、输入超限或服务异常时直接返回错误，不转池。
+      {!!activeChannels && !paused && <p className="text-xs leading-5 text-muted-foreground">
+        渠道故障按各阶段设置处理，默认拒绝请求。输入提取失败或超限时固定返回 503。
       </p>}
     </section>
     <section aria-label="附加处置" className="space-y-3">
@@ -247,9 +250,15 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
         <SheetBody key={panel + (selectedChannel || '')} className="@container px-3 py-4 sm:px-5">
           <fieldset disabled={saving} className="min-w-0 space-y-4">
             {conflict && <Notice warn>运行配置已在其他位置更新，请返回总览处理冲突。</Notice>}
-            {problem?.panel === panel && <Notice warn>{problem.message}</Notice>}
-            {panel === 'moderation' && <ModerationPanel config={config} saved={saved} onChange={onChange} selected={selectedChannel}
-              select={id => open('moderation', undefined, id)} paused={paused} />}
+            {problem?.panel === panel && <Notice warn>
+              {problem.message}
+              {problem.channel && problem.channel !== selectedChannel &&
+                <Button size="xs" variant="link" onClick={() => open(panel, undefined, problem.channel)}>去补全<ArrowRight /></Button>}
+            </Notice>}
+            {panel === 'moderation' && <ModerationPanel config={config} onChange={onChange} paused={paused}
+              selectedChannel={selectedChannel} manageChannels={id => open('channels', undefined, id)} />}
+            {panel === 'channels' && <ChannelsPanel config={config} saved={saved} onChange={onChange} selected={selectedChannel}
+              select={id => open('channels', undefined, id)} configureStages={() => open('moderation', undefined, selectedChannel)} />}
             {panel === 'response' && <ResponsePanel {...actionProps} config={config} onChange={onChange} />}
             {panel === 'protection' && <ProtectionPanel {...actionProps} paused={paused} />}
             {panel === 'fee' && <FeePanel {...actionProps} />}
@@ -259,13 +268,13 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
           </fieldset>
         </SheetBody>
         <SheetFooter className="justify-between px-3 sm:px-5">
-          {panel === 'moderation' && selectedChannel
-            ? <Button size="sm" variant="outline" onClick={() => open('moderation')}>返回流程</Button>
+          {panel === 'channels' && selectedChannel
+            ? <Button size="sm" variant="outline" onClick={() => open('channels')}>返回渠道列表</Button>
             : <Button size="sm" variant="outline" onClick={() => open()}>返回总览</Button>}
           {panel === 'test' ? <Button size="sm" onClick={() => open('rules')}>管理规则<ChevronRight /></Button> :
             <div className="flex flex-wrap items-center gap-3">
               <span className="hidden text-xs text-muted-foreground sm:flex sm:items-center sm:gap-1">
-                {saveDisabled && !dirty && !saving ? <><Check className="size-3.5" />已保存</> : '保存全部运行配置改动'}
+                {saveDisabled && !dirty && !saving ? <><Check className="size-3.5" />已保存</> : '保存请求筛查配置'}
               </span>
               <Button size="sm" onClick={save} disabled={saveDisabled}>
                 {saving ? <Spinner size="sm" /> : <Save />}保存配置

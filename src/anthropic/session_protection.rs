@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::kiro::model::events::MetadataEvent;
-use crate::model::request_screening::SessionProtectionConfig;
+use crate::model::request_screening::{HistoryReview, SessionProtectionConfig};
 use crate::storage::screening::{self, NewIncident};
 
 pub(crate) const SESSION_HEADER: &str = "x-kiro-session-id";
@@ -171,6 +171,31 @@ impl ProtectionContext {
 
     pub(crate) fn conversation_id(&self) -> Option<&String> {
         self.matched_prefix.get().or(self.session_id.as_ref())
+    }
+
+    pub(crate) async fn history_counts(
+        &self,
+        request_id: &str,
+        policies: &[HistoryReview],
+    ) -> anyhow::Result<Option<Vec<u32>>> {
+        let (Some(key), Some(subject)) = (self.key_id.as_deref(), self.subject.as_deref()) else {
+            return Ok(None);
+        };
+        if key.trim().is_empty() || subject.is_empty() {
+            return Ok(None);
+        }
+        // A distributor may reuse a bare UUID for unrelated downstream users.
+        let sessions = match (&self.session_id, self.identity_status) {
+            (Some(session), "downstream_uuid") => std::slice::from_ref(session),
+            _ if !self.history_prefixes.is_empty() => self.history_prefixes.as_slice(),
+            _ => return Ok(None),
+        };
+        let counts = tokio::time::timeout(
+            STORE_TIMEOUT,
+            screening::history_counts(&self.pool, key, subject, sessions, request_id, policies),
+        )
+        .await??;
+        Ok(Some(counts))
     }
 
     pub(crate) async fn existing_block(&self) -> anyhow::Result<Option<String>> {
@@ -473,6 +498,237 @@ mod tests {
         conflicting["session_id"] = json!(uuid::Uuid::new_v4().to_string());
         let body = serde_json::to_vec(&json!({"metadata": conflicting})).unwrap();
         assert!(explicit_session_id(&HeaderMap::new(), &body).is_err());
+    }
+
+    async fn record_history_fixtures(ctx: &ProtectionContext) {
+        let hit = json!({"hits":[{"name":"fixture"}]});
+        let clean = json!({"hits":[],"matchedRules":0,"thirdPartyModeration":{
+            "reviewSuggested":true,"historyReview":{"count":5}}});
+        for (request, source, facts) in [
+            ("recent", "local_rule", json!({"facts":hit})),
+            ("recent", "request_screening_observe_external", hit.clone()),
+            (
+                "older",
+                "third_party_moderation",
+                json!({"matchedRules":1,"hits":[],"truncated":true}),
+            ),
+            ("expired", "local_rule", hit.clone()),
+            ("current", "local_rule", hit.clone()),
+            ("mixed", "screening_error", hit.clone()),
+            ("failed", "screening_error", clean.clone()),
+            ("recovered", "screening_recovered", clean.clone()),
+            ("passed", "request_screening_observe_local", clean),
+            ("held", "existing_session_hold", hit.clone()),
+        ] {
+            ctx.record(
+                request,
+                None,
+                source,
+                json!({"requestScreening":facts}),
+                false,
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "UPDATE screening_incidents SET created_at=now()-
+            CASE request_id WHEN 'older' THEN interval '30 minutes' ELSE interval '90 minutes' END
+            WHERE request_id IN ('older','expired')",
+        )
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
+        let reviewed = ctx
+            .record(
+                "reviewed",
+                None,
+                "local_rule",
+                json!({"requestScreening":hit}),
+                true,
+            )
+            .await
+            .unwrap();
+        for (actor, verdict) in [
+            ("human", "confirm"),
+            ("human", "false_positive"),
+            ("ai", "confirm"),
+        ] {
+            screening::review(&ctx.pool, &reviewed, actor, verdict, "fixture", None)
+                .await
+                .unwrap();
+        }
+        assert!(
+            screening::release(&ctx.pool, &reviewed, "fixture")
+                .await
+                .unwrap()
+        );
+
+        for (request, metadata) in [
+            ("older", json!({"stopReason":"content_filter"})),
+            ("filtered", json!({"stopReason":"CONTENT_FILTERED"})),
+            ("refusal", json!({"stopReason":"refusal"})),
+            (
+                "marker",
+                json!({"stopReason":"refusal","matchedErrorMarkers":["CYBER"]}),
+            ),
+            (
+                "permission",
+                json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{
+                "explanation":"Your access to this model is restricted."}}}),
+            ),
+            (
+                "selected",
+                json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{
+                "explanation":"The selected model cannot continue this conversation."}}}),
+            ),
+        ] {
+            ctx.upstream(
+                request,
+                123,
+                None,
+                &serde_json::from_value(metadata).unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        ctx.record(
+            "external",
+            None,
+            "external_upstream_refusal",
+            json!({
+                "upstreamRefusal":{"stopDetails":{"refusal":{"category":"cyber"}}},
+                "poolScreening":{"facts":hit}
+            }),
+            false,
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn screening_history_counts_isolate_and_count_distinct_risk_requests() {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let make = |key: &str, user: Option<&str>, session: Option<&str>, messages: &Value| {
+            let mut headers = HeaderMap::new();
+            if let Some(user) = user {
+                headers.insert("x-kiro-user-id", user.parse().unwrap());
+            }
+            if let Some(session) = session {
+                headers.insert(SESSION_HEADER, session.parse().unwrap());
+            }
+            let body = Bytes::from(json!({"messages":messages}).to_string());
+            ProtectionContext::new(
+                store.pool().clone(),
+                SessionProtectionConfig {
+                    enabled: session.is_none(),
+                    match_history_prefix: true,
+                    ..Default::default()
+                },
+                &headers,
+                body.clone(),
+                &body,
+                "/v1/messages".into(),
+                Some(key.into()),
+                None,
+                None,
+                "fixture",
+                &super::super::request_facts::probe_raw_messages_body(&body),
+            )
+            .unwrap()
+        };
+        let policies = [(60, false), (10, true), (10, false), (60, true)].map(
+            |(window_minutes, include_upstream)| HistoryReview {
+                window_minutes,
+                include_upstream,
+                min_requests: 1,
+                sample_percent: 100,
+            },
+        );
+        let session = Some("0b4445e1-f5be-49e1-87ce-62bbc28ad705");
+        let user = Some("customer");
+        let first = json!([
+            {"role":"user","content":"opening"},
+            {"role":"assistant","content":"answer"},
+            {"role":"user","content":"first branch"}
+        ]);
+        let ctx = make("key", user, session, &first);
+        record_history_fixtures(&ctx).await;
+        assert_eq!(
+            ctx.history_counts("current", &policies).await.unwrap(),
+            Some(vec![3, 5, 2, 5])
+        );
+        assert_eq!(
+            ctx.history_counts("current", &[]).await.unwrap(),
+            Some(vec![])
+        );
+        for other in [
+            make("other", user, session, &first),
+            make("key", Some("other"), session, &first),
+            make(
+                "key",
+                user,
+                Some("11111111-1111-4111-8111-111111111111"),
+                &first,
+            ),
+        ] {
+            assert_eq!(
+                other.history_counts("new", &policies).await.unwrap(),
+                Some(vec![0; 4])
+            );
+        }
+        for missing in [
+            make("", user, session, &first),
+            make("key", None, session, &first),
+            make(
+                "key",
+                user,
+                None,
+                &json!([{"role":"user","content":"opening"}]),
+            ),
+        ] {
+            assert_eq!(
+                missing.history_counts("new", &policies).await.unwrap(),
+                None
+            );
+        }
+        let parent = make("key", user, None, &first);
+        parent
+            .record(
+                "parent",
+                None,
+                "request_screening_observe",
+                json!({
+                    "requestScreening":{"matchedRules":1}
+                }),
+                false,
+            )
+            .await
+            .unwrap();
+        let mut next = first;
+        next.as_array_mut().unwrap().extend([
+            json!({"role":"assistant","content":"reply"}),
+            json!({"role":"user","content":"next turn"}),
+        ]);
+        let child = make("key", user, None, &next);
+        assert_eq!(
+            child.history_counts("new", &policies).await.unwrap(),
+            Some(vec![1; 4])
+        );
+        next[2]["content"] = json!("other branch");
+        let sibling = make("key", user, None, &next);
+        assert_eq!(
+            sibling.history_counts("new", &policies).await.unwrap(),
+            Some(vec![0; 4])
+        );
+        store.drop_test_schema().await.unwrap();
     }
 
     #[test]

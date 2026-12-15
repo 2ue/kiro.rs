@@ -14,7 +14,7 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     ops::{Deref, Range},
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
@@ -211,12 +211,52 @@ struct CompiledUserPattern {
 type CompiledRules = Arc<Vec<CompiledRule>>;
 type RuleCache = VecDeque<(String, CompiledRules)>;
 static CACHE: LazyLock<Mutex<RuleCache>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
-struct RepeatEntry {
-    last: Instant,
-    events: VecDeque<Instant>,
+const MAX_REPEAT_ENTRIES: usize = 4096;
+
+#[derive(Default)]
+struct RepeatTable {
+    event_expiries: HashMap<[u8; 32], VecDeque<Instant>>,
+    // Index only the latest expiry for each fingerprint, including hot keys.
+    deadlines: BTreeSet<(Instant, [u8; 32])>,
 }
-static REPEATS: LazyLock<Mutex<HashMap<[u8; 32], RepeatEntry>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static REPEATS: LazyLock<Mutex<RepeatTable>> = LazyLock::new(|| Mutex::new(RepeatTable::default()));
+
+impl RepeatTable {
+    fn record(&mut self, fingerprint: [u8; 32], rule: &ScreeningRule, now: Instant) -> usize {
+        while let Some(&(deadline, key)) = self.deadlines.first() {
+            if deadline >= now {
+                break;
+            }
+            self.deadlines.pop_first();
+            self.event_expiries.remove(&key);
+        }
+        if self.event_expiries.len() >= MAX_REPEAT_ENTRIES
+            && !self.event_expiries.contains_key(&fingerprint)
+        {
+            return 0;
+        }
+        let events = self.event_expiries.entry(fingerprint).or_default();
+        let expiry = now + Duration::from_secs(rule.repeat_window_seconds);
+        while events.front().is_some_and(|&at| at < now) {
+            events.pop_front();
+        }
+        // Concurrent requests may acquire the lock out of timestamp order.
+        if events.back().is_some_and(|&last| last > expiry) {
+            let index = events.partition_point(|&at| at <= expiry);
+            events.insert(index, expiry);
+        } else {
+            if let Some(&previous) = events.back() {
+                self.deadlines.remove(&(previous, fingerprint));
+            }
+            events.push_back(expiry);
+            self.deadlines.insert((expiry, fingerprint));
+        }
+        while events.len() > rule.min_matches {
+            events.pop_front();
+        }
+        events.len()
+    }
+}
 
 fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
     let key = serde_json::to_string(&config.rules).map_err(|e| e.to_string())?;
@@ -627,26 +667,7 @@ fn repeat_count(
         hash.update(part.as_bytes());
     }
     let fingerprint: [u8; 32] = hash.finalize().into();
-    let mut entries = REPEATS.lock();
-    entries.retain(|_, e| now.saturating_duration_since(e.last) <= Duration::from_secs(3600));
-    if entries.len() >= 4096 && !entries.contains_key(&fingerprint) {
-        return 0;
-    }
-    let entry = entries.entry(fingerprint).or_insert_with(|| RepeatEntry {
-        last: now,
-        events: VecDeque::new(),
-    });
-    entry.last = now;
-    while entry.events.front().is_some_and(|at| {
-        now.saturating_duration_since(*at) > Duration::from_secs(rule.repeat_window_seconds)
-    }) {
-        entry.events.pop_front();
-    }
-    entry.events.push_back(now);
-    while entry.events.len() > rule.min_matches {
-        entry.events.pop_front();
-    }
-    entry.events.len()
+    REPEATS.lock().record(fingerprint, rule, now)
 }
 
 pub(crate) fn inspect(
@@ -1937,6 +1958,48 @@ active contract
         assert!(!check("", &"alpha123 beta4 ".repeat(15), &c).is_empty());
         assert!(check("", &"red123 blue4 ".repeat(50), &c).is_empty());
     }
+    #[test]
+    fn request_screening_repeat_capacity_reclaims_only_expired_rule_windows() {
+        let mut table = RepeatTable::default();
+        let short = ScreeningRule {
+            repeat_window_seconds: 1,
+            min_matches: 2,
+            ..Default::default()
+        };
+        let long = ScreeningRule {
+            repeat_window_seconds: 60,
+            ..short.clone()
+        };
+        let start = Instant::now();
+        let boundary = start + Duration::from_secs(1);
+        let after = boundary + Duration::from_millis(1);
+        let retained = [0xff; 32];
+        let refreshed = [0xfe; 32];
+        let newcomer = [0xfd; 32];
+        assert_eq!(table.record(retained, &long, start), 1);
+        assert_eq!(table.record(refreshed, &short, start), 1);
+        for i in 0..MAX_REPEAT_ENTRIES - 2 {
+            let mut key = [0; 32];
+            key[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            assert_eq!(table.record(key, &short, start), 1);
+        }
+        assert_eq!(table.record(newcomer, &short, boundary), 0);
+        assert_eq!(table.record(refreshed, &short, boundary), 2);
+        assert_eq!(table.deadlines.len(), MAX_REPEAT_ENTRIES);
+        assert_eq!(table.record(newcomer, &short, after), 1);
+        assert_eq!(table.record(newcomer, &short, after), 2);
+        assert_eq!(table.record(retained, &long, after), 2);
+        assert_eq!(table.record(refreshed, &short, after), 2);
+        assert_eq!(table.event_expiries.len(), 3);
+        assert_eq!(table.deadlines.len(), 3);
+        assert_eq!(table.record(newcomer, &short, start), 2);
+        assert_eq!(table.deadlines.len(), 3);
+        assert_eq!(
+            table.record(newcomer, &short, after + Duration::from_secs(1)),
+            2
+        );
+    }
+
     #[test]
     fn request_screening_repetition_is_per_key_bounded_and_preview_does_not_mutate() {
         let mut rule = ScreeningRule {

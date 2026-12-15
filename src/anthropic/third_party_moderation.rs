@@ -1,4 +1,6 @@
-use crate::model::request_screening::{ThirdPartyModerationConfig, ThirdPartyModerationProvider};
+use crate::model::request_screening::{
+    QwenVerdict, ThirdPartyModerationConfig, ThirdPartyModerationProvider,
+};
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -12,6 +14,7 @@ const MAX_RESPONSE_BYTES: usize = 1 << 20;
 pub(crate) struct ModerationResult {
     pub flagged: bool,
     pub review: bool,
+    pub qwen_verdict: Option<QwenVerdict>,
     pub provider: &'static str,
     pub model: String,
     pub categories: Vec<String>,
@@ -54,7 +57,7 @@ pub(crate) async fn moderate(
                 moderate_typesafe(config, input, client).await
             }
             ThirdPartyModerationProvider::AliyunGuardrails => {
-                moderate_aliyun(config, input, client).await
+                moderate_aliyun(config, input, client, send_json).await
             }
             ThirdPartyModerationProvider::Qwen3Guard => moderate_qwen(config, input, client).await,
         }
@@ -116,6 +119,7 @@ fn parse_openai(
     Ok(ModerationResult {
         flagged: flagged || !categories.is_empty(),
         review: false,
+        qwen_verdict: None,
         provider: "openai",
         model: config.model.clone(),
         categories: categories.into_iter().collect(),
@@ -178,6 +182,7 @@ async fn moderate_typesafe(
     Ok(ModerationResult {
         flagged: !categories.is_empty(),
         review: false,
+        qwen_verdict: None,
         provider: "typesafe",
         model: config.model.clone(),
         categories,
@@ -216,22 +221,20 @@ async fn moderate_qwen(
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("Qwen3Guard returned no classification text"))?;
-    let (safety, categories) = parse_qwen_result(content)?;
-    let threshold = f64::from(config.block_threshold_percent) / 100.0;
-    let score = match safety.as_str() {
-        "unsafe" => 1.0,
-        "controversial" => 0.5,
-        _ => 0.0,
+    let (verdict, categories) = parse_qwen_result(content)?;
+    // Legacy channels use the threshold to decide how to handle Controversial.
+    let flagged = match verdict {
+        QwenVerdict::Safe => false,
+        QwenVerdict::Controversial => config.block_threshold_percent <= 50,
+        QwenVerdict::Unsafe => true,
     };
     Ok(ModerationResult {
-        flagged: score >= threshold && score > 0.0,
-        review: safety == "controversial" && score < threshold,
+        flagged,
+        review: verdict == QwenVerdict::Controversial && !flagged,
+        qwen_verdict: Some(verdict),
         provider: "qwen3guard",
         model: config.model.clone(),
-        scores: categories
-            .iter()
-            .map(|category| (category.clone(), score))
-            .collect(),
+        scores: BTreeMap::new(),
         categories,
     })
 }
@@ -240,39 +243,16 @@ async fn moderate_aliyun(
     config: &ThirdPartyModerationConfig,
     input: &str,
     client: &reqwest::Client,
+    send: impl AsyncFnOnce(reqwest::RequestBuilder) -> anyhow::Result<Value>,
 ) -> anyhow::Result<ModerationResult> {
-    let mut remaining = input;
-    let mut decision = ModerationResult {
-        flagged: false,
-        review: false,
-        provider: "aliyun_guardrails",
-        model: config.model.clone(),
-        categories: Vec::new(),
-        scores: BTreeMap::new(),
-    };
-    while !remaining.is_empty() {
-        let end = remaining
-            .char_indices()
-            .nth(2000)
-            .map_or(remaining.len(), |(i, _)| i);
-        let (part, rest) = remaining.split_at(end);
-        remaining = rest;
-        let request = aliyun_request(
-            config,
-            part,
-            client,
-            &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-            &uuid::Uuid::new_v4().to_string(),
-        )?;
-        let result = parse_aliyun(config, &send_json(request).await?)?;
-        if result.flagged {
-            return Ok(result);
-        }
-        if result.review {
-            decision = result;
-        }
-    }
-    Ok(decision)
+    let request = aliyun_request(
+        config,
+        input,
+        client,
+        &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        &uuid::Uuid::new_v4().to_string(),
+    )?;
+    parse_aliyun(config, &send(request).await?)
 }
 
 fn aliyun_request(
@@ -354,6 +334,7 @@ fn parse_aliyun(
     Ok(ModerationResult {
         flagged,
         review,
+        qwen_verdict: None,
         categories,
         scores: BTreeMap::new(),
         provider: "aliyun_guardrails",
@@ -421,7 +402,7 @@ fn typesafe_questions() -> BTreeMap<String, Value> {
     .collect()
 }
 
-fn parse_qwen_result(content: &str) -> anyhow::Result<(String, Vec<String>)> {
+fn parse_qwen_result(content: &str) -> anyhow::Result<(QwenVerdict, Vec<String>)> {
     let mut safety = None;
     let mut categories = None;
     for line in content
@@ -438,7 +419,12 @@ fn parse_qwen_result(content: &str) -> anyhow::Result<(String, Vec<String>)> {
                 safety.is_none(),
                 "Qwen3Guard returned duplicate safety fields"
             );
-            safety = Some(value.trim().to_ascii_lowercase());
+            safety = Some(match value.trim().to_ascii_lowercase().as_str() {
+                "safe" => QwenVerdict::Safe,
+                "controversial" => QwenVerdict::Controversial,
+                "unsafe" => QwenVerdict::Unsafe,
+                _ => anyhow::bail!("Qwen3Guard returned an unrecognized safety verdict"),
+            });
         } else if let Some(value) = line
             .strip_prefix("Categories:")
             .or_else(|| line.strip_prefix("categories:"))
@@ -460,15 +446,11 @@ fn parse_qwen_result(content: &str) -> anyhow::Result<(String, Vec<String>)> {
         }
     }
     let safety = safety.ok_or_else(|| anyhow::anyhow!("Qwen3Guard omitted its safety field"))?;
-    anyhow::ensure!(
-        matches!(safety.as_str(), "safe" | "controversial" | "unsafe"),
-        "Qwen3Guard returned an unrecognized safety verdict"
-    );
     let categories = categories.ok_or_else(|| anyhow::anyhow!("Qwen3Guard omitted categories"))?;
     anyhow::ensure!(
         categories.len() <= 16
             && categories.iter().all(|name| name.len() <= 96)
-            && (safety != "safe" || categories.is_empty()),
+            && (safety != QwenVerdict::Safe || categories.is_empty()),
         "invalid Qwen3Guard categories"
     );
     Ok((safety, categories))
@@ -482,11 +464,49 @@ mod tests {
     fn qwen_parser_rejects_ambiguous_or_missing_decisions() {
         assert_eq!(
             parse_qwen_result("Safety: Unsafe\nCategories: S1, Jailbreak").unwrap(),
-            ("unsafe".into(), vec!["S1".into(), "Jailbreak".into()])
+            (QwenVerdict::Unsafe, vec!["S1".into(), "Jailbreak".into()])
         );
-        assert!(parse_qwen_result("Safety: Safe\nCategories: None").is_ok());
+        assert_eq!(
+            parse_qwen_result("Safety: Safe\nCategories: None").unwrap(),
+            (QwenVerdict::Safe, Vec::new())
+        );
+        assert!(parse_qwen_result("Safety: Safe\nCategories: S1").is_err());
+        assert!(parse_qwen_result("Safety: Unknown\nCategories: None").is_err());
         assert!(parse_qwen_result("Safety: Unsafe\nSafety: Safe\nCategories: S1").is_err());
         assert!(parse_qwen_result("Unsafe").is_err());
+    }
+
+    #[tokio::test]
+    async fn aliyun_submits_long_mixed_unicode_once_in_one_signed_form() {
+        let config = ThirdPartyModerationConfig {
+            provider: ThirdPartyModerationProvider::AliyunGuardrails,
+            model: "query_security_check_pro".into(),
+            ..Default::default()
+        };
+        let input = format!("{}跨界𠮷e\u{301} \u{1f680}\n&=+%\"末尾", "a中".repeat(999));
+        assert!(input.chars().count() > 2_000);
+        let mut calls = 0;
+        let result = moderate_aliyun(&config, &input, CLIENT.as_ref().unwrap(), async |request| {
+            calls += 1;
+            let request = request.build()?;
+            let body = request.body().unwrap().as_bytes().unwrap();
+            assert_eq!(
+                request.headers()["x-acs-content-sha256"].to_str().unwrap(),
+                hex::encode(Sha256::digest(body))
+            );
+            let fields = url::form_urlencoded::parse(body).collect::<Vec<_>>();
+            assert_eq!(fields.len(), 2);
+            assert_eq!(fields[0].0, "Service");
+            assert_eq!(fields[0].1, config.model);
+            assert_eq!(fields[1].0, "ServiceParameters");
+            let params: Value = serde_json::from_str(&fields[1].1)?;
+            assert_eq!(params["content"], input);
+            Ok(json!({"Code":200,"Data":{"Suggestion":"pass"}}))
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert!(!result.flagged && !result.review);
     }
 
     #[test]
@@ -530,6 +550,7 @@ mod tests {
             let value = json!({"Code":200,"Data":{"Suggestion":verdict,"Detail":[{"Result":[{"Label":"test_label"}]}]}});
             let result = parse_aliyun(&config, &value).unwrap();
             assert_eq!((result.flagged, result.review), (flagged, review));
+            assert_eq!(result.qwen_verdict, None);
             assert_eq!(
                 result.categories.contains(&"test_label".to_string()),
                 flagged || review
@@ -556,6 +577,7 @@ mod tests {
         )
         .unwrap();
         assert!(result.flagged);
+        assert_eq!(result.qwen_verdict, None);
         assert_eq!(result.categories, ["hate"]);
         assert!(
             !parse_openai(&config, &json!({"results":[{"flagged":false}]}))
@@ -597,15 +619,21 @@ mod tests {
         };
         let result = moderate(&config, "example").await.unwrap();
         assert!(result.flagged);
+        assert_eq!(result.qwen_verdict, None);
         assert_eq!(result.categories, ["hate"]);
         config.provider = ThirdPartyModerationProvider::Qwen3Guard;
         config.model = "Qwen/Qwen3Guard-Gen-0.6B".into();
         config.api_key.clear();
         let review = moderate(&config, "example").await.unwrap();
         assert!(!review.flagged && review.review);
+        assert_eq!(review.qwen_verdict, Some(QwenVerdict::Controversial));
+        assert_eq!(review.categories, ["PII"]);
+        assert!(review.scores.is_empty());
         config.block_threshold_percent = 50;
         let block = moderate(&config, "example").await.unwrap();
         assert!(block.flagged && !block.review);
+        assert_eq!(block.qwen_verdict, Some(QwenVerdict::Controversial));
+        assert!(block.scores.is_empty());
         task.abort();
     }
 }

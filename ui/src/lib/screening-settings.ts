@@ -9,7 +9,8 @@ const defaults = emptyRuntimeConfig.requestScreening.thirdPartyModeration
 
 export const panelNames = {
   rules: '本地规则',
-  moderation: '模型审核',
+  channels: '审核渠道',
+  moderation: '审核阶段',
   response: '命中处置',
   protection: '会话与账号保护',
   fee: '风险处理费',
@@ -52,13 +53,72 @@ export function changeProvider(config: ThirdPartyModerationConfig, provider: Thi
   }
 }
 
+export function channelProviderPatch(channel: ModerationChannel, config: ThirdPartyModerationConfig, saved?: ModerationChannel) {
+  const previous = channel.config.provider
+  const restore = previous !== config.provider && saved?.config.provider === config.provider
+  const settings = restore ? saved : channel
+  const threshold = settings.config.blockThresholdPercent
+  return {
+    name: channel.name === providers[previous].name ? providers[config.provider].name : channel.name,
+    config: {
+      ...config, action: settings.config.action,
+      blockThresholdPercent: integer(threshold, 1, 100) ? threshold : defaults.blockThresholdPercent,
+    },
+    reviewThresholdPercent: supportsReviewScore(config.provider) ? settings.reviewThresholdPercent : undefined,
+    qwenActions: config.provider === 'qwen3_guard' ? settings.qwenActions : undefined,
+  }
+}
+
+export function qwenActions({ config, qwenActions }: ModerationChannel): NonNullable<ModerationChannel['qwenActions']> {
+  return qwenActions ?? {
+    safe: 'pass',
+    controversial: config.blockThresholdPercent <= 50 ? config.action : 'observe',
+    unsafe: config.action,
+  }
+}
+
+export function qwenSummary(channel: ModerationChannel, observeOnly: boolean) {
+  const actions = qwenActions(channel)
+  const labels = { pass: '通过', force_review: '强制复核', observe: '仅记录', block: observeOnly ? '仅记录' : '拦截' }
+  return '安全' + labels[actions.safe] + ' · 争议' + labels[actions.controversial] + ' · 不安全' + labels[actions.unsafe]
+}
+
 export function changeDestination(config: ThirdPartyModerationConfig, baseUrl: string) {
   if (baseUrl.replace(/\/+$/, '') === config.baseUrl.replace(/\/+$/, '')) return { ...config, baseUrl }
   return { ...config, baseUrl, apiKey: '', apiKeyConfigured: false, clearApiKey: true }
 }
 
 export function newStage(channel: ModerationChannel): ModerationStage {
-  return { mode: 'parallel', samplePercent: 100, includeSuspicious: false, channels: [channel] }
+  return { mode: 'parallel', onFailure: 'reject', samplePercent: 100, includeSuspicious: false, channels: [channel] }
+}
+
+export function moveItem<T>(items: T[], from: number, to: number) {
+  const next = [...items]
+  next.splice(to, 0, ...next.splice(from, 1))
+  return next
+}
+
+export function relocateModerationChannel(stages: ModerationStage[], id: string, targetIndex: number) {
+  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= stages.length) return stages
+  const sourceIndex = stages.findIndex(stage => stage.channels.some(channel => channel.id === id))
+  if (sourceIndex < 0 || sourceIndex === targetIndex) return stages
+  const channel = stages[sourceIndex].channels.find(candidate => candidate.id === id)!
+  const remaining = stages[sourceIndex].channels.filter(candidate => candidate.id !== id)
+  return stages.flatMap((stage, index) => {
+    if (index === targetIndex) return [{ ...stage, channels: [...stage.channels, channel] }]
+    if (index === sourceIndex) return remaining.length ? [{ ...stage, channels: remaining }] : []
+    return [stage]
+  })
+}
+
+export function removeModerationStage(stages: ModerationStage[], index: number) {
+  if (stages.length < 2 || !Number.isInteger(index) || index < 0 || index >= stages.length) return stages
+  const targetIndex = index < stages.length - 1 ? index + 1 : index - 1
+  return stages.flatMap((stage, current) => {
+    if (current === index) return []
+    if (current === targetIndex) return [{ ...stage, channels: [...stage.channels, ...stages[index].channels] }]
+    return [stage]
+  })
 }
 
 // Only turn the old single service into a stored stage on the first edit.
@@ -77,30 +137,88 @@ export function replaceStages(value: RequestScreeningConfig, stages: ModerationS
   }
 }
 
-export function stageTrigger({ samplePercent, includeSuspicious }: ModerationStage) {
+export function stageTrigger({ samplePercent, includeSuspicious, historyReview }: ModerationStage) {
   if (samplePercent === 100) return '全量'
-  if (samplePercent === 0) return '仅可疑'
-  return (includeSuspicious ? '可疑 + 其余抽检 ' : '抽检 ') + samplePercent + '%'
+  const history = historyReview ? ' · 历史风险 ' + historyReview.samplePercent + '%' : ''
+  if (samplePercent === 0 && includeSuspicious) return historyReview ? '可疑全检' + history : '仅可疑'
+  if (!integer(samplePercent, 1, 99)) return '请检查抽检比例'
+  return (includeSuspicious ? '可疑 + 其余抽检 ' : '抽检 ') + samplePercent + '%' + history
 }
 
-export function stageSummary(stage: ModerationStage) {
+export const stageAudiences = {
+  all: '全量',
+  suspicious: '仅可疑',
+  mixed: '可疑 + 其余抽检',
+  sample: '按比例抽检',
+}
+
+export function stageAudience({ samplePercent, includeSuspicious }: ModerationStage) {
+  if (samplePercent === 100) return 'all'
+  if (includeSuspicious) return samplePercent === 0 ? 'suspicious' : 'mixed'
+  return 'sample'
+}
+
+export function changeStageAudience(stage: ModerationStage, audience: keyof typeof stageAudiences) {
+  if (audience === 'all') return { includeSuspicious: false, samplePercent: 100, historyReview: undefined }
+  if (audience === 'suspicious') return { includeSuspicious: true, samplePercent: 0 }
+  const samplePercent = integer(stage.samplePercent, 1, 99) ? stage.samplePercent : 5
+  return { includeSuspicious: audience === 'mixed', samplePercent }
+}
+
+export function historyReviewProblem({ historyReview: history, samplePercent }: ModerationStage) {
+  if (!history) return
+  if (samplePercent === 100) return '全量审核无需历史抽检，请关闭历史抽检或更改进入条件'
+  if (!integer(history.windowMinutes, 1, 1440)) return '历史统计窗口须为 1 至 1,440 分钟'
+  if (!integer(history.minRequests, 1, 100)) return '历史风险请求数须为 1 至 100 的整数'
+  if (!integer(history.samplePercent, samplePercent + 1, 100))
+    return '历史风险抽检比例须高于基础比例 ' + samplePercent + '%，最高 100%'
+}
+
+export function nextEnabledStage(stages: ModerationStage[], index: number) {
+  return stages.findIndex((stage, i) => i > index && stage.channels.some(c => c.config.enabled))
+}
+
+export function stageSummary(stage: ModerationStage, observeOnly = false) {
   const enabled = stage.channels.filter(c => c.config.enabled)
-  const mode = stage.mode === 'weighted' ? '分流' : '并行'
+  if (!enabled.length) return ''
+  const mode = { parallel: '并行', weighted: '分流', failover: '主备' }[stage.mode]
   const name = enabled.length === 1 ? enabled[0].name : enabled.length + ' 个渠道' + mode
-  return enabled.length ? name + ' · ' + stageTrigger(stage) : ''
+  const failure = { reject: '', allow: ' · 故障放过本阶段', next_stage: ' · 故障转下一阶段' }[stage.onFailure ?? 'reject']
+  const actions = enabled.length === 1 && enabled[0].config.provider === 'qwen3_guard'
+    ? ' · ' + qwenSummary(enabled[0], observeOnly) : ''
+  return name + ' · ' + stageTrigger(stage) + actions + failure
 }
 
 export function supportsReviewScore(provider: ThirdPartyModerationProvider) {
   return provider === 'open_ai' || provider === 'type_safe'
 }
 
-export function channelProblem(channel: ModerationChannel) {
-  const { config, name, weight, reviewThresholdPercent: threshold } = channel
-  if (!name.trim() || [...name].length > 64 || /\p{Cc}/u.test(name)) return '渠道名称须为 1 至 64 个可见字符'
-  if (!integer(weight, 1, 1000)) return '渠道权重须为 1 至 1,000 的整数'
+export function validChannelWeight(weight: number) {
+  return integer(weight, 1, 1000)
+}
+
+export function channelDecisionProblem(channel: ModerationChannel, next?: number) {
+  const { config, weight, reviewThresholdPercent: threshold } = channel
+  if (!validChannelWeight(weight)) return '渠道权重须为 1 至 1,000 的整数'
+  if (!config.scopes.length) return '至少选择一种送审内容'
+  if (!integer(config.timeoutMs, 1, 30000)) return '超时须为 1 至 30,000 毫秒'
+  if (!integer(config.maxInputChars, 1, 64000)) return '输入上限须为 1 至 64,000 个字符'
+  if (!integer(config.blockThresholdPercent, 1, 100)) return '命中阈值须为 1 至 100 的整数'
+  if (channel.qwenActions) {
+    if (config.provider !== 'qwen3_guard') return '仅 Qwen3Guard 支持三级动作'
+    const { safe, controversial, unsafe } = channel.qwenActions
+    const riskActions = ['observe', 'force_review', 'block']
+    if (!['pass', 'force_review'].includes(safe) || !riskActions.includes(controversial) || !riskActions.includes(unsafe))
+      return '请检查 Qwen3Guard 三级动作'
+    if (config.enabled && next === -1 && Object.values(channel.qwenActions).includes('force_review'))
+      return '强制复核需要后续阶段启用渠道，请新增阶段、启用后续渠道或更改判定动作'
+  }
   if (threshold != null && (!supportsReviewScore(config.provider) || !integer(threshold, 1, config.blockThresholdPercent - 1)))
     return '复核阈值须为大于 0 且低于命中阈值的整数'
-  return moderationProblem(config)
+}
+
+export function channelProblem(channel: ModerationChannel, next?: number) {
+  return channelConnectionProblem(channel) ?? channelDecisionProblem(channel, next)
 }
 
 export function protectionSettings(value?: SessionProtectionConfig) {
@@ -135,11 +253,8 @@ export function feeSummary(fee: ProtectionSettings['handlingFee']) {
 
 const integer = (v: number, min: number, max: number) => Number.isInteger(v) && v >= min && v <= max
 
-export function moderationProblem(m: ThirdPartyModerationConfig) {
-  if (!m.scopes.length) return '至少选择一种送审内容'
-  if (!integer(m.timeoutMs, 1, 30000)) return '超时须为 1 至 30,000 毫秒'
-  if (!integer(m.maxInputChars, 1, 64000)) return '输入上限须为 1 至 64,000 个字符'
-  if (!integer(m.blockThresholdPercent, 1, 100)) return '命中阈值须为 1 至 100 的整数'
+export function channelConnectionProblem({ name, config: m }: ModerationChannel) {
+  if (!name.trim() || [...name].length > 64 || /\p{Cc}/u.test(name)) return '渠道名称须为 1 至 64 个可见字符'
   const encoder = new TextEncoder()
   if (encoder.encode(m.model).length > 256 || encoder.encode(m.baseUrl).length > 2048)
     return '模型名称最多 256 字节，服务地址最多 2,048 字节'
@@ -199,12 +314,22 @@ export function screeningProblem(config: RequestScreeningConfig): ScreeningProbl
     const label = '阶段 ' + (index + 1) + ' · '
     if (!stage.channels.length || !integer(stage.samplePercent, stage.includeSuspicious ? 0 : 1, 100))
       return { panel: 'moderation', message: label + '请检查渠道和抽检比例' }
+    const historyProblem = historyReviewProblem(stage)
+    if (historyProblem) return { panel: 'moderation', message: label + historyProblem }
+    const next = nextEnabledStage(stages, index)
+    if (stage.onFailure === 'next_stage' && stage.channels.some(c => c.config.enabled) && next < 0)
+      return { panel: 'moderation', message: label + '故障转交需要后续阶段启用渠道，请启用后续渠道或更改故障策略' }
     for (const channel of stage.channels) {
       if (ids.has(channel.id) || !/^[a-zA-Z0-9_.-]{1,64}$/.test(channel.id))
         return { panel: 'moderation', message: label + '渠道 ID 无效或重复' }
       ids.add(channel.id)
-      const message = channelProblem(channel)
-      if (message) return { panel: 'moderation', message: label + (channel.name || '未命名渠道') + ' · ' + message, channel: channel.id }
+      const connection = channelConnectionProblem(channel)
+      const message = connection ?? channelDecisionProblem(channel, next)
+      if (message) return {
+        panel: connection ? 'channels' : 'moderation',
+        message: label + (channel.name || '未命名渠道') + ' · ' + message,
+        channel: channel.id,
+      }
     }
   }
   const protection = protectionSettings(config.sessionProtection)

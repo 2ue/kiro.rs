@@ -13,7 +13,7 @@ import {
 import { useRuntimeConfig } from '@/hooks/use-credentials'
 import {
   actions, bodyMatches, displayBody, factsFor, incidentTitle, kinds, reasonLabel, signalLabels, sources, timestamp, verdicts,
-  identityLabels, type Incident, type IncidentDetail, type Hit, type ModerationTrace,
+  failureActions, historyReviewLabel, identityLabels, type Incident, type IncidentDetail, type Hit, type ModerationTrace, type Screening,
 } from '@/lib/screening-review'
 import { extractErrorMessage } from '@/lib/utils'
 import type { ScreeningRule } from '@/types/api'
@@ -101,38 +101,55 @@ function RuleHit({ hit, rule, busy, change }: {
     {hit.requiredSequence != null && <details><summary className="cursor-pointer text-xs font-medium">有序证据</summary>
       <pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(hit.requiredSequence, null, 2)}</pre></details>}
     {local && (rule && rule.name === hit.name ? <div className="flex flex-wrap items-center gap-2 pt-1">
-      <Link className="mr-auto text-xs font-medium text-primary hover:underline" to={'/runtime?section=screening&rule=' + encodeURIComponent(rule.id)}>编辑规则</Link>
+      <Link className="mr-auto text-xs font-medium text-primary hover:underline" to={'/request-screening?panel=rules&rule=' + encodeURIComponent(rule.id)}>编辑规则</Link>
       <Button size="xs" variant="outline" disabled={busy || rule.action === 'off'} onClick={() => change('disable', rule)}><Pause />{rule.action === 'off' ? '已停用' : '停用'}</Button>
       <Button size="xs" variant="outline" className="text-destructive" disabled={busy} onClick={() => change('remove', rule)}><Trash2 />移除规则</Button>
     </div> : <p className="text-xs text-muted-foreground">当前配置未找到同名同 ID 规则，保留历史证据。</p>)}
-    {!local && <Link to="/runtime?section=screening" className="inline-block text-xs text-primary hover:underline">查看筛查设置</Link>}
+    {!local && <Link to="/request-screening" className="inline-block text-xs text-primary hover:underline">查看筛查设置</Link>}
   </div>
 }
 
 const outcomes: Record<string, string> = {
-  passed: '通过', blocked: '拦截', observed: '仅记录', skipped: '跳过', failed: '审核异常',
+  passed: '通过', blocked: '拦截', observed: '仅记录', skipped: '跳过', failed: '审核异常', allowed: '故障放行',
 }
 
-function ChannelTrace({ channels }: { channels: ModerationTrace[] }) {
+const modes: Record<string, string> = { failover: '顺序主备', weighted: '权重分流', parallel: '并行全检' }
+const qwenVerdicts = { safe: 'Safe · 安全', controversial: 'Controversial · 有争议', unsafe: 'Unsafe · 不安全' }
+
+function legacyModerationLabel(facts: Screening) {
+  const trace = facts.thirdPartyModeration
+  if (facts.evaluationFailed) return '审核异常'
+  if (trace?.status) return outcomes[trace.status] || trace.status
+  if (trace?.flagged) return '审核命中'
+  return trace?.reviewSuggested ? '供应商建议复核' : '审核通过'
+}
+
+function ChannelTrace({ channels, status: finalStatus }: { channels: ModerationTrace[]; status?: string }) {
   return <section className="divide-y rounded-lg border">
     <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-      <strong>模型审核过程</strong>
-      <Link className="text-xs text-primary hover:underline" to="/runtime?section=screening&panel=moderation">配置审核</Link>
+      <strong>模型审核过程{finalStatus && ' · ' + (outcomes[finalStatus] || finalStatus)}</strong>
+      <Link className="text-xs text-primary hover:underline" to="/request-screening?panel=moderation">审核阶段</Link>
     </div>
     {channels.map(channel => {
       const { status, channelName, provider, model, reason, scope, scores, categories } = channel
+      const history = historyReviewLabel(channel.historyReview)
       const tone = status === 'failed' ? 'error' : status === 'blocked' ? 'warning' : status === 'passed' ? 'success' : 'neutral'
       return <div key={channel.channelId} className="space-y-1 break-all p-3 text-xs leading-5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground">阶段 {channel.stage}</span>
+          <span className="text-muted-foreground">阶段 {channel.stage}{channel.mode && ' · ' + (modes[channel.mode] || channel.mode)}</span>
           <strong className="mr-auto">{channelName || provider}</strong>
+          {channel.forcedByFailure && status !== 'skipped' && <Badge tone="info">前序故障接手</Badge>}
+          {channel.forcedByVerdict && status !== 'skipped' && <Badge tone="info">前序判定要求复核</Badge>}
           <Badge tone={tone}>{outcomes[status] || status}</Badge>
         </div>
         <p className="text-muted-foreground">{[provider, model, scope?.map(key => sources[key] || key).join('、')].filter(Boolean).join(' · ')}</p>
+        {channel.qwenVerdict && <p>模型判定 · {qwenVerdicts[channel.qwenVerdict]}{channel.qwenAction === 'force_review' && ' · 要求强制复核'}</p>}
+        {history && <p>{history}</p>}
         {reason && <p>{reason}</p>}
+        {channel.failureAction && <p className="font-medium">故障处理 · {failureActions[channel.failureAction] ?? channel.failureAction}</p>}
         {!!categories?.length && <p>分类 · {categories.join('、')}</p>}
         {scores && Object.keys(scores).length > 0 && <details>
-          <summary className="cursor-pointer text-primary">查看分类分数</summary>
+          <summary className="cursor-pointer text-primary">{provider === 'qwen3guard' ? '查看旧版等级映射' : '查看分类分数'}</summary>
           {Object.entries(scores).sort((a,b) => b[1] - a[1]).map(([name, score]) =>
             <p className="flex justify-between gap-3" key={name}><span>{name}</span><span>{(score * 100).toFixed(1)}%</span></p>)}
         </details>}
@@ -215,7 +232,7 @@ export function IncidentSheet({ row, initialTab, rawSearch, onTrace, onClose, on
           : !current ? <div role="alert" className="space-y-3"><p>无法读取记录详情。</p><Button onClick={() => detail.refetch()}>重试</Button></div>
           : <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="evidence">命中证据</TabsTrigger>
+              <TabsTrigger value="evidence">{row.kind === 'error' ? '审核过程' : '命中证据'}</TabsTrigger>
               <TabsTrigger value="raw">请求原文</TabsTrigger>
               <TabsTrigger value="review">复核 ({current.reviews.length})</TabsTrigger>
             </TabsList>
@@ -236,10 +253,10 @@ export function IncidentSheet({ row, initialTab, rawSearch, onTrace, onClose, on
                   {data.downstreamUserHash && <Button size="xs" variant="outline" onClick={() => onTrace(data.downstreamUserHash!, 'identity')}>查看同一下游用户</Button>}
                 </div>
               </div>}
-              {!!third?.channels?.length && <ChannelTrace channels={third.channels} />}
+              {!!third?.channels?.length && <ChannelTrace channels={third.channels} status={third.status} />}
               {third && !third.channels?.length && <div className="space-y-2 rounded-lg border bg-muted/25 p-3">
                 <strong className="break-all text-sm">{third.provider} · {third.model}</strong>
-                <p className="text-xs text-muted-foreground">{third.flagged ? '审核命中' : third.reviewSuggested ? '供应商建议复核' : '审核通过'}</p>
+                <p className="text-xs text-muted-foreground">{legacyModerationLabel(facts)}</p>
                 {!!third.categories?.length && <p className="break-all text-xs">审核分类 · {third.categories.join('、')}</p>}
                 {Object.entries(third.scores ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, score]) =>
                   <div key={name} className="grid grid-cols-[minmax(0,1fr)_30%_3.5rem] items-center gap-2 text-xs">
