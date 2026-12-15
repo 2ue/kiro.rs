@@ -197,7 +197,10 @@ async fn apply_route_features(
             ),
             None => None,
         };
-        let request_model = value.get("model").and_then(Value::as_str).unwrap_or_default();
+        let request_model = value
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         super::prompt_injection::apply_to_system(&mut system, injections, request_model);
         let mut processed = serde_json::to_value(system).unwrap();
         if let (Some(original), Some(blocks)) = (

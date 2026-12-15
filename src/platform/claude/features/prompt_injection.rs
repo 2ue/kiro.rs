@@ -145,9 +145,7 @@ fn system_contains(system: &Option<Vec<SystemMessage>>, marker: &str) -> bool {
 mod tests {
     use super::*;
     use crate::config::CompatProfile;
-    use crate::config::prompt_injection::catalog::{
-        DEFAULT_LANGUAGE_CONSTRAINT_PROMPT,
-    };
+    use crate::config::prompt_injection::catalog::DEFAULT_LANGUAGE_CONSTRAINT_PROMPT;
     use crate::config::prompt_injection::{ItemOverride, ItemSetting};
     use crate::platform::claude::types::Message;
 
