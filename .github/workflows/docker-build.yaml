@@ -165,27 +165,28 @@ jobs:
               });
               return data.workflow_runs.filter((run) => run.head_sha === context.sha);
             };
+            const isSnapshot = /^refs\/tags\/v\d+\.\d+\.\d+-[0-9a-f]{7,40}$/.test(context.ref);
             const deadline = Date.now() + 80 * 60 * 1000;
             let runs = await listRuns();
-            while (Date.now() < deadline) {
-              if (runs.some((run) => run.conclusion === "success")) break;
-              if (!runs.some((run) => run.status !== "completed")) break;
-              core.info("Full Quality Gate run is still running; checking again in 60s.");
+            const mainPush = (run) => run.event === "push" && run.head_branch === "main";
+            let pushRun = runs.find(mainPush);
+            while (pushRun && pushRun.status !== "completed" && Date.now() < deadline) {
+              core.info("Full Quality Gate push run is still running; checking again in 60s.");
               await new Promise((resolve) => setTimeout(resolve, 60 * 1000));
               runs = await listRuns();
+              pushRun = runs.find(mainPush);
             }
-            runs = runs.filter((run) => run.conclusion === "success");
-            const fullRun = runs[0];
-            if (fullRun) {
-              core.info(
-                `Found successful Quality Gate run #${fullRun.run_number} (event=${fullRun.event}).`,
-              );
+            if (pushRun?.conclusion === "success") {
+              core.info(`Found successful full Quality Gate push run #${pushRun.run_number}.`);
+            } else if (isSnapshot && !pushRun) {
+              // Branch snapshots have no main push. Their release checks run in the quality job.
+              core.warning(`No main push run for snapshot ${context.ref}; using the release quality job.`);
             } else {
-              // The `quality` job in this workflow already ran the same gate on this commit with
-              // profile=release and the manifest step depends on it. Only report when no separate
-              // push run exists, which is normal for a release cut from a non-main branch.
-              core.warning(
-                `No separate Quality Gate push run was found for ${context.sha}; relying on the quality job of this workflow.`,
+              if (runs.some((run) => run.event === "workflow_dispatch" && run.conclusion === "success")) {
+                core.warning("A successful workflow_dispatch run exists for this commit. Manually confirm it used profile=full before enabling the release escape hatch.");
+              }
+              core.setFailed(
+                `No successful full Quality Gate push run was found for ${context.sha}. Please wait for the Quality Gate run on main for this commit to finish and pass, or manually dispatch the full profile and confirm it completed successfully.`,
               );
             }
 

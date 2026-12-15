@@ -174,8 +174,10 @@ test("manifest checks a successful same-SHA push and exposes the documented esca
   // The manifest waits for the same-SHA push run to finish, then requires it to have succeeded.
   assert.match(workflow, /workflow_id: "build\.yaml",\n\s+head_sha: context\.sha,/);
   assert.match(workflow, /run\.head_sha === context\.sha/);
-  assert.match(workflow, /run\.event === "push"/);
-  assert.match(workflow, /run\.conclusion === "success"/);
+  assert.match(workflow, /run\.event === "push" && run\.head_branch === "main"/);
+  assert.match(workflow, /pushRun\?\.conclusion === "success"/);
+  assert.match(workflow, /else if \(isSnapshot && !pushRun\)/);
+  assert.match(workflow, /core\.setFailed\(/);
   assert.match(workflow, /workflow_dispatch run exists[\s\S]*?Manually confirm it used profile=full/);
   assert.match(workflow, /vars\.ALLOW_RELEASE_WITHOUT_FULL_QUALITY != 'true'/);
   assert.match(workflow, /vars\.ALLOW_RELEASE_WITHOUT_FULL_QUALITY == 'true'/);
