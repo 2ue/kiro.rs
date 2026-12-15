@@ -1421,20 +1421,29 @@ mod tests {
         assert_eq!(get_context_window_size("opus"), 200_000);
         assert_eq!(
             get_context_window_size("claude-fable-5-1-thinking"),
-            200_000
+            1_000_000
         );
-        assert_eq!(get_context_window_size("claude-fable-5-thinking"), 200_000);
-        assert_eq!(get_context_window_size("claude-opus-5-5-thinking"), 200_000);
+        assert_eq!(
+            get_context_window_size("claude-fable-5-thinking"),
+            1_000_000
+        );
+        assert_eq!(
+            get_context_window_size("claude-opus-5-5-thinking"),
+            1_000_000
+        );
         assert_eq!(
             get_context_window_size("claude-sonnet-5-5-thinking"),
-            200_000
+            1_000_000
         );
         assert_eq!(
             get_context_window_size("claude-haiku-5-5-thinking"),
-            200_000
+            1_000_000
         );
-        assert_eq!(get_context_window_size("claude-opus-5-thinking"), 200_000);
-        assert_eq!(get_context_window_size("claude-sonnet-5-thinking"), 200_000);
+        assert_eq!(get_context_window_size("claude-opus-5-thinking"), 1_000_000);
+        assert_eq!(
+            get_context_window_size("claude-sonnet-5-thinking"),
+            1_000_000
+        );
         assert_eq!(get_context_window_size("claude-opus-4.8"), 200_000);
         assert_eq!(get_context_window_size("claude-opus-4.7"), 200_000);
         assert_eq!(get_context_window_size("claude-sonnet-4.6"), 200_000);
