@@ -24480,6 +24480,7 @@ fn global_pool_screening_committed_local_refusal_cannot_transfer() {
         );
         let (status, id, body) = call_handler_eventstream_fault(app, true).await;
         assert_eq!(status, StatusCode::OK, "headers already committed: {body}");
+        assert!(body.contains("abcd"), "the first text chunk was delivered: {body}");
         assert!(body.contains("risk protection policy"), "{body}");
         assert!(!body.contains("toolu_discarded"));
         assert_eq!(local.hits(), 1);

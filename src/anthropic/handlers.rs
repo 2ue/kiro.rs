@@ -14139,6 +14139,40 @@ fn sse_bytes_from_events(events: Vec<SseEvent>) -> Vec<Result<Bytes, Infallible>
         .collect()
 }
 
+fn retain_pre_refusal_answer_events(events: &mut Vec<SseEvent>) {
+    let answer_block_indices = events
+        .iter()
+        .filter(|event| event.event == "content_block_delta")
+        .filter(|event| {
+            matches!(
+                event.data.pointer("/delta/type").and_then(Value::as_str),
+                Some("text_delta" | "thinking_delta" | "signature_delta")
+            )
+        })
+        .filter_map(|event| event.data.get("index").and_then(Value::as_i64))
+        .collect::<HashSet<_>>();
+    events.retain(|event| match event.event.as_str() {
+        "content_block_start" => event
+            .data
+            .get("index")
+            .and_then(Value::as_i64)
+            .is_some_and(|index| answer_block_indices.contains(&index))
+            && matches!(
+                event
+                    .data
+                    .pointer("/content_block/type")
+                    .and_then(Value::as_str),
+                Some("text" | "thinking" | "redacted_thinking")
+            ),
+        "content_block_delta" | "content_block_stop" => event
+            .data
+            .get("index")
+            .and_then(Value::as_i64)
+            .is_some_and(|index| answer_block_indices.contains(&index)),
+        _ => false,
+    });
+}
+
 fn mark_stream_downstream_committed(state: &mut SseStreamState) {
     state
         .usage_guard
@@ -15297,8 +15331,16 @@ fn create_sse_stream(
                                 }
                             }
                             if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
+                                retain_pre_refusal_answer_events(&mut events);
+                                state
+                                    .usage_guard
+                                    .context()
+                                    .request
+                                    .mark_stream_events(&events);
+                                let mut bytes =
+                                    sse_bytes_from_events_with_initial(&mut state, events, false);
                                 state.ctx.record_stream_error("permission_error", state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
-                                let bytes = finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::UpstreamJsonException);
+                                bytes.extend(finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::UpstreamJsonException));
                                 return Some((stream::iter(bytes), state));
                             }
                             if let Some((retry_reason, detail)) = protocol_failure {
