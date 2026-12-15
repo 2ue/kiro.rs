@@ -259,7 +259,8 @@ pub(super) fn uses_native_reasoning_fields(
         && (capability_state.capability().is_some()
             || (matches!(
                 capability_state,
-                KiroReasoningCapabilityState::LegacyFallback | KiroReasoningCapabilityState::Unknown
+                KiroReasoningCapabilityState::LegacyFallback
+                    | KiroReasoningCapabilityState::Unknown
             ) && legacy_native_reasoning_capability(model_id).is_some()))
 }
 
