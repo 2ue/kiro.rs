@@ -73,6 +73,8 @@ fn legacy_native_reasoning_capability(model_id: &str) -> Option<KiroReasoningFie
     let (efforts, default_effort) = match (family, major, minor) {
         ("opus", 4, Some(minor)) if minor >= 7 => (EFFORTS_WITH_XHIGH, "xhigh"),
         ("opus", 4, Some(6)) | ("sonnet", 4, Some(6)) => (EFFORTS_WITHOUT_XHIGH, "high"),
+        ("opus", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "xhigh"),
+        ("sonnet", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "high"),
         _ => return None,
     };
     Some(KiroReasoningFieldCapability {
@@ -213,8 +215,13 @@ pub(super) fn build_additional_model_request_fields(
             };
             capability
         }
-        KiroReasoningCapabilityState::Unknown
-        | KiroReasoningCapabilityState::AuthoritativeAbsent
+        KiroReasoningCapabilityState::Unknown => {
+            let Some(capability) = legacy_native_reasoning_capability(model_id) else {
+                return Ok(None);
+            };
+            capability
+        }
+        KiroReasoningCapabilityState::AuthoritativeAbsent
         | KiroReasoningCapabilityState::AuthoritativeInvalid => return Ok(None),
     };
 
@@ -250,7 +257,7 @@ pub(super) fn uses_native_reasoning_fields(
         && (capability_state.capability().is_some()
             || (matches!(
                 capability_state,
-                KiroReasoningCapabilityState::LegacyFallback
+                KiroReasoningCapabilityState::LegacyFallback | KiroReasoningCapabilityState::Unknown
             ) && legacy_native_reasoning_capability(model_id).is_some()))
 }
 
