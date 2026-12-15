@@ -400,7 +400,7 @@ impl CaptureManager {
         let (runtime, status) = self.detach_session(&id, reason)?;
         let immediate = status.clone();
         let manager = Arc::clone(self);
-        let _ = handle.spawn_blocking(move || manager.finish_session(runtime, status));
+        drop(handle.spawn_blocking(move || manager.finish_session(runtime, status)));
         Ok(immediate)
     }
 
