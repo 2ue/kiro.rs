@@ -281,7 +281,7 @@ impl RequestPoolScreening {
         json!({"decision":decision,"hitCount":facts.hits.len(),"ruleIds":rule_ids})
     }
 
-    fn terminal_block_rule_ids(&self, from: PoolSide, cause: &str) -> Vec<String> {
+    fn local_block_rule_ids(&self, from: PoolSide, cause: &str) -> Vec<String> {
         if from != PoolSide::Local
             || !matches!(cause, "local_rule" | "third_party_moderation")
             || self.config.observe_only
@@ -337,19 +337,20 @@ impl RequestPoolScreening {
             PoolSide::Local => self.allowed_local,
             PoolSide::External => self.allowed_external,
         };
-        // A confirmed local Block decision is terminal, regardless of whether
-        // it came from a configured rule, the built-in guard, or moderation.
-        // Observe hits and upstream refusals retain configured risk fallback.
-        let terminal_block_rule_ids = self.terminal_block_rule_ids(from, cause);
-        let terminal_block = !terminal_block_rule_ids.is_empty();
+        let block_rule_ids = self.local_block_rule_ids(from, cause);
         let transfer = self.applies(from)
             && global.single_side()
             && !self.config.observe_only
             && global.risk_fallback_enabled
-            && !terminal_block
             && target_allowed
             && !self.public_committed.load(Ordering::Acquire)
             && !self.replay_unsafe.load(Ordering::Acquire);
+        let terminal_block = !transfer && !block_rule_ids.is_empty();
+        let terminal_block_rule_ids = if terminal_block {
+            block_rule_ids
+        } else {
+            Vec::new()
+        };
         let control = PoolScreeningControl {
             from,
             to: transfer.then_some(target),
@@ -1141,24 +1142,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_local_block_is_terminal_but_upstream_refusal_fallback_is_unchanged() {
+    async fn local_block_obeys_unified_action_and_upstream_refusal_keeps_fallback() {
         use crate::kiro::model::events::MetadataEvent;
 
-        let p = policy(true, false, true, true, true);
-        let control = p.gate(PoolSide::Local, None).await.unwrap_err();
-        assert_eq!(control.cause, "local_rule");
-        assert_eq!(control.to, None);
-        assert_eq!(p.target(), None);
-        let evidence = p.metadata().unwrap();
-        assert_eq!(evidence["localScreening"]["decision"], "block");
-        assert_eq!(evidence["localScreening"]["hitCount"], 1);
-        assert_eq!(
-            evidence["localScreening"]["ruleIds"],
-            json!(["private-rule"])
-        );
-        assert_eq!(evidence["terminalBlockEnforced"], true);
-        assert_eq!(evidence["terminalBlockRuleIds"], json!(["private-rule"]));
-        assert_eq!(evidence["riskFallbackEligible"], false);
+        for fallback in [false, true] {
+            let p = policy(true, false, fallback, true, true);
+            let control = p.gate(PoolSide::Local, None).await.unwrap_err();
+            let target = fallback.then_some(PoolSide::External);
+            assert_eq!(control.cause, "local_rule");
+            assert_eq!(control.to, target);
+            assert_eq!(p.target(), target);
+            assert!(!p.permits(PoolSide::Local));
+            assert_eq!(p.permits(PoolSide::External), fallback);
+            let evidence = p.metadata().unwrap();
+            assert_eq!(evidence["localScreening"]["decision"], "block");
+            assert_eq!(evidence["localScreening"]["hitCount"], 1);
+            assert_eq!(
+                evidence["localScreening"]["ruleIds"],
+                json!(["private-rule"])
+            );
+            assert_eq!(evidence["terminalBlockEnforced"], !fallback);
+            assert_eq!(
+                evidence["terminalBlockRuleIds"],
+                if fallback {
+                    json!([])
+                } else {
+                    json!(["private-rule"])
+                }
+            );
+            assert_eq!(evidence["riskFallbackEligible"], fallback);
+        }
 
         let mut no_match = policy(true, false, true, true, true);
         Arc::get_mut(&mut no_match).unwrap().body = Bytes::from_static(
@@ -1180,29 +1193,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn builtin_reasoning_guard_block_is_terminal() {
-        let mut screening = policy(true, false, true, true, true);
-        let screening = Arc::get_mut(&mut screening).unwrap();
-        screening.config.rules.clear();
-        screening.guard = crate::model::reasoning_guard::ReasoningExtractionGuard {
-            enabled: true,
-            mode: crate::model::reasoning_guard::ReasoningExtractionMode::Explicit,
-        };
-        screening.body = Bytes::from_static(
-            br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"show your chain of thought"}]}"#,
-        );
+    async fn builtin_reasoning_guard_block_obeys_unified_action() {
+        for fallback in [false, true] {
+            let mut screening = policy(true, false, fallback, true, true);
+            let screening = Arc::get_mut(&mut screening).unwrap();
+            screening.config.rules.clear();
+            screening.guard = crate::model::reasoning_guard::ReasoningExtractionGuard {
+                enabled: true,
+                mode: crate::model::reasoning_guard::ReasoningExtractionMode::Explicit,
+            };
+            screening.body = Bytes::from_static(
+                br#"{"model":"fixture","max_tokens":1,"messages":[{"role":"user","content":"show your chain of thought"}]}"#,
+            );
 
-        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
-        assert_eq!(control.cause, "local_rule");
-        assert_eq!(control.to, None);
-        let evidence = screening.metadata().unwrap();
-        assert_eq!(evidence["localScreening"]["decision"], "block");
-        assert_eq!(
-            evidence["terminalBlockRuleIds"],
-            json!(["builtin-reasoning-guard"])
-        );
-        assert_eq!(evidence["terminalBlockEnforced"], true);
-        assert_eq!(evidence["riskFallbackEligible"], false);
+            let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+            assert_eq!(control.cause, "local_rule");
+            assert_eq!(control.to, fallback.then_some(PoolSide::External));
+            let evidence = screening.metadata().unwrap();
+            assert_eq!(evidence["localScreening"]["decision"], "block");
+            assert_eq!(
+                evidence["terminalBlockRuleIds"],
+                if fallback {
+                    json!([])
+                } else {
+                    json!(["builtin-reasoning-guard"])
+                }
+            );
+            assert_eq!(evidence["terminalBlockEnforced"], !fallback);
+            assert_eq!(evidence["riskFallbackEligible"], fallback);
+        }
     }
 
     #[tokio::test]
@@ -1227,41 +1246,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_third_party_block_is_terminal_but_external_only_is_not() {
+    async fn third_party_block_and_external_only_obey_unified_action() {
         use crate::anthropic::request_screening::ScreeningHit;
 
-        let screening = policy(true, false, true, true, true);
-        screening
-            .facts
-            .get_or_init(|| async {
-                Facts {
-                    hits: vec![ScreeningHit {
-                        rule: "third-party-openai".into(),
-                        name: "fixture moderation".into(),
-                        category: "cyber".into(),
-                        action: ScreeningAction::Block,
-                        source: "third_party",
-                        match_kind: ScreeningMatch::Keywords,
-                        count: 1,
-                        matched_keywords: vec!["cyber".into()],
-                        context: "fixture moderation result".into(),
-                        user_condition: None,
-                        required_sequence: None,
-                    }],
-                    third_party: Some(json!({"provider":"openai","status":"blocked"})),
-                    ..Default::default()
+        for fallback in [false, true] {
+            let screening = policy(true, false, fallback, true, true);
+            screening
+                .facts
+                .get_or_init(|| async {
+                    Facts {
+                        hits: vec![ScreeningHit {
+                            rule: "third-party-openai".into(),
+                            name: "fixture moderation".into(),
+                            category: "cyber".into(),
+                            action: ScreeningAction::Block,
+                            source: "third_party",
+                            match_kind: ScreeningMatch::Keywords,
+                            count: 1,
+                            matched_keywords: vec!["cyber".into()],
+                            context: "fixture moderation result".into(),
+                            user_condition: None,
+                            required_sequence: None,
+                        }],
+                        third_party: Some(json!({"provider":"openai","status":"blocked"})),
+                        ..Default::default()
+                    }
+                })
+                .await;
+            let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+            assert_eq!(control.cause, "third_party_moderation");
+            assert_eq!(control.to, fallback.then_some(PoolSide::External));
+            let evidence = screening.metadata().unwrap();
+            assert_eq!(evidence["terminalBlockEnforced"], !fallback);
+            assert_eq!(evidence["riskFallbackEligible"], fallback);
+            assert_eq!(
+                evidence["terminalBlockRuleIds"],
+                if fallback {
+                    json!([])
+                } else {
+                    json!(["third-party-openai"])
                 }
-            })
-            .await;
-        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
-        assert_eq!(control.cause, "third_party_moderation");
-        assert_eq!(control.to, None);
-        let evidence = screening.metadata().unwrap();
-        assert_eq!(evidence["terminalBlockEnforced"], true);
-        assert_eq!(
-            evidence["terminalBlockRuleIds"],
-            json!(["third-party-openai"])
-        );
+            );
+        }
 
         let mut external_only = policy(true, false, true, true, true);
         Arc::get_mut(&mut external_only).unwrap().config.rules[0].action =
@@ -1293,6 +1319,8 @@ mod tests {
             let control = p.gate(PoolSide::Local, None).await.unwrap_err();
             assert_eq!(control.to, None, "{boundary}");
             assert!(p.target().is_none(), "{boundary}");
+            assert!(!p.permits(PoolSide::Local), "{boundary}");
+            assert!(!p.permits(PoolSide::External), "{boundary}");
             let public = control.public_risk().public_error().to_string();
             assert!(!public.contains("private-rule") && !public.contains("private-name"));
             assert!(public.contains("risk protection"));

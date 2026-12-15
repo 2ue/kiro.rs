@@ -7207,12 +7207,8 @@ fn prepare_usage_context_with_inference_attempt_budget(
             .as_ref()
             .map(|forced| super::identity_guard::DisplayIdentity::for_forced(forced, payload))
             .or_else(|| {
-                super::forced_model::display_spec_for(&payload.model).map(|spec| {
-                    super::identity_guard::DisplayIdentity::for_display(
-                        spec.display_name,
-                        spec.canonical_id,
-                        payload,
-                    )
+                super::forced_model::display_identity_for(&payload.model).map(|(name, id)| {
+                    super::identity_guard::DisplayIdentity::for_display(&name, &id, payload)
                 })
             })
     });
@@ -14152,18 +14148,20 @@ fn retain_pre_refusal_answer_events(events: &mut Vec<SseEvent>) {
         .filter_map(|event| event.data.get("index").and_then(Value::as_i64))
         .collect::<HashSet<_>>();
     events.retain(|event| match event.event.as_str() {
-        "content_block_start" => event
-            .data
-            .get("index")
-            .and_then(Value::as_i64)
-            .is_some_and(|index| answer_block_indices.contains(&index))
-            && matches!(
-                event
-                    .data
-                    .pointer("/content_block/type")
-                    .and_then(Value::as_str),
-                Some("text" | "thinking" | "redacted_thinking")
-            ),
+        "content_block_start" => {
+            event
+                .data
+                .get("index")
+                .and_then(Value::as_i64)
+                .is_some_and(|index| answer_block_indices.contains(&index))
+                && matches!(
+                    event
+                        .data
+                        .pointer("/content_block/type")
+                        .and_then(Value::as_str),
+                    Some("text" | "thinking" | "redacted_thinking")
+                )
+        }
         "content_block_delta" | "content_block_stop" => event
             .data
             .get("index")

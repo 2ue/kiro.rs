@@ -518,6 +518,7 @@ impl IdentityGuard {
 
     /// Releases complete, clean sentences from the pending buffer of `index`.
     fn drain(&mut self, index: i32, at_end: bool) -> String {
+        let thinking = self.thinking_blocks.contains(&index);
         let Some(buffer) = self.pending.get_mut(&index) else {
             return String::new();
         };
@@ -526,6 +527,19 @@ impl IdentityGuard {
             let end = match sentence_end(buffer) {
                 Some(end) => end,
                 None if at_end && !buffer.is_empty() => buffer.len(),
+                // A thinking sentence can finish before the next upstream event. Keep a
+                // trailing version separator buffered until its following digit arrives.
+                None if thinking
+                    && (buffer.ends_with(['!', '?'])
+                        || (buffer.ends_with('.')
+                            && buffer
+                                .chars()
+                                .rev()
+                                .nth(1)
+                                .is_some_and(|ch| !ch.is_ascii_digit()))) =>
+                {
+                    buffer.len()
+                }
                 None if buffer.len() > MAX_PENDING_BYTES => {
                     // No boundary in a long run (code, tables): release up to the last
                     // whitespace so words are not split.
@@ -568,7 +582,6 @@ impl IdentityGuard {
                 }
                 continue;
             }
-            let thinking = self.thinking_blocks.contains(&index);
             if !thinking && sentence_leaks_as(&sentence, self.identity.as_ref()) {
                 self.removed_any = true;
                 tracing::warn!(
@@ -991,6 +1004,40 @@ mod tests {
             "\n  Let me read the file first. Then fix the bug."
         );
         assert_eq!(signature, "upstream-signature");
+    }
+
+    #[test]
+    fn visible_thinking_releases_completed_sentences_before_the_signature() {
+        for sentence in ["Planning the answer.", "Check the result!", "Which file?"] {
+            let mut guard = IdentityGuard::new(FALLBACK).with_identity(Some(opus_identity()));
+            let mut events = signed_thinking_block(0, &[sentence], "upstream-signature");
+            let closing = events.split_off(2);
+            let mut output = guard.apply(events);
+            assert_eq!(output[1].data["delta"]["thinking"], sentence);
+            output.extend(guard.apply(closing));
+            assert_eq!(
+                forwarded_thinking_and_signature(&output),
+                (sentence.to_string(), "upstream-signature".to_string())
+            );
+        }
+
+        let mut guard = IdentityGuard::new(FALLBACK).with_identity(Some(opus_identity()));
+        let mut events = signed_thinking_block(
+            0,
+            &["I am Claude Haiku 4.", "5. Let me check."],
+            "upstream-signature",
+        );
+        let closing = events.split_off(2);
+        let mut output = guard.apply(events);
+        assert_eq!(output.len(), 1);
+        output.extend(guard.apply(closing));
+        let (thinking, signature) = forwarded_thinking_and_signature(&output);
+        assert_eq!(thinking, "I am Claude Opus 5.5. Let me check.");
+        assert!(
+            crate::anthropic::signature::synthetic_thinking_signature_matches(
+                &thinking, &signature
+            )
+        );
     }
 
     #[test]

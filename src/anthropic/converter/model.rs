@@ -45,18 +45,14 @@ pub fn get_context_window_size(model: &str) -> i32 {
     if model.to_ascii_lowercase().contains("[1m]") {
         return 1_000_000;
     }
-    let rest = model_lower
-        .strip_prefix("claude-")
-        .or_else(|| Some(&model_lower))
-        .unwrap_or(&model_lower);
+    let rest = model_lower.strip_prefix("claude-").unwrap_or(&model_lower);
     let mut parts = rest.split(['-', '.']);
     let family = parts.next().unwrap_or_default();
-    if matches!(family, "opus" | "sonnet" | "haiku" | "fable") {
-        if let Some(major) = parts.next().and_then(|value| value.parse::<u32>().ok())
-            && major >= 5
-        {
-            return 1_000_000;
-        }
+    if matches!(family, "opus" | "sonnet" | "haiku" | "fable")
+        && let Some(major) = parts.next().and_then(|value| value.parse::<u32>().ok())
+        && major >= 5
+    {
+        return 1_000_000;
     }
 
     200_000

@@ -7345,15 +7345,20 @@ async fn run_native_reasoning_reaches_client_before_reasoning_ends() {
 
         // The second upstream event is a cumulative snapshot, so only its new suffix is sent.
         let mut early = String::new();
-        while !early.contains(r#""thinking":" answer.""#) {
+        let mut thinking = String::new();
+        while thinking != "Planning the answer." {
             let chunk = tokio::time::timeout(Duration::from_millis(1500), data_stream.next())
                 .await
                 .unwrap_or_else(|_| {
                     panic!("round={round}: thinking was held until reasoning ended: {early}")
                 })
-                .expect("stream continues")
+                .unwrap_or_else(|| panic!("round={round}: stream ended before thinking: {early}"))
                 .expect("stream chunk");
             early.push_str(&String::from_utf8_lossy(&chunk));
+            thinking = parse_test_sse(early.as_bytes())
+                .iter()
+                .filter_map(|(_, event)| event["delta"]["thinking"].as_str())
+                .collect();
         }
         assert!(
             started.elapsed() < Duration::from_millis(1500),
@@ -7364,10 +7369,7 @@ async fn run_native_reasoning_reaches_client_before_reasoning_ends() {
             early.contains(r#""type":"thinking_delta""#),
             "round={round}"
         );
-        assert!(
-            early.contains(r#""thinking":"Planning the""#),
-            "round={round}"
-        );
+        assert_eq!(thinking, "Planning the answer.", "round={round}: {early}");
         assert!(!early.contains("signature_delta"), "round={round}: {early}");
         assert!(!early.contains("answer after reasoning"), "round={round}");
 
@@ -21671,6 +21673,11 @@ fn handling_fee_e2e_enabled_policy_early_stop_seals_no_charge_all_protocols() {
                                 cache_creation_1h_input_tokens: raw.cache_creation_1h_input_tokens,
                             },
                         );
+                        assert_eq!(
+                            record.pricing_model.as_deref(),
+                            Some("claude-sonnet-4-20250514"),
+                            "{label}"
+                        );
                         assert!(raw_cost.available, "{label}");
                         assert!(
                             (record.original_cost_usd - raw_cost.cost_usd).abs() < 1e-12,
@@ -24480,7 +24487,10 @@ fn global_pool_screening_committed_local_refusal_cannot_transfer() {
         );
         let (status, id, body) = call_handler_eventstream_fault(app, true).await;
         assert_eq!(status, StatusCode::OK, "headers already committed: {body}");
-        assert!(body.contains("abcd"), "the first text chunk was delivered: {body}");
+        assert!(
+            body.contains("abcd"),
+            "the first text chunk was delivered: {body}"
+        );
         assert!(body.contains("risk protection policy"), "{body}");
         assert!(!body.contains("toolu_discarded"));
         assert_eq!(local.hits(), 1);

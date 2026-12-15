@@ -6292,25 +6292,24 @@ mod tests {
                 .unwrap_or_else(|| panic!("round {round}: default intersection"));
             assert_eq!(capability.default_effort, None);
 
-            for unsafe_catalogs in [vec![
+            let unsafe_catalogs = vec![
                 vec![model(Some(schema(
                     "output_config",
                     &["high"],
                     Some("high"),
                 )))],
                 vec![model(Some(schema("reasoning", &["high"], Some("high"))))],
-            ]] {
-                let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
-                let target = merged
-                    .iter()
-                    .find(|model| model.model_id == "claude-cohort-test")
-                    .unwrap_or_else(|| panic!("round {round}: target model"));
-                assert_eq!(
-                    target.additional_model_request_fields_schema,
-                    Some(serde_json::Value::Null),
-                    "round {round}: heterogeneous path must fail closed"
-                );
-            }
+            ];
+            let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
+            let target = merged
+                .iter()
+                .find(|model| model.model_id == "claude-cohort-test")
+                .unwrap_or_else(|| panic!("round {round}: target model"));
+            assert_eq!(
+                target.additional_model_request_fields_schema,
+                Some(serde_json::Value::Null),
+                "round {round}: heterogeneous path must fail closed"
+            );
 
             // A credential whose catalog does not list the model must not veto the models the
             // other credentials do advertise: the contract is intersected over the catalogs that
