@@ -144,26 +144,69 @@ impl KiroReasoningFieldCapability {
                 continue;
             }
             let mut efforts = Vec::new();
-            let Some(values) = effort.get("enum").and_then(serde_json::Value::as_array) else {
-                continue;
-            };
-            if values.is_empty() {
-                continue;
-            }
-            for value in values {
-                let Some(value) = value.as_str() else {
-                    continue 'field_candidates;
-                };
-                if value.is_empty()
-                    || value.len() > 32
-                    || !value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte == b'-')
-                    || efforts.iter().any(|existing| existing == value)
-                {
-                    continue 'field_candidates;
+            if let Some(values) = effort.get("enum").and_then(serde_json::Value::as_array) {
+                if values.is_empty() {
+                    continue;
                 }
-                efforts.push(value.to_string());
+                for value in values {
+                    let Some(value) = value.as_str() else {
+                        continue 'field_candidates;
+                    };
+                    if value.is_empty()
+                        || value.len() > 32
+                        || !value
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte == b'-')
+                        || efforts.iter().any(|existing| existing == value)
+                    {
+                        continue 'field_candidates;
+                    }
+                    efforts.push(value.to_string());
+                }
+            } else {
+                let nested = effort
+                    .get("oneOf")
+                    .or_else(|| effort.get("anyOf"))
+                    .and_then(serde_json::Value::as_array);
+                if let Some(variants) = nested {
+                    for variant in variants {
+                        let Some(value) = variant
+                            .get("const")
+                            .and_then(serde_json::Value::as_str)
+                            .or_else(|| {
+                                variant
+                                    .get("enum")
+                                    .and_then(serde_json::Value::as_array)
+                                    .and_then(|values| values.first())
+                                    .and_then(serde_json::Value::as_str)
+                            })
+                        else {
+                            continue;
+                        };
+                        if value.is_empty()
+                            || value.len() > 32
+                            || !value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte == b'-')
+                            || efforts.iter().any(|existing| existing == value)
+                        {
+                            continue;
+                        }
+                        efforts.push(value.to_string());
+                    }
+                }
+                // A free-form effort string still names the same contract; fall back to the
+                // effort vocabulary every observed Kiro schema uses.
+                if efforts.is_empty() {
+                    efforts.extend(
+                        crate::anthropic::types::THINKING_EFFORT_VALUES
+                            .iter()
+                            .map(|value| value.to_string()),
+                    );
+                }
+            }
+            if efforts.is_empty() {
+                continue;
             }
             let default_effort = match effort.get("default") {
                 None => None,
@@ -172,9 +215,10 @@ impl KiroReasoningFieldCapability {
                         continue;
                     };
                     if !efforts.iter().any(|effort| effort == value) {
-                        continue;
+                        None
+                    } else {
+                        Some(value.to_string())
                     }
-                    Some(value.to_string())
                 }
             };
             let capability = Self {
@@ -451,7 +495,10 @@ impl ModelCapabilitiesCatalog {
             .iter()
             .map(|(model, item)| {
                 let state = if is_manual_source(item.source.as_deref()) {
-                    KiroReasoningCapabilityState::Unknown
+                    // A manually imported model never appears in the authoritative catalog, so it
+                    // cannot be probed; it is not "absent" either. Treat it like the built-in seed
+                    // and let the name table decide.
+                    KiroReasoningCapabilityState::LegacyFallback
                 } else if item.source.as_deref() == Some(KIRO_SOURCE) {
                     KiroReasoningCapabilityState::AuthoritativeAbsent
                 } else {

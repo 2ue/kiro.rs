@@ -1,6 +1,7 @@
 //! Model mapping and Kiro native reasoning field selection.
 
 use crate::anthropic::model_capabilities::strip_model_compat_suffixes;
+use crate::anthropic::model_capabilities::strip_model_1m_suffix;
 use crate::anthropic::model_capabilities::{
     KiroReasoningCapabilityState, KiroReasoningFieldCapability, KiroReasoningFieldPath,
 };
@@ -40,9 +41,22 @@ pub fn map_model(model: &str) -> Option<String> {
 /// 真实请求应优先使用上游目录中的 `maxInputTokens`；同名/同族模型在不同
 /// 账号池中可能是 200K 或 1M，不能仅凭普通别名把 free Sonnet 误抬成 1M。
 pub fn get_context_window_size(model: &str) -> i32 {
-    let model_lower = model.to_lowercase();
-    if model_lower.contains("[1m]") {
+    let model_lower = strip_model_1m_suffix(model).to_ascii_lowercase();
+    if model.to_ascii_lowercase().contains("[1m]") {
         return 1_000_000;
+    }
+    let rest = model_lower
+        .strip_prefix("claude-")
+        .or_else(|| Some(&model_lower))
+        .unwrap_or(&model_lower);
+    let mut parts = rest.split(['-', '.']);
+    let family = parts.next().unwrap_or_default();
+    if matches!(family, "opus" | "sonnet" | "haiku" | "fable") {
+        if let Some(major) = parts.next().and_then(|value| value.parse::<u32>().ok())
+            && major >= 5
+        {
+            return 1_000_000;
+        }
     }
 
     200_000
@@ -58,7 +72,7 @@ fn legacy_native_reasoning_capability(model_id: &str) -> Option<KiroReasoningFie
         return None;
     }
     let family = parts.next()?;
-    if !matches!(family, "opus" | "sonnet" | "fable" | "mythos") {
+    if !matches!(family, "opus" | "sonnet" | "haiku" | "fable") {
         return None;
     }
     let version = parts.next()?;
@@ -74,7 +88,7 @@ fn legacy_native_reasoning_capability(model_id: &str) -> Option<KiroReasoningFie
         ("opus", 4, Some(minor)) if minor >= 7 => (EFFORTS_WITH_XHIGH, "xhigh"),
         ("opus", 4, Some(6)) | ("sonnet", 4, Some(6)) => (EFFORTS_WITHOUT_XHIGH, "high"),
         ("opus", major, _) if major >= 5 => (EFFORTS_WITH_XHIGH, "medium"),
-        ("sonnet", major, _) | ("fable", major, _) | ("mythos", major, _) if major >= 5 => {
+        ("sonnet", major, _) | ("fable", major, _) | ("haiku", major, _) if major >= 5 => {
             (EFFORTS_WITH_XHIGH, "high")
         }
         _ => return None,

@@ -134,17 +134,20 @@ fn merge_model_discovery_catalogs(
     for (model_id, model) in &mut merged {
         let state = if !cohort_complete {
             KiroReasoningCapabilityState::Unknown
-        } else if per_credential
-            .iter()
-            .any(|catalog| !catalog.contains_key(model_id))
-        {
-            KiroReasoningCapabilityState::AuthoritativeInvalid
         } else {
-            intersect_authoritative_reasoning_schemas(per_credential.iter().map(|catalog| {
-                catalog
-                    .get(model_id)
-                    .and_then(|model| model.additional_model_request_fields_schema.as_ref())
-            }))
+            let present: Vec<&BTreeMap<String, KiroAvailableModel>> = per_credential
+                .iter()
+                .filter(|catalog| catalog.contains_key(model_id))
+                .collect();
+            if present.is_empty() {
+                KiroReasoningCapabilityState::AuthoritativeAbsent
+            } else {
+                intersect_authoritative_reasoning_schemas(present.iter().map(|catalog| {
+                    catalog
+                        .get(model_id)
+                        .and_then(|model| model.additional_model_request_fields_schema.as_ref())
+                }))
+            }
         };
         model.additional_model_request_fields_schema = match state {
             KiroReasoningCapabilityState::Supported(capability) => Some(capability.to_schema()),

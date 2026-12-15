@@ -30,9 +30,25 @@ fn legacy_prompt_effort(req: &MessagesRequest) -> Result<&str, ConversionError> 
 /// 实测 claude-opus-5.5（含 `opus-thinking` 别名）只要 system 中出现要求把推理写进
 /// `<thinking>` 标签的指令，就只回 contextUsageEvent 后 EOF，没有任何输出；
 /// 仅保留 `<thinking_mode>` 控制标签时正常作答。对这类模型不注入可见 thinking 输出策略。
+///
+/// The behaviour belongs to the Opus 5 family rather than one literal model id, so every
+/// spelling of it — `claude-opus-5-5`, `claude-opus-5.5`, `opus`, `opusplan`,
+/// `opus-thinking`, `claude-opus-5-5[1m]` — is recognised.
 fn model_rejects_visible_thinking_policy(model_id: &str) -> bool {
     let normalized = strip_model_1m_suffix(model_id).to_ascii_lowercase();
-    normalized.starts_with("claude-opus-5")
+    let normalized = normalized.strip_suffix("-thinking").unwrap_or(&normalized);
+    let normalized = normalized.strip_prefix("claude-").unwrap_or(normalized);
+    if normalized == "opus" || normalized == "opusplan" {
+        return true;
+    }
+    let Some(rest) = normalized.strip_prefix("opus-") else {
+        return false;
+    };
+    rest
+        .split(['-', '.'])
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+        .is_some_and(|major| major >= 5)
 }
 
 /// 从兼容 thinking 前缀中去掉可见 thinking 输出策略，返回是否有改动。
