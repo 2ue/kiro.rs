@@ -49,8 +49,10 @@ pub fn get_context_window_size(model: &str) -> i32 {
     let mut parts = rest.split(['-', '.']);
     let family = parts.next().unwrap_or_default();
     if matches!(family, "opus" | "sonnet" | "haiku" | "fable")
-        && let Some(major) = parts.next().and_then(|value| value.parse::<u32>().ok())
-        && major >= 5
+        && parts
+            .next()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|major| major >= 5)
     {
         return 1_000_000;
     }
