@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-rs"
-version = "0.0.327"
+version = "0.0.328"
 dependencies = [
  "anyhow",
  "axum",
