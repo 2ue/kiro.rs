@@ -274,6 +274,8 @@ impl ProtectionContext {
         metadata: &MetadataEvent,
         screening: Option<Value>,
     ) -> anyhow::Result<String> {
+        let local_screening = local_screening_receipt(screening.as_ref());
+        let local_screening_miss = local_screening["decision"] == "no_match";
         let hold = self.config.enabled
             && (metadata.session_block_signal(
                 self.config.block_content_filtered_session,
@@ -294,13 +296,63 @@ impl ProtectionContext {
             "credentialLabel":label,
             "riskKind":if metadata.model_access_restricted() {"model_access_restricted"} else if metadata.upstream_error.is_some() {"upstream_error_marker"} else {"content_refusal"},
             "poolSide":"local",
-            "localScreeningMiss":!metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "localScreening":local_screening.clone(),
+            "localScreeningDecision":local_screening["decision"],
+            "localScreeningHitCount":local_screening["hitCount"],
+            "localScreeningRuleIds":local_screening["ruleIds"],
+            "localScreeningMiss":local_screening_miss,
             "signals":refusal_signals(metadata),
             "inputViolationProven":false,
             "origin":if metadata.upstream_error.is_some() {"authoritative_upstream_error"} else {"authoritative_upstream_metadata"},
             "accountDisableRequested":account_tag.is_some(),
             "accountTag":account_tag,"policyOptions":self.config}),hold).await
     }
+}
+
+fn local_screening_receipt(screening: Option<&Value>) -> Value {
+    let Some(screening) = screening else {
+        return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
+    };
+    if let Some(receipt) = screening
+        .get("localScreening")
+        .filter(|value| value.is_object())
+    {
+        return receipt.clone();
+    }
+    if let Some(facts) = screening.get("facts").filter(|value| value.is_object()) {
+        return local_screening_receipt(Some(facts));
+    }
+
+    // Older callers can pass the flat audit receipt directly. Reconstruct the
+    // same fields when possible while leaving missing evidence explicitly
+    // unknown instead of inferring a local miss from an upstream error code.
+    let hits = screening.get("hits").and_then(Value::as_array);
+    let count = screening
+        .get("matchedRules")
+        .and_then(Value::as_u64)
+        .or_else(|| hits.map(|values| values.len() as u64));
+    let Some(count) = count else {
+        return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
+    };
+    let mut rule_ids = hits
+        .into_iter()
+        .flatten()
+        .filter_map(|hit| hit.get("rule").and_then(Value::as_str).map(str::to_owned))
+        .collect::<Vec<_>>();
+    rule_ids.sort();
+    rule_ids.dedup();
+    let decision = if screening.get("evaluationFailed").and_then(Value::as_bool) == Some(true) {
+        "error"
+    } else if count == 0 {
+        "no_match"
+    } else {
+        match screening.get("action").and_then(Value::as_str) {
+            Some("block") => "block",
+            Some("external_only") => "external_only",
+            _ => "observe",
+        }
+    };
+    json!({"decision":decision,"hitCount":count,"ruleIds":rule_ids})
 }
 
 /// Additional evidence only. Never feed these inferred signals back into the
@@ -346,6 +398,34 @@ pub(crate) fn refusal_signals(metadata: &MetadataEvent) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_screening_receipt_distinguishes_miss_hits_and_unknown() {
+        let unknown = local_screening_receipt(None);
+        assert_eq!(unknown["decision"], "not_evaluated");
+        assert_eq!(unknown["hitCount"], 0);
+
+        let missed = local_screening_receipt(Some(&json!({
+            "globalMode":"local_only",
+            "facts":{"action":"observe","matchedRules":0,"hits":[]}
+        })));
+        assert_eq!(missed["decision"], "no_match");
+
+        let legacy_flat_miss = local_screening_receipt(Some(&json!({
+            "action":"observe","matchedRules":0,"hits":[]
+        })));
+        assert_eq!(legacy_flat_miss["decision"], "no_match");
+        assert_eq!(legacy_flat_miss["hitCount"], 0);
+
+        let hit = local_screening_receipt(Some(&json!({
+            "action":"block","matchedRules":3,"hits":[
+                {"rule":"rule-b"},{"rule":"rule-a"},{"rule":"rule-b"}
+            ]
+        })));
+        assert_eq!(hit["decision"], "block");
+        assert_eq!(hit["hitCount"], 3);
+        assert_eq!(hit["ruleIds"], json!(["rule-a", "rule-b"]));
+    }
+
     #[test]
     fn identity_is_explicit_canonical_and_does_not_use_prompt_hashes() {
         let id = "0B4445E1-F5BE-49E1-87CE-62BBC28AD705";
