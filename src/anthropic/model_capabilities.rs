@@ -185,9 +185,9 @@ impl KiroReasoningFieldCapability {
                         };
                         if value.is_empty()
                             || value.len() > 32
-                            || !value
-                                .bytes()
-                                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte == b'-')
+                            || !value.bytes().all(|byte| {
+                                byte.is_ascii_lowercase() || byte == b'_' || byte == b'-'
+                            })
                             || efforts.iter().any(|existing| existing == value)
                         {
                             continue;

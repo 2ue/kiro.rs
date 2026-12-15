@@ -44,8 +44,7 @@ fn model_rejects_visible_thinking_policy(model_id: &str) -> bool {
     let Some(rest) = normalized.strip_prefix("opus-") else {
         return false;
     };
-    rest
-        .split(['-', '.'])
+    rest.split(['-', '.'])
         .next()
         .and_then(|value| value.parse::<u32>().ok())
         .is_some_and(|major| major >= 5)

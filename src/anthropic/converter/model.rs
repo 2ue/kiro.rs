@@ -1,7 +1,7 @@
 //! Model mapping and Kiro native reasoning field selection.
 
-use crate::anthropic::model_capabilities::strip_model_compat_suffixes;
 use crate::anthropic::model_capabilities::strip_model_1m_suffix;
+use crate::anthropic::model_capabilities::strip_model_compat_suffixes;
 use crate::anthropic::model_capabilities::{
     KiroReasoningCapabilityState, KiroReasoningFieldCapability, KiroReasoningFieldPath,
 };
