@@ -33,6 +33,9 @@ const DEFAULT_MAX_BYTES: u64 = 256 * 1024 * 1024;
 const DEFAULT_MAX_EVENTS: u64 = 100_000;
 const CHANNEL_CAPACITY: usize = 4096;
 const HISTORY_LIMIT: usize = 20;
+// One archive may run while the next stopped session waits; never queue
+// unbounded archival work when disk compression cannot keep up.
+const MAX_PENDING_ARCHIVES: usize = 2;
 const EVENTS_FILE: &str = "events.jsonl";
 const MANIFEST_FILE: &str = "manifest.json";
 const ARCHIVE_FILE: &str = "capture.zip";
@@ -110,7 +113,7 @@ impl CaptureLimits {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureStatus {
-    /// `idle` | `running` | `stopped` | `failed`
+    /// `idle` | `running` | `archiving` | `stopped` | `failed`
     pub state: String,
     pub session_id: Option<String>,
     pub started_at: Option<DateTime<Utc>>,
@@ -200,6 +203,7 @@ struct State {
     runtime: Option<Runtime>,
     current: CaptureStatus,
     history: Vec<CaptureStatus>,
+    pending_archives: usize,
 }
 
 pub struct CaptureManager {
@@ -209,6 +213,7 @@ pub struct CaptureManager {
     /// 当前会话共享计数器的快照指针；写入路径不持有 state 锁。
     hot: Mutex<Option<HotPath>>,
     state: Mutex<State>,
+    archive_lock: Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -269,7 +274,9 @@ impl CaptureManager {
                 runtime: None,
                 current: CaptureStatus::idle(),
                 history: Vec::new(),
+                pending_archives: 0,
             }),
+            archive_lock: Mutex::new(()),
         })
     }
 
@@ -290,7 +297,7 @@ impl CaptureManager {
     pub fn start(self: &Arc<Self>, limits: CaptureLimits) -> Result<CaptureStatus, CaptureError> {
         let limits = limits.normalized();
         let mut state = self.state.lock();
-        if state.runtime.is_some() {
+        if state.runtime.is_some() || state.pending_archives >= MAX_PENDING_ARCHIVES {
             return Err(CaptureError::AlreadyRunning);
         }
         let started_at = Utc::now();
@@ -366,7 +373,43 @@ impl CaptureManager {
     }
 
     fn stop_session(&self, id: &str, reason: &str) -> Result<CaptureStatus, CaptureError> {
-        let runtime = {
+        let (runtime, status) = self.detach_session(id, reason)?;
+        self.finish_session(runtime, status)
+    }
+
+    /// Detach immediately, then archive on the blocking pool. The explicit
+    /// opt-in preserves the default synchronous stop/download contract.
+    pub fn stop_deferred(
+        self: &Arc<Self>,
+        reason: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<CaptureStatus, CaptureError> {
+        let handle = tokio::runtime::Handle::try_current()
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let id = if let Some(id) = expected_session_id {
+            id.to_string()
+        } else {
+            let state = self.state.lock();
+            state
+                .runtime
+                .as_ref()
+                .ok_or(CaptureError::NotRunning)?
+                .id
+                .clone()
+        };
+        let (runtime, status) = self.detach_session(&id, reason)?;
+        let immediate = status.clone();
+        let manager = Arc::clone(self);
+        let _ = handle.spawn_blocking(move || manager.finish_session(runtime, status));
+        Ok(immediate)
+    }
+
+    fn detach_session(
+        &self,
+        id: &str,
+        reason: &str,
+    ) -> Result<(Runtime, CaptureStatus), CaptureError> {
+        let (runtime, status) = {
             let mut state = self.state.lock();
             if state
                 .runtime
@@ -378,9 +421,27 @@ impl CaptureManager {
             self.active.store(false, Ordering::Release);
             self.include_secrets.store(false, Ordering::Relaxed);
             *self.hot.lock() = None;
-            state.runtime.take().expect("checked above")
+            let runtime = state.runtime.take().expect("checked above");
+            let mut status = state.current.clone();
+            status.state = "archiving".to_string();
+            status.stopped_at = Some(Utc::now());
+            status.expires_at = None;
+            status.stop_reason = Some(reason.to_string());
+            fill_counters(&mut status, &runtime.counters);
+            state.current = status.clone();
+            state.history.insert(0, status.clone());
+            state.history.truncate(HISTORY_LIMIT);
+            state.pending_archives += 1;
+            (runtime, status)
         };
+        Ok((runtime, status))
+    }
 
+    fn finish_session(
+        &self,
+        runtime: Runtime,
+        mut status: CaptureStatus,
+    ) -> Result<CaptureStatus, CaptureError> {
         let Runtime {
             id,
             dir,
@@ -397,17 +458,9 @@ impl CaptureManager {
             .join()
             .unwrap_or_else(|_| Err(std::io::Error::other("capture writer panicked")));
 
-        let stopped_at = Utc::now();
-        let mut status = CaptureStatus {
-            state: "stopped".to_string(),
-            session_id: Some(id.clone()),
-            started_at: Some(started_at),
-            stopped_at: Some(stopped_at),
-            expires_at: None,
-            limits: Some(limits),
-            stop_reason: Some(reason.to_string()),
-            ..CaptureStatus::idle()
-        };
+        let stopped_at = status.stopped_at;
+        let reason = status.stop_reason.clone().unwrap_or_default();
+        status.state = "stopped".to_string();
         fill_counters(&mut status, &counters);
 
         let manifest = json!({
@@ -415,7 +468,7 @@ impl CaptureManager {
             "startedAt": started_at,
             "stoppedAt": stopped_at,
             "durationMs": started_instant.elapsed().as_millis() as u64,
-            "stopReason": reason,
+            "stopReason": &reason,
             "limits": limits,
             "eventCount": status.event_count,
             "bytesWritten": status.bytes_written,
@@ -424,6 +477,7 @@ impl CaptureManager {
             "eventTypes": EVENT_TYPE_DOCS,
         });
         let archive_result = write_result.and_then(|()| {
+            let _archive_guard = self.archive_lock.lock();
             let manifest_bytes =
                 serde_json::to_vec_pretty(&manifest).map_err(std::io::Error::other)?;
             std::fs::write(dir.join(MANIFEST_FILE), &manifest_bytes)?;
@@ -438,10 +492,21 @@ impl CaptureManager {
         }
 
         let mut state = self.state.lock();
-        state.current = status.clone();
-        state.history.insert(0, status.clone());
-        state.history.truncate(HISTORY_LIMIT);
-        tracing::info!(session_id = %id, reason, events = status.event_count, "LLM capture stopped");
+        if state.current.session_id.as_deref() == Some(id.as_str()) {
+            state.current = status.clone();
+        }
+        if let Some(existing) = state
+            .history
+            .iter_mut()
+            .find(|entry| entry.session_id.as_deref() == Some(id.as_str()))
+        {
+            *existing = status.clone();
+        } else {
+            state.history.push(status.clone());
+            state.history.truncate(HISTORY_LIMIT);
+        }
+        state.pending_archives = state.pending_archives.saturating_sub(1);
+        tracing::info!(session_id = %id, reason = %reason, events = status.event_count, "LLM capture stopped");
         Ok(status)
     }
 
@@ -877,6 +942,232 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    async fn wait_for_finalized(manager: &CaptureManager, id: &str) -> CaptureStatus {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(status) = manager.overview().history.into_iter().find(|status| {
+                    status.session_id.as_deref() == Some(id)
+                        && matches!(status.state.as_str(), "stopped" | "failed")
+                }) {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("archive did not finish")
+    }
+
+    #[tokio::test]
+    async fn deferred_archive_does_not_overwrite_next_running_capture() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        let old = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        // Hold the old sender so completion is deterministic, without a large ZIP.
+        let old_sender = manager.hot.lock().as_ref().unwrap().tx.clone();
+        let detached = manager.stop_deferred("test", Some(&old)).unwrap();
+        assert_eq!(detached.state, "archiving");
+        assert!(!manager.active.load(Ordering::Relaxed));
+        let next = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        manager.record("client_request", Some("new-request"), json!({"test": true}));
+        drop(old_sender);
+        assert_eq!(wait_for_finalized(&manager, &old).await.state, "stopped");
+        let overview = manager.overview();
+        assert_eq!(overview.current.session_id.as_deref(), Some(next.as_str()));
+        assert_eq!(overview.current.state, "running");
+        assert_eq!(overview.current.event_count, 1);
+        assert!(manager.active.load(Ordering::Relaxed));
+        let stopping = Arc::clone(&manager);
+        tokio::task::spawn_blocking(move || stopping.stop("cleanup"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_events(&manager, &next)[0]["requestId"], "new-request");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn natural_expiry_publishes_archiving_and_cannot_overwrite_newer_completed_session() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        let old = manager
+            .start(CaptureLimits {
+                max_duration_secs: 1,
+                ..CaptureLimits::default()
+            })
+            .unwrap()
+            .session_id
+            .unwrap();
+        let old_sender = manager.hot.lock().as_ref().unwrap().tx.clone();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while manager.overview().current.state != "archiving" {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!manager.active.load(Ordering::Relaxed));
+        let next = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        manager.record("client_request", Some("new-completed"), Value::Null);
+        let stopping = Arc::clone(&manager);
+        let latest = tokio::task::spawn_blocking(move || stopping.stop("new-finished"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest.session_id.as_deref(), Some(next.as_str()));
+        assert_eq!(latest.state, "stopped");
+        drop(old_sender);
+        let old_status = wait_for_finalized(&manager, &old).await;
+        assert_eq!(old_status.stop_reason.as_deref(), Some("max_duration"));
+        let overview = manager.overview();
+        assert_eq!(overview.current.session_id.as_deref(), Some(next.as_str()));
+        assert_eq!(
+            overview.current.stop_reason.as_deref(),
+            Some("new-finished")
+        );
+        assert_eq!(overview.current.event_count, 1);
+        assert_eq!(
+            overview
+                .history
+                .iter()
+                .filter(|entry| entry.session_id.as_deref() == Some(old.as_str()))
+                .count(),
+            1
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn archive_backlog_is_bounded_and_admission_recovers() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        let mut held = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_PENDING_ARCHIVES {
+            let id = manager
+                .start(CaptureLimits::default())
+                .unwrap()
+                .session_id
+                .unwrap();
+            held.push(manager.hot.lock().as_ref().unwrap().tx.clone());
+            manager.stop_deferred("backlog", Some(&id)).unwrap();
+            ids.push(id);
+        }
+        assert!(matches!(
+            manager.start(CaptureLimits::default()),
+            Err(CaptureError::AlreadyRunning)
+        ));
+        assert_eq!(manager.state.lock().pending_archives, MAX_PENDING_ARCHIVES);
+        drop(held);
+        for id in ids {
+            wait_for_finalized(&manager, &id).await;
+        }
+        assert_eq!(manager.state.lock().pending_archives, 0);
+        manager.start(CaptureLimits::default()).unwrap();
+        let stopping = Arc::clone(&manager);
+        tokio::task::spawn_blocking(move || stopping.stop("cleanup"))
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn deferred_stop_preserves_mismatched_owner() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        let id = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        assert!(matches!(
+            manager.stop_deferred("test", Some("not-owned")),
+            Err(CaptureError::NotRunning)
+        ));
+        assert_eq!(
+            manager.overview().current.session_id.as_deref(),
+            Some(id.as_str())
+        );
+        assert!(manager.active.load(Ordering::Relaxed));
+        let stopping = Arc::clone(&manager);
+        tokio::task::spawn_blocking(move || stopping.stop("cleanup"))
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn default_synchronous_stop_still_waits_for_archive() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        manager.start(CaptureLimits::default()).unwrap();
+        let held = manager.hot.lock().as_ref().unwrap().tx.clone();
+        let stopping = Arc::clone(&manager);
+        let result = tokio::task::spawn_blocking(move || stopping.stop("sync"));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while manager.overview().current.state != "archiving" {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!result.is_finished());
+        drop(held);
+        let status = result.await.unwrap().unwrap();
+        assert_eq!(status.state, "stopped");
+        assert!(status.archive_bytes.is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_old_archive_does_not_corrupt_new_capture() {
+        let root = temp_root();
+        let manager = CaptureManager::new(&root);
+        let old = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        let held = manager.hot.lock().as_ref().unwrap().tx.clone();
+        manager.stop_deferred("test", Some(&old)).unwrap();
+        std::fs::create_dir(root.join(&old).join(ARCHIVE_FILE)).unwrap();
+        let next = manager
+            .start(CaptureLimits::default())
+            .unwrap()
+            .session_id
+            .unwrap();
+        drop(held);
+        let failed = wait_for_finalized(&manager, &old).await;
+        assert_eq!(failed.state, "failed");
+        assert!(failed.error.is_some());
+        assert_eq!(manager.state.lock().pending_archives, 0);
+        assert_eq!(
+            manager.overview().current.session_id.as_deref(),
+            Some(next.as_str())
+        );
+        assert!(manager.active.load(Ordering::Relaxed));
+        let stopping = Arc::clone(&manager);
+        tokio::task::spawn_blocking(move || stopping.stop("cleanup"))
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
