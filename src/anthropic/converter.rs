@@ -5116,9 +5116,8 @@ mod tests {
         let result = convert_request_with_options(&req, options).unwrap();
         let content = current_message_content(&result);
         assert!(
-            content.ends_with(
-                &DEFAULT_IDENTITY_TURN_REMINDER.replace("{model}", "Claude Sonnet 4")
-            ),
+            content
+                .ends_with(&DEFAULT_IDENTITY_TURN_REMINDER.replace("{model}", "Claude Sonnet 4")),
             "identity reminder must be the last instruction in the turn: {content}"
         );
         assert!(content.contains("<language_reminder>"));
