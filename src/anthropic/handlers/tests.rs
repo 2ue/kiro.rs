@@ -24831,7 +24831,7 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
             let local =
                 HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
                     .await;
-            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
                 &local.base_url,
                 1,
                 1,
@@ -24857,6 +24857,10 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
                 Some(external_manager.clone()),
                 Some(store.clone()),
             );
+            if scope {
+                ready_external_fee_fixture(&external_manager, manager.as_ref(), "/cc/v1/messages")
+                    .await;
+            }
             let session = uuid::Uuid::new_v4().to_string();
             let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", true);
             request
@@ -26390,18 +26394,30 @@ fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_
 
 // Finish the fixture's first database and coordinator lookup before timing
 // the request. The regular routing preflight still runs on the request path.
-async fn ready_external_fee_fixture(external: &ExternalPoolManager, manager: &MultiTokenManager) {
-    assert!(
-        external
+async fn ready_external_fee_fixture(
+    external: &ExternalPoolManager,
+    manager: &MultiTokenManager,
+    endpoint: &str,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if external
             .has_immediately_available_pool_for_route_and_model(
                 &manager.runtime_config_snapshot().external_pools,
-                "/v1/messages",
+                endpoint,
                 "claude-sonnet-4-20250514",
                 Duration::from_secs(5),
             )
-            .await,
-        "external fee fixture must be ready"
-    );
+            .await
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "external fee fixture did not become available for {endpoint} within 30 seconds"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 #[test]
@@ -26495,7 +26511,8 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         Some(store.clone()),
                     );
                     if !local_source {
-                        ready_external_fee_fixture(&external_manager, &manager).await;
+                        ready_external_fee_fixture(&external_manager, &manager, "/v1/messages")
+                            .await;
                         let mut held = Vec::new();
                         for _ in 0..2 {
                             held.push(
@@ -27563,7 +27580,7 @@ fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
                     Some(store.clone()),
                 );
                 let (limiter, key) = global_fee_test_limiter(&recorder).await;
-                ready_external_fee_fixture(&external_manager, &manager).await;
+                ready_external_fee_fixture(&external_manager, &manager, "/v1/messages").await;
                 let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
                 // Deterministically fill the real scheduler's queue counter only
                 // after the real source HTTP request. This tests the actual local
@@ -27903,7 +27920,7 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
                         Some(store.clone()),
                     );
                     let (limiter, key) = global_fee_test_limiter(&recorder).await;
-                    ready_external_fee_fixture(&external_manager, &manager).await;
+                    ready_external_fee_fixture(&external_manager, &manager, "/v1/messages").await;
                     // Release capacity synchronously at the source's actual
                     // request, so Local parse (not queue timing) owns the exit.
                     let held = Arc::new(StdMutex::new(Some(
