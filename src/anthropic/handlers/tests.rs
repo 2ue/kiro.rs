@@ -26308,6 +26308,22 @@ fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_
     });
 }
 
+// Finish the fixture's first database and coordinator lookup before timing
+// the request. The regular routing preflight still runs on the request path.
+async fn ready_external_fee_fixture(external: &ExternalPoolManager, manager: &MultiTokenManager) {
+    assert!(
+        external
+            .has_immediately_available_pool_for_route_and_model(
+                &manager.runtime_config_snapshot().external_pools,
+                "/v1/messages",
+                "claude-sonnet-4-20250514",
+                Duration::from_secs(5),
+            )
+            .await,
+        "external fee fixture must be ready"
+    );
+}
+
 #[test]
 fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
     use crate::model::request_screening::{
@@ -26398,8 +26414,9 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         Some(external_manager.clone()),
                         Some(store.clone()),
                     );
-                    let mut held = Vec::new();
                     if !local_source {
+                        ready_external_fee_fixture(&external_manager, &manager).await;
+                        let mut held = Vec::new();
                         for _ in 0..2 {
                             held.push(
                                 manager
@@ -26416,20 +26433,11 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                                     .unwrap(),
                             );
                         }
+                        // Only the source receiving the request may free local capacity.
+                        let held = StdMutex::new(held);
+                        *external.state.on_first_hit.lock().unwrap() =
+                            Some(Arc::new(move || held.lock().unwrap().clear()));
                     }
-                    let source_state = external.state.clone();
-                    let release = tokio::spawn(async move {
-                        if !held.is_empty() {
-                            tokio::time::timeout(Duration::from_secs(2), async {
-                                while source_state.hits() == 0 {
-                                    tokio::task::yield_now().await;
-                                }
-                            })
-                            .await
-                            .unwrap();
-                        }
-                        drop(held);
-                    });
                     let response = app
                         .oneshot(handler_eventstream_fault_request_for_path(
                             "/v1/messages",
@@ -26437,7 +26445,6 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         ))
                         .await
                         .unwrap();
-                    release.await.unwrap();
                     let status = response.status();
                     let id = response_request_id(&response);
                     let headers = response.headers().clone();
@@ -27476,6 +27483,7 @@ fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
                     Some(store.clone()),
                 );
                 let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                ready_external_fee_fixture(&external_manager, &manager).await;
                 let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
                 // Deterministically fill the real scheduler's queue counter only
                 // after the real source HTTP request. This tests the actual local
@@ -27815,19 +27823,7 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
                         Some(store.clone()),
                     );
                     let (limiter, key) = global_fee_test_limiter(&recorder).await;
-                    // Keep coordinator startup outside the preflight deadline.
-                    // This fixture exercises local validation after one external attempt.
-                    assert!(
-                        external_manager
-                            .has_immediately_available_pool_for_route_and_model(
-                                &manager.runtime_config_snapshot().external_pools,
-                                "/v1/messages",
-                                "claude-sonnet-4-20250514",
-                                Duration::from_secs(5),
-                            )
-                            .await,
-                        "external fixture must be ready before {kind}"
-                    );
+                    ready_external_fee_fixture(&external_manager, &manager).await;
                     // Release capacity synchronously at the source's actual
                     // request, so Local parse (not queue timing) owns the exit.
                     let held = Arc::new(StdMutex::new(Some(

@@ -541,10 +541,12 @@ async fn atomic_cooldown_fence_is_opt_in_and_blocks_global_model_and_unknown_bef
     ));
     store.clear_in_flight_leases(1, None).await.unwrap();
     store.clear_scheduler_cooldown(1).await.unwrap();
+    // The atomic lease script compares both fences against Redis TIME.
+    let active_until = store.server_time_ms().await.unwrap() + 2000;
     store
         .set_json(
             &model_key,
-            &serde_json::json!({"until_ms":Utc::now().timestamp_millis()+2000,"model":model}),
+            &serde_json::json!({"until_ms":active_until,"model":model}),
             4,
         )
         .await
@@ -584,12 +586,9 @@ async fn atomic_cooldown_fence_is_opt_in_and_blocks_global_model_and_unknown_bef
             0
         );
     }
+    let expired_at = store.server_time_ms().await.unwrap() - 100;
     store
-        .set_json(
-            global_key,
-            &serde_json::json!({"until_ms":Utc::now().timestamp_millis()-100}),
-            4,
-        )
+        .set_json(global_key, &serde_json::json!({"until_ms":expired_at}), 4)
         .await
         .unwrap();
     store.del(&model_key).await.unwrap();
