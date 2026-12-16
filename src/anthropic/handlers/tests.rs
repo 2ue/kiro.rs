@@ -25439,6 +25439,7 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
         });
         config.request_screening.rules[0].action = ScreeningAction::Block;
         store.save_runtime_config(&config).await.unwrap();
+        let config = store.load_runtime_config().await.unwrap().unwrap();
         let (app, manager) =
             screening_admin_router(config.clone(), store.clone(), external_manager.clone());
         let required = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
@@ -25614,6 +25615,84 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
                 loaded.request_screening.rules
             );
         }
+        let current = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let current: Value = serde_json::from_slice(
+            &axum::body::to_bytes(current.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut oversized = serde_json::to_vec(&json!({
+            "screeningRevision":current["screeningRevision"],
+            "requestScreening":{"observeOnly":true},
+            "reasoningExtractionGuard":{"enabled":true,"mode":"extended"}
+        }))
+        .unwrap();
+        oversized.resize(2 * 1024 * 1024 + 1, b' ');
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/config/request-screening")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut preview_config = config.request_screening.clone();
+        preview_config
+            .rules
+            .push(crate::model::request_screening::ScreeningRule {
+                id: "large-preview".into(),
+                name: "n".repeat(2 * 1024 * 1024),
+                scopes: vec![crate::model::request_screening::ScreeningScope::CurrentUser],
+                keyword_groups: vec![vec!["fixture".into()]],
+                ..Default::default()
+            });
+        let preview_body = serde_json::to_vec(&json!({
+            "config":preview_config,
+            "body":{"messages":[{"role":"user","content":"fixture"}]},
+            "endpoint":"/v1/messages"
+        }))
+        .unwrap();
+        assert!(preview_body.len() > 2 * 1024 * 1024);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/config/request-screening/preview")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(preview_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
         check_screening_incident_admin_routes(
             app,
             store.pool(),
@@ -25732,15 +25811,16 @@ async fn check_screening_incident_admin_routes(
         StatusCode::OK,
     )
     .await;
+    let observed_keyword = "待分析新短语".repeat(30);
     call(
         rules,
-        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        Some(json!({"operation":"observe","keyword":observed_keyword.clone()})),
         StatusCode::OK,
     )
     .await;
     call(
         rules,
-        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        Some(json!({"operation":"observe","keyword":observed_keyword.clone()})),
         StatusCode::CONFLICT,
     )
     .await;
@@ -25755,7 +25835,7 @@ async fn check_screening_incident_admin_routes(
     assert_eq!(updated["requestScreening"]["rules"][0]["action"], "observe");
     assert_eq!(
         updated["requestScreening"]["rules"][0]["keywordGroups"],
-        json!([["待分析新短语"]])
+        json!([[observed_keyword]])
     );
     let result = call(
         "/screening/incidents/inc_admin/release",

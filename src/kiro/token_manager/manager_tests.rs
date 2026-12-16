@@ -3,6 +3,7 @@ use crate::anthropic::usage::sampled_request_rejection_usage_record;
 use crate::kiro::token_manager::refresh::{is_token_expiring_soon, refresh_token};
 use crate::storage::postgres::CredentialAccountInfoRow;
 use std::sync::Arc;
+use std::sync::Barrier;
 
 const SONNET_MODEL: &str = "claude-sonnet-4.5";
 
@@ -6350,6 +6351,171 @@ fn test_update_runtime_config_updates_runtime_memory_without_store() {
             .max_tokens,
         42
     );
+}
+
+#[test]
+fn screening_change_id_only_rotates_for_screening_changes_including_secret_rotation() {
+    let mut config = Config::default();
+    config.request_screening.third_party_moderation.api_key = "old-screening-secret".into();
+    let manager =
+        MultiTokenManager::new(config, vec![KiroCredentials::default()], None, None, false)
+            .unwrap();
+
+    assert!(manager.runtime_config().screening_change_id.is_none());
+
+    manager
+        .update_runtime_config(|config| {
+            config.request_screening.third_party_moderation.api_key = "new-screening-secret".into();
+        })
+        .unwrap();
+
+    let after = manager.runtime_config().screening_change_id.unwrap();
+    assert!(uuid::Uuid::parse_str(&after).is_ok());
+    manager.set_load_balancing_mode("balanced".into()).unwrap();
+    assert_eq!(manager.runtime_config().screening_change_id, Some(after));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_runtime_config_manager_rejects_cross_instance_write_and_reloads() {
+    run_isolated_postgres_fixture(|store| async move {
+        store.save_runtime_config(&Config::default()).await.unwrap();
+        let initial = store.load_runtime_config().await.unwrap().unwrap();
+        let manager_a = MultiTokenManager::new_with_stores(
+            initial.clone(),
+            vec![],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let manager_b = MultiTokenManager::new_with_stores(
+            initial,
+            vec![],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let manager_b_stale_revision = manager_b.runtime_config().runtime_config_db_version;
+        let observed = Arc::new(Mutex::new(None));
+        let reloaded = observed.clone();
+        manager_b.set_runtime_reload_observer(Box::new(move |previous, current| {
+            *reloaded.lock() = Some((previous.runtime_config_db_version, current.credential_rpm));
+        }));
+
+        manager_a
+            .update_runtime_config(|config| config.credential_rpm = Some(31))
+            .unwrap();
+        let error = manager_b
+            .try_update_runtime_config(|config| {
+                config.force_hide_thinking = true;
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(error.downcast_ref::<RuntimeConfigConflict>().is_some());
+        assert_eq!(*observed.lock(), Some((manager_b_stale_revision, Some(31))));
+        assert_eq!(manager_b.runtime_config().credential_rpm, Some(31));
+        assert!(!manager_b.runtime_config().force_hide_thinking);
+        assert_ne!(
+            manager_b.runtime_config().runtime_config_db_version,
+            manager_b_stale_revision
+        );
+        assert_eq!(
+            manager_b.runtime_config().runtime_config_db_version,
+            manager_a.runtime_config().runtime_config_db_version
+        );
+
+        let stale_edit = manager_b
+            .try_update_runtime_config_at_version(manager_b_stale_revision, |_| {
+                panic!("a stale draft must be rejected before applying its edits")
+            })
+            .unwrap_err();
+        assert!(stale_edit.downcast_ref::<RuntimeConfigConflict>().is_some());
+        manager_b
+            .update_runtime_config(|config| config.force_hide_thinking = true)
+            .unwrap();
+        let persisted = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(persisted.credential_rpm, Some(31));
+        assert!(persisted.force_hide_thinking);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runtime_reload_observer_finishes_before_a_newer_config_write() {
+    run_isolated_postgres_fixture(|store| async move {
+        store.save_runtime_config(&Config::default()).await.unwrap();
+        let initial = store.load_runtime_config().await.unwrap().unwrap();
+        let manager = Arc::new(
+            MultiTokenManager::new_with_stores(
+                initial,
+                vec![],
+                None,
+                None,
+                false,
+                Some(store.clone()),
+                None,
+            )
+            .unwrap(),
+        );
+
+        let mut external_update = store.load_runtime_config().await.unwrap().unwrap();
+        external_update.credential_rpm = Some(31);
+        store
+            .save_runtime_config_if_version(
+                &external_update,
+                external_update.runtime_config_db_version,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        let observer_entered = Arc::new(Barrier::new(2));
+        let observer_release = Arc::new(Barrier::new(2));
+        let entered = observer_entered.clone();
+        let release = observer_release.clone();
+        manager.set_runtime_reload_observer(Box::new(move |_, _| {
+            entered.wait();
+            release.wait();
+        }));
+
+        let reload_manager = manager.clone();
+        let reload = tokio::task::spawn_blocking(move || {
+            reload_manager.reload_runtime_config_from_postgres()
+        });
+        observer_entered.wait();
+
+        let writer_started = Arc::new(Barrier::new(2));
+        let writer_start = writer_started.clone();
+        let writer_manager = manager.clone();
+        let (writer_done, writer_result) = std::sync::mpsc::channel();
+        let writer = tokio::task::spawn_blocking(move || {
+            writer_start.wait();
+            let result =
+                writer_manager.update_runtime_config(|config| config.force_hide_thinking = true);
+            let _ = writer_done.send(result);
+        });
+        writer_started.wait();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(writer_result.try_recv().is_err());
+
+        observer_release.wait();
+        assert!(reload.await.unwrap().unwrap());
+        writer.await.unwrap();
+        writer_result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+
+        let persisted = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(persisted.credential_rpm, Some(31));
+        assert!(persisted.force_hide_thinking);
+    })
+    .await;
 }
 
 #[test]

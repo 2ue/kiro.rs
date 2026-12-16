@@ -293,8 +293,6 @@ export function ruleProblem(r: ScreeningRule) {
   if (r.matchType === 'keywords' && !r.keywordGroups.length) return '请填写关键词组合'
   if (r.keywordGroups.some(g => !g.length)) return '每组至少需要一个关键词'
   if (r.matchType === 'regex' && !r.patterns.length) return '请填写正则表达式'
-  if (r.patterns.length > 8 || (r.requiredUserPatterns?.length ?? 0) > 4) return '每条规则最多 8 条正则和 4 条用户前置正则'
-  if (r.keywordGroups.length > 16 || r.keywordGroups.some(g => g.length > 1024)) return '每条规则最多 16 组关键词，每组最多 1,024 个词'
   if (!integer(r.windowChars, 0, 4096) || !integer(r.minChars, 0, 8388608)) return '请检查组合窗口和最少文本字符数'
   if ((r.maxMessages != null && !integer(r.maxMessages, 1, 100000)) ||
     (r.maxOutputTokens != null && !integer(r.maxOutputTokens, 1, 1000000))) return '请检查消息数和输出上限条件'
@@ -391,7 +389,6 @@ export function mergeRules(current: ScreeningRule[], incoming: ScreeningRule[]) 
   const existing = new Set(current.map(rule => rule.id))
   const next = current.map(rule => updates.get(rule.id) ?? rule)
   next.push(...incoming.filter(rule => !existing.has(rule.id)))
-  if (next.length > 64) throw new Error('合并后超过 64 条，请先减少规则数量')
   return next
 }
 

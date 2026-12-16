@@ -48,7 +48,6 @@ export function RulesPanel({ config, update, initialRule, guard, setGuard, test 
   }, [initialRule])
 
   const add = (template?: ScreeningRule) => {
-    if (rules.length >= 64) return
     const id = (template?.id ?? 'custom').slice(0, 55) + '-' + crypto.getRandomValues(new Uint32Array(1))[0].toString(16)
     const next = fullRule(template ? { ...structuredClone(template), id } : { id, name: '新规则' })
     update([...rules, next])
@@ -74,8 +73,8 @@ export function RulesPanel({ config, update, initialRule, guard, setGuard, test 
 
   return <>
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" onClick={() => add()} disabled={rules.length >= 64}><Plus />新增规则</Button>
-      <Select value="" disabled={rules.length >= 64} onValueChange={id => {
+      <Button size="sm" onClick={() => add()}><Plus />新增规则</Button>
+      <Select value="" onValueChange={id => {
         const template = templates.find(r => r.id === id)
         if (template) add(template)
       }}>
@@ -89,7 +88,7 @@ export function RulesPanel({ config, update, initialRule, guard, setGuard, test 
       <div className="min-w-0 space-y-3 md:sticky md:top-0">
         <div className="space-y-3 rounded-xl border bg-card p-3">
           <div className="flex items-center justify-between text-[13px] font-semibold">
-            筛查规则<span className="font-normal tabular-nums text-muted-foreground">{rules.length} / 64 条</span>
+            筛查规则<span className="font-normal tabular-nums text-muted-foreground">{rules.length} 条</span>
           </div>
           <label className="relative block">
             <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />

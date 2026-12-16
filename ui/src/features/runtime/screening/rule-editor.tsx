@@ -16,8 +16,8 @@ function SequenceEditor({ rule, change }: { rule: ScreeningRule; change: Edit })
     try {
       const sequence = text?.trim() ? JSON.parse(text) : null
       if (sequence !== null && (!Array.isArray(sequence?.steps) || sequence.steps.length < 2 ||
-        sequence.steps.length > 8 || sequence.steps[0]?.source !== 'user'))
-        return setError('有序证据需要 2 至 8 步，第一步须为真实用户消息。')
+        sequence.steps[0]?.source !== 'user'))
+        return setError('有序证据至少需要 2 步，第一步须为真实用户消息。')
       change({ requiredSequence: sequence })
       setText(undefined)
     } catch { setError('JSON 格式有误，请核对引号、括号和逗号。') }
@@ -41,9 +41,9 @@ function SequenceEditor({ rule, change }: { rule: ScreeningRule; change: Edit })
             onChange={e => { setText(e.target.value); setError('') }} />
           {error && <Notice warn>{error}</Notice>}
           <div className="space-y-2 text-xs leading-5 text-muted-foreground">
-            <p>steps 共 2 至 8 步，以真实用户消息开始。每步的 patterns 必须全部命中同一条消息或工具结果块。</p>
-            <p>assistant 和 tool_result 步骤可用最多 4 条 forbiddenPatterns 排除同一片段。工具结果须关联唯一的前序 tool_use，可按 toolName 和 toolInputPatterns 限制。</p>
-            <p>maxMessages 和 maxGapMessages 上限为 512，finalGapMessages 上限为 16。试测可以核对每步命中的位置。</p>
+            <p>steps 至少 2 步，以真实用户消息开始。每步的 patterns 必须全部命中同一条消息或工具结果块。</p>
+            <p>assistant 和 tool_result 步骤可用 forbiddenPatterns 排除同一片段。工具结果须关联唯一的前序 tool_use，可按 toolName 和 toolInputPatterns 限制。</p>
+            <p>maxMessages、maxGapMessages 和 finalGapMessages 均须为正数。试测可以核对每步命中的位置。</p>
           </div>
         </DialogBody>
         <DialogFooter>
@@ -102,7 +102,7 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
           <NumberField label="重复时间窗" unit="秒" min={1} max={3600} value={rule.repeatWindowSeconds}
             onChange={repeatWindowSeconds => change({ repeatWindowSeconds })} />
         </div>
-        <Notice>按 Key、下游用户、路由、模型和文本指纹在单个进程内计数，最多 4,096 个指纹。共享 Key 严格隔离时，缺少网关写入的 x-kiro-user-id 就只审本次。非严格模式下无法识别用户时按 Key 合并。无 Key 或内部重试不累加。</Notice>
+        <Notice>按 Key、下游用户、路由、模型和文本指纹在单个进程内计数。共享 Key 严格隔离时，缺少网关写入的 x-kiro-user-id 就只审本次。非严格模式下无法识别用户时按 Key 合并。无 Key 或内部重试不累加。</Notice>
       </>}
     </Group>
 
@@ -134,7 +134,7 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
           const patterns = lines(v)
           change({ requiredUserPatterns: patterns, ...(!patterns.length ? { requiredUserRawFullMatch: false } : {}) })
         }}
-        hint="额外条件，每行一条，最多 4 条。当前或历史用户消息须命中其中一条，助手和工具结果不计。留空取消条件。" />
+        hint="额外条件，每行一条。当前或历史用户消息须命中其中一条，助手和工具结果不计。留空取消条件。" />
       <Toggle label="同时匹配原始用户消息全文" checked={!!rule.requiredUserRawFullMatch} disabled={!prerequisites}
         hint="同一条前置正则须覆盖整条用户原文，包括前后文与结尾空白。仍执行忽略设置。"
         onChange={requiredUserRawFullMatch => change({ requiredUserRawFullMatch })} />

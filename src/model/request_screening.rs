@@ -1177,88 +1177,34 @@ impl RequestScreeningConfig {
         {
             return Err("上游错误标识最多64行，每行1至256个字符".into());
         }
-        if self.rules.len() > 64 {
-            return Err("请求筛查最多64条规则".into());
-        }
         let mut ids = std::collections::HashSet::new();
-        if self
-            .rules
-            .iter()
-            .map(|rule| rule.patterns.len())
-            .sum::<usize>()
-            > 64
-        {
-            return Err("最多64条正则表达式".into());
-        }
-        if self
-            .rules
-            .iter()
-            .map(|r| {
-                r.patterns.len()
-                    + r.required_user_patterns.len()
-                    + r.required_sequence.as_ref().map_or(0, |sequence| {
-                        sequence
-                            .steps
-                            .iter()
-                            .map(|step| {
-                                step.patterns.len()
-                                    + step.forbidden_patterns.len()
-                                    + step.tool_input_patterns.len()
-                            })
-                            .sum::<usize>()
-                    })
-            })
-            .sum::<usize>()
-            > 96
-        {
-            return Err("匹配及用户前置条件合计最多96条正则表达式".into());
-        }
-        let mut bytes = 0;
-        if self
-            .rules
-            .iter()
-            .map(|r| r.keyword_groups.iter().map(Vec::len).sum::<usize>())
-            .sum::<usize>()
-            > 2048
-        {
-            return Err("关键词总数最多2048个".into());
-        }
         for r in &self.rules {
             if let Some(sequence) = &r.required_sequence {
                 if r.scopes != vec![ScreeningScope::CurrentUser]
                     || r.match_type == ScreeningMatch::RepeatedRequest
-                    || !(2..=8).contains(&sequence.steps.len())
+                    || sequence.steps.len() < 2
                     || sequence
                         .steps
                         .first()
                         .is_none_or(|step| step.source != ScreeningSequenceSource::User)
                     || sequence.max_messages == 0
-                    || sequence.max_messages > 512
                     || sequence.max_gap_messages == 0
-                    || sequence.max_gap_messages > 512
                     || sequence.final_gap_messages == 0
-                    || sequence.final_gap_messages > 16
                 {
                     return Err(format!(
-                        "规则 {} 有序证据仅支持当前用户，须2~8步、首步真实用户，最多512条历史及16条末步间隔",
+                        "规则 {} 有序证据仅支持当前用户，须至少2步且首步为真实用户，关联窗口必须为正数",
                         r.id
                     ));
                 }
                 for step in &sequence.steps {
                     if step.patterns.is_empty()
-                        || step.patterns.len() > 4
-                        || step.forbidden_patterns.len() > 4
                         || (step.source == ScreeningSequenceSource::User
                             && !step.forbidden_patterns.is_empty())
-                        || step.tool_input_patterns.len() > 4
-                        || step
-                            .tool_name
-                            .as_ref()
-                            .is_some_and(|name| name.is_empty() || name.len() > 80)
+                        || step.tool_name.as_ref().is_some_and(|name| name.is_empty())
                         || (step.source != ScreeningSequenceSource::ToolResult
                             && (step.tool_name.is_some() || !step.tool_input_patterns.is_empty()))
                     {
-                        return Err(format!("规则 {} 有序证据步骤格式或条目数量无效", r.id));
+                        return Err(format!("规则 {} 有序证据步骤格式无效", r.id));
                     }
                 }
             }
@@ -1268,21 +1214,15 @@ impl RequestScreeningConfig {
                 return Err(format!("规则 {} 重复检测仅支持当前用户范围", r.id));
             }
             if r.id.is_empty()
-                || r.id.len() > 64
                 || !r
                     .id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
                 || !ids.insert(&r.id)
             {
-                return Err("规则ID必须唯一且为1~64位字母数字、横线或下划线".into());
+                return Err("规则ID必须唯一且为字母数字、横线或下划线".into());
             }
-            if r.name.trim().is_empty()
-                || r.name.len() > 240
-                || r.category.len() > 80
-                || r.scopes.is_empty()
-                || r.scopes.len() > 4
-            {
+            if r.name.trim().is_empty() || r.scopes.is_empty() || r.scopes.len() > 4 {
                 return Err(format!("规则 {} 名称/类别/范围无效", r.id));
             }
             if r.window_chars > 4096
@@ -1299,15 +1239,6 @@ impl RequestScreeningConfig {
             {
                 return Err(format!("规则 {} 次数/时间窗无效", r.id));
             }
-            if r.keyword_groups.len() > 16
-                || r.patterns.len() > 8
-                || r.required_user_patterns.len() > 4
-                || r.exclusions.len() > 64
-                || r.routes.len() > 32
-                || r.exempt_key_ids.len() > 128
-            {
-                return Err(format!("规则 {} 条目过多", r.id));
-            }
             if r.required_user_raw_full_match && r.required_user_patterns.is_empty() {
                 return Err(format!(
                     "规则 {} 原始用户全文条件必须配置用户前置正则",
@@ -1315,8 +1246,8 @@ impl RequestScreeningConfig {
                 ));
             }
             for group in &r.keyword_groups {
-                if group.is_empty() || group.len() > 1024 {
-                    return Err(format!("规则 {} 关键词组必须包含1~1024个词", r.id));
+                if group.is_empty() {
+                    return Err(format!("规则 {} 关键词组必须包含至少一个词", r.id));
                 }
             }
             if r.match_type == ScreeningMatch::Keywords && r.keyword_groups.is_empty() {
@@ -1346,10 +1277,9 @@ impl RequestScreeningConfig {
                 .chain(r.routes.iter())
                 .chain(r.exempt_key_ids.iter())
             {
-                if s.trim().is_empty() || s.len() > 4096 {
-                    return Err(format!("规则 {} 存在空项或过长内容", r.id));
+                if s.trim().is_empty() {
+                    return Err(format!("规则 {} 存在空项", r.id));
                 }
-                bytes += s.len();
             }
             for route in &r.routes {
                 if !route.starts_with('/') {
@@ -1391,9 +1321,6 @@ impl RequestScreeningConfig {
                         })?;
                 }
             }
-        }
-        if bytes > 128 * 1024 {
-            return Err("请求筛查规则文本总量超过128KiB".into());
         }
         Ok(())
     }
@@ -1932,6 +1859,73 @@ mod tests {
         assert!(invalid.validate().is_err());
         let old: crate::model::config::Config = serde_json::from_str("{}").unwrap();
         assert_eq!(old.request_screening, config);
+    }
+
+    #[test]
+    fn request_screening_rule_counts_and_text_have_no_capacity_caps() {
+        let long_text = "x".repeat(5_000);
+        let mut keyword_groups = vec![vec!["word".into(); 1_025]; 17];
+        keyword_groups[0].extend(vec![long_text.clone(); 27]);
+        let first = ScreeningRule {
+            id: format!("rule-{}-0", "i".repeat(80)),
+            name: "n".repeat(300),
+            category: "c".repeat(100),
+            match_type: ScreeningMatch::Regex,
+            patterns: vec!["x".into(); 9],
+            required_user_patterns: vec!["x".into(); 5],
+            keyword_groups,
+            exclusions: vec![long_text.clone(); 65],
+            routes: vec!["/".into(); 33],
+            exempt_key_ids: vec!["key".into(); 129],
+            scopes: vec![ScreeningScope::CurrentUser],
+            required_sequence: Some(ScreeningSequence {
+                steps: (0..9)
+                    .map(|index| ScreeningSequenceStep {
+                        source: if index == 0 {
+                            ScreeningSequenceSource::User
+                        } else {
+                            ScreeningSequenceSource::ToolResult
+                        },
+                        patterns: vec!["x".into(); 5],
+                        forbidden_patterns: if index == 0 {
+                            vec![]
+                        } else {
+                            vec!["x".into(); 5]
+                        },
+                        tool_name: None,
+                        tool_input_patterns: if index == 0 {
+                            vec![]
+                        } else {
+                            vec!["x".into(); 5]
+                        },
+                    })
+                    .collect(),
+                max_messages: 513,
+                max_gap_messages: 513,
+                final_gap_messages: 17,
+            }),
+            ..Default::default()
+        };
+
+        let mut config = RequestScreeningConfig {
+            rules: std::iter::once(first)
+                .chain((1..65).map(|index| ScreeningRule {
+                    id: format!("rule-{index}"),
+                    name: format!("rule {index}"),
+                    match_type: ScreeningMatch::Regex,
+                    patterns: vec!["x".into(), "y".into()],
+                    ..Default::default()
+                }))
+                .collect(),
+            ..Default::default()
+        };
+        config.validate().unwrap();
+
+        config.rules[0].patterns.push("(".into());
+        assert!(
+            config.validate().is_err(),
+            "invalid regular expressions stay rejected"
+        );
     }
 }
 

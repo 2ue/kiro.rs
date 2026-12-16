@@ -6254,6 +6254,14 @@ pub struct Config {
     #[serde(default)]
     pub external_pools: ExternalPoolsConfig,
 
+    /// 与配置在同一行读取。新行尚未持久化时为 None，备份及文件不能指定数据库版本。
+    #[serde(skip)]
+    pub(crate) runtime_config_db_version: Option<i64>,
+
+    /// 仅在筛查配置变化时轮换，已配置的密钥换新也能使旧草稿失效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) screening_change_id: Option<String>,
+
     /// 配置文件路径（运行时元数据，不写入 JSON）
     #[serde(skip)]
     config_path: Option<PathBuf>,
@@ -7699,6 +7707,8 @@ impl Default for Config {
             public_pool_view_enabled: false,
             public_pool_free_accounts: PublicPoolFreeAccounts::default(),
             external_pools: ExternalPoolsConfig::default(),
+            runtime_config_db_version: None,
+            screening_change_id: None,
             config_path: None,
         }
     }

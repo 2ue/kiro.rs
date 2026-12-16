@@ -176,7 +176,6 @@ fn parse_load_balancing_mode(config: &Config) -> anyhow::Result<LoadBalancingMod
 }
 
 fn validate_token_refresh_admission_config(config: &Config) -> anyhow::Result<()> {
-    parse_load_balancing_mode(config)?;
     if !(MIN_TOKEN_REFRESH_MAX_RPM..=MAX_TOKEN_REFRESH_MAX_RPM)
         .contains(&config.token_refresh_max_rpm)
     {
@@ -988,6 +987,17 @@ enum DistributedRefreshDecision {
     },
 }
 
+#[derive(Debug)]
+pub(crate) struct RuntimeConfigConflict;
+
+impl fmt::Display for RuntimeConfigConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("运行配置已在其他实例更新，请刷新后重试")
+    }
+}
+
+impl StdError for RuntimeConfigConflict {}
+
 /// 多凭据 Token 管理器
 ///
 /// 支持多个凭据的管理，实现固定优先级 + 故障转移策略
@@ -999,6 +1009,7 @@ pub struct MultiTokenManager {
     /// lock, every request used to copy it several times.
     config: RwLock<Arc<Config>>,
     runtime_config_write: Mutex<()>,
+    runtime_reload_observer: std::sync::OnceLock<RuntimeReloadObserver>,
     #[cfg(test)]
     selected_dispatch_barrier: Mutex<Option<Arc<TestSelectedDispatchBarrier>>>,
     /// Changes on every config swap, so per-request views derived from the config can be cached
@@ -2470,6 +2481,7 @@ where
 
 /// Observer of subscription changes, see [`MultiTokenManager::set_subscription_tier_observer`].
 pub(crate) type SubscriptionTierObserver = Box<dyn Fn(u64, &'static str) + Send + Sync>;
+pub(crate) type RuntimeReloadObserver = Box<dyn Fn(&Config, &Config) + Send + Sync>;
 
 /// Minimum time between two account-info refreshes of one credential after model rejections.
 const MODEL_REJECTION_REFRESH_INTERVAL: StdDuration = StdDuration::from_secs(10 * 60);
@@ -2823,6 +2835,7 @@ impl MultiTokenManager {
         let manager = Self {
             config: RwLock::new(Arc::new(config)),
             runtime_config_write: Mutex::new(()),
+            runtime_reload_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             selected_dispatch_barrier: Mutex::new(None),
             config_generation: AtomicU64::new(next_config_generation()),
@@ -3465,11 +3478,47 @@ impl MultiTokenManager {
         })
     }
 
+    /// 调用方在写锁外根据旧快照计算了更新，入锁后先确认它仍是当前版本。
+    pub(crate) fn try_update_runtime_config_at_version(
+        &self,
+        expected: Option<i64>,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.try_update_runtime_config(|config| {
+            if config.runtime_config_db_version != expected {
+                return Err(RuntimeConfigConflict.into());
+            }
+            update(config)
+        })
+    }
+
     pub(crate) fn try_update_runtime_config(
         &self,
         update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let _write = self.runtime_config_write.lock();
+        let result = {
+            let _write = self.runtime_config_write.lock();
+            self.try_update_runtime_config_locked(update)
+        };
+        if let Err(error) = &result {
+            self.reload_after_runtime_config_conflict(error);
+        }
+        result
+    }
+
+    fn reload_after_runtime_config_conflict(&self, error: &anyhow::Error) {
+        if error.downcast_ref::<RuntimeConfigConflict>().is_none() {
+            return;
+        }
+        if let Err(error) = self.reload_runtime_config_from_postgres() {
+            tracing::warn!(%error, "运行配置版本冲突后重新加载最新配置失败");
+        }
+    }
+
+    fn try_update_runtime_config_locked(
+        &self,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let previous_config = self.runtime_config();
         let mut updated = previous_config.clone();
         update(&mut updated)?;
@@ -3479,18 +3528,35 @@ impl MultiTokenManager {
             .validate()
             .map_err(anyhow::Error::msg)?;
         validate_token_refresh_admission_config(&updated)?;
+        let mode = parse_load_balancing_mode(&updated)?;
+        updated.screening_change_id = if updated.request_screening
+            != previous_config.request_screening
+            || updated.reasoning_extraction_guard != previous_config.reasoning_extraction_guard
+        {
+            Some(uuid::Uuid::new_v4().to_string())
+        } else {
+            previous_config.screening_change_id.clone()
+        };
 
-        let mut saved_version: Option<i64> = None;
+        let mut saved_version = None;
         if let Some(store) = &self.postgres_store {
+            let expected_version = previous_config.runtime_config_db_version;
             let store = store.clone();
             let to_save = updated.clone();
-            saved_version = Some(block_on_credential_pgsql(
-                "持久化运行时配置到 PgSQL",
-                async move { store.save_runtime_config_returning_version(&to_save).await },
-            )?);
+            let result = block_on_credential_pgsql("持久化运行时配置到 PgSQL", async move {
+                store
+                    .save_runtime_config_if_version(&to_save, expected_version)
+                    .await
+            })?;
+            let Some(version) = result else {
+                return Err(anyhow::Error::new(RuntimeConfigConflict));
+            };
+            updated.runtime_config_db_version = Some(version);
+            saved_version = Some(version);
         }
 
         self.install_runtime_config(updated);
+        *self.load_balancing_mode.lock() = mode;
         let config = self.runtime_config_snapshot();
         self.reset_active_warmup_after_runtime_capacity_change(
             &previous_config,
@@ -3509,7 +3575,12 @@ impl MultiTokenManager {
         Ok(())
     }
 
-    /// 从 PgSQL 重新加载运行配置。用于 Redis pub/sub 通知或定时兜底检查。
+    /// 重载完成后同步其他实例状态，回调不得重新写入配置。
+    pub(crate) fn set_runtime_reload_observer(&self, observer: RuntimeReloadObserver) {
+        let _ = self.runtime_reload_observer.set(observer);
+    }
+
+    /// Redis 通知、定时检查及并发写入冲突统一从 PgSQL 重载。
     pub fn reload_runtime_config_from_postgres(&self) -> anyhow::Result<bool> {
         let _write = self.runtime_config_write.lock();
         let Some(store) = &self.postgres_store else {
@@ -3525,6 +3596,7 @@ impl MultiTokenManager {
         };
         config.set_config_path_for_runtime(None);
         validate_token_refresh_admission_config(&config)?;
+        let mode = parse_load_balancing_mode(&config)?;
         let previous_config = self.runtime_config();
         self.install_runtime_config(config.clone());
         self.reset_active_warmup_after_runtime_capacity_change(
@@ -3536,21 +3608,14 @@ impl MultiTokenManager {
             .update_limit(config.auxiliary_upstream_max_concurrent_requests);
         self.auxiliary_runtime
             .update_token_refresh_limits(config.token_refresh_max_rpm, config.token_refresh_burst);
-        *self.load_balancing_mode.lock() = parse_load_balancing_mode(&config)?;
+        *self.load_balancing_mode.lock() = mode;
         self.update_credential_rpm_from_config();
         self.invalidate_model_capability_cohorts();
         self.notify_dispatch_state_changed();
+        if let Some(observer) = self.runtime_reload_observer.get() {
+            observer(&previous_config, &config);
+        }
         Ok(true)
-    }
-
-    pub fn update_load_balancing_mode_in_config(&self, mode: &str) {
-        // Copy, edit and swap under the write lock so a concurrent config update is not lost.
-        let mut current = self.config.write();
-        let mut updated = Config::clone(&current);
-        updated.load_balancing_mode = mode.to_string();
-        *current = Arc::new(updated);
-        self.config_generation
-            .store(next_config_generation(), Ordering::Release);
     }
 
     /// 获取凭据总数
@@ -17472,41 +17537,27 @@ impl MultiTokenManager {
         self.load_balancing_mode.lock().as_str().to_string()
     }
 
-    fn persist_load_balancing_mode(&self, mode: &str) -> anyhow::Result<()> {
-        let mut config = self.runtime_config();
-        config.load_balancing_mode = mode.to_string();
-        config.set_config_path_for_runtime(None);
-        let mut saved_version: Option<i64> = None;
-        if let Some(store) = &self.postgres_store {
-            let store = store.clone();
-            saved_version = Some(block_on_credential_pgsql(
-                "持久化负载均衡模式到 PgSQL",
-                async move { store.save_runtime_config_returning_version(&config).await },
-            )?);
-        }
-        self.publish_runtime_config_changed(saved_version, "load_balancing_mode_updated");
-        Ok(())
-    }
-
     /// 设置负载均衡模式（Admin API）
     pub fn set_load_balancing_mode(&self, mode: String) -> anyhow::Result<()> {
         let parsed = mode
             .parse::<LoadBalancingMode>()
             .map_err(anyhow::Error::msg)?;
 
+        let _write = self.runtime_config_write.lock();
         let previous_mode = *self.load_balancing_mode.lock();
         if previous_mode == parsed {
             return Ok(());
         }
 
-        *self.load_balancing_mode.lock() = parsed;
-
-        if let Err(err) = self.persist_load_balancing_mode(&mode) {
-            *self.load_balancing_mode.lock() = previous_mode;
-            return Err(err);
+        let config_mode = mode.clone();
+        if let Err(error) = self.try_update_runtime_config_locked(|config| {
+            config.load_balancing_mode = config_mode;
+            Ok(())
+        }) {
+            drop(_write);
+            self.reload_after_runtime_config_conflict(&error);
+            return Err(error);
         }
-        self.update_load_balancing_mode_in_config(&mode);
-        self.notify_dispatch_state_changed();
 
         tracing::info!("负载均衡模式已设置为: {}", mode);
         Ok(())
