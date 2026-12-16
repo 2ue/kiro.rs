@@ -26551,14 +26551,23 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                     let body = String::from_utf8_lossy(&bytes);
                     let label =
                         format!("local_source={local_source} stream={stream} target={target}");
-                    assert_eq!(external.state.hits(), 1, "{label}: {body}");
-                    assert_eq!(local.hits(), 1, "{label}: {body}");
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        external.state.hits(),
+                        1,
+                        "{label}: status={status} local_hits={} body={body} record={record:?}",
+                        local.hits()
+                    );
+                    assert_eq!(
+                        local.hits(),
+                        1,
+                        "{label}: status={status} body={body} record={record:?}"
+                    );
                     assert!(
                         !body.contains("private_source_risk")
                             && !body.contains("private_target_technical"),
                         "{label}: {body}"
                     );
-                    let record = usage_record_for_request(&recorder, &id);
                     assert!(
                         record
                             .error_metadata
