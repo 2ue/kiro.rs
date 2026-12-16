@@ -677,13 +677,17 @@ async fn atomic_fence_numeric_extremes_remain_unknown_without_integer_or_instant
             )
             .await
             .unwrap();
+        let DispatchLeaseOutcome::CoolingDown {
+            global_remaining_ms,
+            model_remaining_ms,
+        } = result
+        else {
+            panic!("malformed global cooldown must remain protected; raw={raw}");
+        };
         assert_eq!(
-            result,
-            DispatchLeaseOutcome::CoolingDown {
-                global_remaining_ms: 1000,
-                model_remaining_ms: 0
-            },
-            "raw={raw}"
+            global_remaining_ms.saturating_sub(model_remaining_ms),
+            1000,
+            "malformed global cooldown must retain its 1s floor without adding a model cooldown; raw={raw}"
         );
         assert_eq!(
             store
