@@ -4,10 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Recover the failed manifest of a stable release (vMAJOR.MINOR.PATCH)'
+        required: true
+        type: string
 
 concurrency:
-  group: docker-publish-${{ github.ref_name }}
-  cancel-in-progress: true
+  group: docker-publish-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read
@@ -141,6 +147,11 @@ jobs:
 
   manifest:
     needs: [quality, build]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'push' && needs.quality.result == 'success' && needs.build.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      )
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -148,11 +159,53 @@ jobs:
       packages: write
 
     steps:
-      - name: Verify successful full Quality Gate
-        if: ${{ vars.ALLOW_RELEASE_WITHOUT_FULL_QUALITY != 'true' }}
+      - name: Verify failed release and locate its digests
+        id: recovery
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/github-script@v7
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         with:
           script: |
+            const tag = process.env.RELEASE_TAG;
+            if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+              throw new Error("Recovery requires a stable release tag.");
+            }
+            const { data: { sha } } = await github.rest.repos.getCommit({
+              ...context.repo, ref: `refs/tags/${tag}`,
+            });
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: "docker-build.yaml", event: "push",
+              branch: tag, head_sha: sha, per_page: 1,
+            });
+            const run = data.workflow_runs[0];
+            if (run?.conclusion !== "failure" || run.head_branch !== tag || run.head_sha !== sha ||
+                run.head_repository?.id !== context.payload.repository.id) {
+              throw new Error("No matching failed tag publish run.");
+            }
+            const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+              ...context.repo, run_id: run.id, filter: "latest", per_page: 100,
+            });
+            const passed = (job, step) => job.head_sha === sha && job.conclusion === "success" &&
+              job.steps.some(s => s.name === step && s.conclusion === "success");
+            const built = arch => jobs.some(job => job.name.startsWith(`build (linux/${arch},`) && passed(job, "Upload digest"));
+            if (!jobs.some(job => job.name.startsWith("quality / ") && passed(job, "Validate release tag")) ||
+                !built("amd64") || !built("arm64") ||
+                !jobs.some(job => job.name === "manifest" && job.conclusion === "failure")) {
+              throw new Error("Expected a failed manifest with successful release checks and both builds.");
+            }
+            core.info(`Recovering ${tag} at ${sha} from run ${run.id}.`);
+            core.setOutput("sha", sha);
+            core.setOutput("run_id", run.id);
+
+      - name: Verify successful full Quality Gate
+        if: ${{ github.event_name == 'workflow_dispatch' || vars.ALLOW_RELEASE_WITHOUT_FULL_QUALITY != 'true' }}
+        uses: actions/github-script@v7
+        env:
+          RELEASE_SHA: ${{ steps.recovery.outputs.sha || github.sha }}
+        with:
+          script: |
+            const releaseSha = process.env.RELEASE_SHA;
             // The full Quality Gate on main takes much longer than the image builds, so wait for
             // the push run of this commit to finish instead of failing while it is still running.
             const listRuns = async () => {
@@ -160,10 +213,10 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 workflow_id: "build.yaml",
-                head_sha: context.sha,
+                head_sha: releaseSha,
                 per_page: 100,
               });
-              return data.workflow_runs.filter((run) => run.head_sha === context.sha);
+              return data.workflow_runs.filter((run) => run.head_sha === releaseSha);
             };
             const isSnapshot = /^refs\/tags\/v\d+\.\d+\.\d+-[0-9a-f]{7,40}$/.test(context.ref);
             const deadline = Date.now() + 80 * 60 * 1000;
@@ -186,12 +239,12 @@ jobs:
                 core.warning("A successful workflow_dispatch run exists for this commit. Manually confirm it used profile=full before enabling the release escape hatch.");
               }
               core.setFailed(
-                `No successful full Quality Gate push run was found for ${context.sha}. Please wait for the Quality Gate run on main for this commit to finish and pass, or manually dispatch the full profile and confirm it completed successfully.`,
+                `No successful full Quality Gate push run was found for ${releaseSha}. Please wait for the Quality Gate run on main for this commit to finish and pass, or manually dispatch the full profile and confirm it completed successfully.`,
               );
             }
 
       - name: Warn that the full Quality Gate check is bypassed
-        if: ${{ vars.ALLOW_RELEASE_WITHOUT_FULL_QUALITY == 'true' }}
+        if: ${{ github.event_name == 'push' && vars.ALLOW_RELEASE_WITHOUT_FULL_QUALITY == 'true' }}
         run: echo "::warning::Release is proceeding without a successful full Quality Gate run because ALLOW_RELEASE_WITHOUT_FULL_QUALITY=true."
 
       - name: Checkout tags
@@ -202,8 +255,14 @@ jobs:
       - name: Determine version
         id: version
         shell: bash
+        env:
+          VERSION: ${{ inputs.release_tag || github.ref_name }}
+          RECOVERY_SHA: ${{ steps.recovery.outputs.sha }}
         run: |
-          VERSION="${GITHUB_REF_NAME}"
+          if [[ -n "$RECOVERY_SHA" && "$(git rev-parse --verify "refs/tags/${VERSION}^{commit}")" != "$RECOVERY_SHA" ]]; then
+            echo "::error::Release tag changed during recovery."
+            exit 1
+          fi
           VERSION_WITHOUT_V="${VERSION#v}"
           if [[ ! "$VERSION_WITHOUT_V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-f]{7,40})?$ ]]; then
             echo "::error::Docker publish tags must use Git tag format vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-<commit>, for example v0.0.2 or v0.0.2-1a2b3c4d."
@@ -231,13 +290,13 @@ jobs:
       - name: Download digests
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.recovery.outputs.run_id || github.run_id }}
           path: /tmp/digests
-          pattern: digests-*
-          merge-multiple: true
+          pattern: 'digests-linux-{amd64,arm64}'
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
+      # imagetools uses the registry directly. Bootstrapping a BuildKit container
+      # here would require an extra Docker Hub pull before login.
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -258,13 +317,17 @@ jobs:
           GHCR_IMAGE="${{ steps.images.outputs.ghcr_image }}"
           DOCKERHUB_IMAGE="${{ steps.images.outputs.dockerhub_image }}"
 
-          mapfile -t DIGESTS < <(find /tmp/digests -maxdepth 1 -type f -exec basename {} \; | sort)
-          if [ "${#DIGESTS[@]}" -eq 0 ]; then
-            echo "::error::No image digests were downloaded."
-            exit 1
-          fi
-          if [ "${#DIGESTS[@]}" -lt 2 ]; then
-            echo "::error::Expected both amd64 and arm64 image digests, got ${#DIGESTS[@]}."
+          DIGESTS=()
+          for arch in amd64 arm64; do
+            files=(/tmp/digests/digests-linux-"$arch"/*)
+            if [[ ${#files[@]} -ne 1 || ! -f "${files[0]}" ]]; then
+              echo "::error::Expected one digest for linux/$arch."
+              exit 1
+            fi
+            DIGESTS+=("${files[0]##*/}")
+          done
+          if [[ "${DIGESTS[0]}" == "${DIGESTS[1]}" ]]; then
+            echo "::error::Both architectures have the same digest."
             exit 1
           fi
 

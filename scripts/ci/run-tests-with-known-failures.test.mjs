@@ -172,8 +172,9 @@ test("manifest checks a successful same-SHA push and exposes the documented esca
     /permissions:\n\s+actions: read\n\s+contents: read\n\s+packages: write/,
   );
   // The manifest waits for the same-SHA push run to finish, then requires it to have succeeded.
-  assert.match(workflow, /workflow_id: "build\.yaml",\n\s+head_sha: context\.sha,/);
-  assert.match(workflow, /run\.head_sha === context\.sha/);
+  assert.match(manifestSection, /RELEASE_SHA: \$\{\{ steps\.recovery\.outputs\.sha \|\| github\.sha \}\}/);
+  assert.match(workflow, /workflow_id: "build\.yaml",\n\s+head_sha: releaseSha,/);
+  assert.match(workflow, /run\.head_sha === releaseSha/);
   assert.match(workflow, /run\.event === "push" && run\.head_branch === "main"/);
   assert.match(workflow, /pushRun\?\.conclusion === "success"/);
   assert.match(workflow, /else if \(isSnapshot && !pushRun\)/);
@@ -186,6 +187,21 @@ test("manifest checks a successful same-SHA push and exposes the documented esca
   // "is not a function"，所以在这里锁住。
   assert.match(workflow, /github\.rest\.actions\.listWorkflowRuns\(/);
   assert.doesNotMatch(workflow, /listWorkflowRunsForWorkflow/);
+});
+
+test("manifest recovery uses a verified tag run and requires both architectures", () => {
+  const workflow = readFileSync(
+    new URL("../../.github/workflows/docker-build.yaml", import.meta.url),
+    "utf8",
+  );
+  const manifest = workflow.slice(workflow.indexOf("  manifest:"));
+  assert.match(manifest, /needs\.quality\.result == 'success' && needs\.build\.result == 'success'/);
+  assert.match(manifest, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(manifest, /workflow_id: "docker-build\.yaml", event: "push"/);
+  assert.match(manifest, /run\.head_branch !== tag \|\| run\.head_sha !== sha/);
+  assert.match(manifest, /!built\("amd64"\) \|\| !built\("arm64"\)/);
+  assert.match(manifest, /run-id: \$\{\{ steps\.recovery\.outputs\.run_id \|\| github\.run_id \}\}/);
+  assert.doesNotMatch(manifest, /docker\/setup-buildx-action/);
 });
 
 test("unexpected failures become GitHub error annotations with the panic location", () => {
