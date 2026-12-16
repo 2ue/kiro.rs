@@ -1647,3 +1647,100 @@ async fn clock_v9_all_fenced_scan_delay_cannot_shift_private_absolute_recheck() 
     store.set_scheduler_state_delay_millis(0);
     assert_remote_queue_drained(&manager, &store).await;
 }
+
+#[tokio::test]
+async fn redis_grace_does_not_truncate_a_healthy_first_dispatch_cooldown() {
+    let manager = manager_with_cooldown(StdDuration::from_millis(650), 2);
+    let mut config = (**manager.config.read()).clone();
+    config.credential_dispatch_max_wait_secs = 30;
+    *manager.config.write() = Arc::new(config);
+    let started = Instant::now();
+    let protected_until = manager.entries.lock()[0].cooldown_until.unwrap();
+    let deadline = started + StdDuration::from_secs(30);
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(deadline.saturating_duration_since(Instant::now()));
+    let result = tokio::time::timeout(
+        StdDuration::from_secs(3),
+        manager.acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            None,
+            None,
+            &HashSet::new(),
+            mode,
+            DispatchAdmission::New,
+            1,
+            None,
+            None,
+            Some(deadline),
+        ),
+    )
+    .await
+    .expect("first dispatch did not wake after cooldown");
+    let mut context = result.expect("Redis grace cannot cap ordinary local cooldown");
+    assert!(Instant::now() >= protected_until);
+    assert_eq!(context.id, 1);
+    assert_eq!(manager.snapshot().queued_requests, 0);
+    context.release_in_flight();
+    assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+}
+
+#[tokio::test]
+async fn redis_grace_respects_an_earlier_absolute_cooldown_deadline() {
+    let manager = manager_with_cooldown(StdDuration::from_millis(650), 2);
+    let started = Instant::now();
+    let deadline = started + StdDuration::from_millis(80);
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(StdDuration::from_secs(1));
+    let error = manager
+        .acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            None,
+            None,
+            &HashSet::new(),
+            mode,
+            DispatchAdmission::New,
+            1,
+            None,
+            None,
+            Some(deadline),
+        )
+        .await
+        .err()
+        .expect("cooldown outlives the absolute request deadline");
+    assert_eq!(
+        error.downcast_ref::<LocalSchedulerError>().unwrap().kind(),
+        LocalSchedulerErrorKind::QueueTimeout
+    );
+    assert!(Instant::now() >= deadline);
+    let message = error.to_string();
+    assert!(message.contains("waited_ms="), "{message}");
+    let max_wait_ms = message
+        .split_once("max_wait_ms=")
+        .and_then(|(_, fields)| fields.split_once(','))
+        .and_then(|(value, _)| value.parse::<u64>().ok())
+        .expect("log the actual cooldown budget in milliseconds");
+    assert!(max_wait_ms <= 80, "{message}");
+    assert_eq!(manager.snapshot().queued_requests, 0);
+    assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+}
+
+#[tokio::test]
+async fn redis_grace_does_not_truncate_a_healthy_remote_cooldown() {
+    let Some(store) = test_redis_store().await else {
+        return;
+    };
+    let manager = redis_manager(store.clone(), 1);
+    store
+        .set_scheduler_cooldown(1, StdDuration::from_secs(1), Some("api_rate_limit".into()))
+        .await
+        .unwrap();
+    sync_isolated_remote_fixture(&manager, &store, &[1]).await;
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(StdDuration::from_secs(3));
+    let mut context = manager
+        .acquire_context_for_session_with_mode(None, None, &HashSet::new(), mode, 1)
+        .await
+        .expect("healthy coordination should wait for the Redis cooldown to expire");
+    assert_eq!(context.id, 1);
+    assert!(store.get_scheduler_cooldown(1).await.unwrap().is_none());
+    context.release_in_flight();
+    assert_remote_queue_drained(&manager, &store).await;
+}

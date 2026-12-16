@@ -7934,23 +7934,16 @@ impl MultiTokenManager {
         let mut redis_degraded_max_wait = acquire_mode
             .redis_degraded_max_wait_override()
             .or(dispatch_max_wait);
-        // A request-level remaining budget also bounds this new wait, including
-        // RedisDegradedMax (which intentionally keeps ordinary capacity semantics).
-        let cooldown_max_wait = match (
+        // Redis recovery grace does not bound a healthy first-dispatch cooldown.
+        let cooldown_max_wait = [
             dispatch_max_wait,
-            acquire_mode.redis_degraded_max_wait_override(),
-        ) {
-            (Some(global), Some(request)) => Some(global.min(request)),
-            (global, request) => global.or(request),
-        };
-        let cooldown_max_wait = match (
-            cooldown_max_wait,
+            acquire_mode.cooldown_remaining(),
             cooldown_dispatch_deadline
                 .map(|deadline| deadline.saturating_duration_since(cooldown_wait_started_at)),
-        ) {
-            (Some(configured), Some(request)) => Some(configured.min(request)),
-            (configured, request) => configured.or(request),
-        };
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let mut queue_guard: Option<DispatchQueueGuard> = None;
         // Applies only after this request actually takes the new cooldown wait.
         // Runtime config changes and repeated notifications never reset this deadline.
@@ -7960,8 +7953,8 @@ impl MultiTokenManager {
             self.dispatch_wait_exceeded(cooldown_max_wait, cooldown_wait_started_at, now)
                 .map(|(waited, max_wait)| LocalSchedulerError::new(
                     LocalSchedulerErrorKind::QueueTimeout,
-                    format!("账号调度排队等待超时（上游临时冷却，waited_secs={}, max_wait_secs={}, retry_after_secs=1）",
-                        waited.as_secs(), max_wait.as_secs()),
+                    format!("账号调度排队等待超时（上游临时冷却，waited_secs={}, max_wait_secs={}, waited_ms={}, max_wait_ms={}, retry_after_secs=1）",
+                        waited.as_secs(), max_wait.as_secs(), waited.as_millis(), max_wait.as_millis()),
                 ))
         };
 
@@ -8715,7 +8708,10 @@ impl MultiTokenManager {
                         waited_for_cooldown = true;
                         dispatch_wait_started_at = cooldown_wait_started_at;
                         dispatch_max_wait = cooldown_max_wait;
-                        redis_degraded_max_wait = cooldown_max_wait;
+                        redis_degraded_max_wait = redis_degraded_max_wait
+                            .into_iter()
+                            .chain(cooldown_max_wait)
+                            .min();
                     }
                     if queue_guard.is_none() {
                         queue_guard = self

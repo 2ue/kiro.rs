@@ -136,6 +136,11 @@ pub enum AcquireMode {
     FailFastOnCapacity,
     FailFastOnCapacityWaitForRedis(StdDuration),
     WaitForCapacityRedisDegradedMax(StdDuration),
+    /// Keep the request ceiling separate when the Redis grace is shorter.
+    WaitForCapacityWithLimits {
+        redis_degraded: StdDuration,
+        request_remaining: StdDuration,
+    },
     WaitForCapacityMax(StdDuration),
 }
 
@@ -147,19 +152,26 @@ impl AcquireMode {
             Self::FailFastOnCapacityWaitForRedis(limit) => {
                 Self::FailFastOnCapacityWaitForRedis(limit.min(remaining))
             }
-            Self::WaitForCapacityRedisDegradedMax(limit) => {
-                Self::WaitForCapacityRedisDegradedMax(limit.min(remaining))
-            }
+            Self::WaitForCapacityRedisDegradedMax(limit) => Self::WaitForCapacityWithLimits {
+                redis_degraded: limit.min(remaining),
+                request_remaining: remaining,
+            },
+            Self::WaitForCapacityWithLimits {
+                redis_degraded,
+                request_remaining,
+            } => Self::WaitForCapacityWithLimits {
+                redis_degraded: redis_degraded.min(remaining),
+                request_remaining: request_remaining.min(remaining),
+            },
             Self::FailFastOnCapacity => Self::FailFastOnCapacity,
         };
         match mode {
             Self::WaitForCapacityMax(limit)
             | Self::FailFastOnCapacityWaitForRedis(limit)
-            | Self::WaitForCapacityRedisDegradedMax(limit)
-                if limit.is_zero() =>
-            {
-                Self::FailFastOnCapacity
-            }
+            | Self::WaitForCapacityWithLimits {
+                redis_degraded: limit,
+                ..
+            } if limit.is_zero() => Self::FailFastOnCapacity,
             _ => mode,
         }
     }
@@ -189,10 +201,20 @@ impl AcquireMode {
         }
     }
 
+    pub(super) fn cooldown_remaining(self) -> Option<StdDuration> {
+        match self {
+            Self::WaitForCapacityWithLimits {
+                request_remaining, ..
+            } => Some(request_remaining),
+            _ => None,
+        }
+    }
+
     pub(super) fn redis_degraded_max_wait_override(self) -> Option<StdDuration> {
         match self {
             Self::FailFastOnCapacityWaitForRedis(duration)
             | Self::WaitForCapacityRedisDegradedMax(duration) => Some(duration),
+            Self::WaitForCapacityWithLimits { redis_degraded, .. } => Some(redis_degraded),
             _ => None,
         }
     }
@@ -229,6 +251,23 @@ mod acquire_mode_tests {
     }
 
     #[test]
+    fn redis_grace_never_becomes_the_request_limit_on_repeated_clamping() {
+        let grace = StdDuration::from_millis(250);
+        let remaining = StdDuration::from_secs(3);
+        let mode = AcquireMode::WaitForCapacityRedisDegradedMax(grace)
+            .with_remaining_wait(StdDuration::from_secs(30))
+            .with_remaining_wait(remaining)
+            .with_remaining_wait(StdDuration::from_secs(10));
+        assert_eq!(mode.max_wait_override(), None);
+        assert_eq!(mode.cooldown_remaining(), Some(remaining));
+        assert_eq!(mode.redis_degraded_max_wait_override(), Some(grace));
+        assert_eq!(
+            mode.with_remaining_wait(StdDuration::ZERO),
+            AcquireMode::FailFastOnCapacity
+        );
+    }
+
+    #[test]
     fn positive_wait_preserves_stricter_capacity_and_redis_modes() {
         let short = StdDuration::from_millis(25);
         let long = StdDuration::from_secs(5);
@@ -251,7 +290,10 @@ mod acquire_mode_tests {
             ),
             (
                 AcquireMode::WaitForCapacityRedisDegradedMax(long),
-                AcquireMode::WaitForCapacityRedisDegradedMax(short),
+                AcquireMode::WaitForCapacityWithLimits {
+                    redis_degraded: short,
+                    request_remaining: short,
+                },
             ),
         ] {
             assert_eq!(original.with_remaining_wait(short), expected);
