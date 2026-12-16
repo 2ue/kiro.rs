@@ -1511,6 +1511,30 @@ fn account_coordination_monotonic_ms() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum CapacityWaitExpiry {
+    DispatchDeadline,
+    WaitTimeout,
+}
+
+fn external_capacity_wait_remaining(
+    started: Instant,
+    configured_wait: Duration,
+    dispatch_deadline: Option<Instant>,
+    now: Instant,
+) -> Result<Duration, CapacityWaitExpiry> {
+    // The dispatch deadline is absolute. Only the configured wait runs from first contention.
+    let wait_left = configured_wait.saturating_sub(now.saturating_duration_since(started));
+    let dispatch_left = dispatch_deadline.map(|deadline| deadline.saturating_duration_since(now));
+    if dispatch_left == Some(Duration::ZERO) {
+        return Err(CapacityWaitExpiry::DispatchDeadline);
+    }
+    if wait_left.is_zero() {
+        return Err(CapacityWaitExpiry::WaitTimeout);
+    }
+    Ok(dispatch_left.map_or(wait_left, |left| left.min(wait_left)))
+}
+
 fn external_dispatch_deadline(
     route: &AccountRouteRequest,
     config: &AccountsConfig,
@@ -8669,104 +8693,8 @@ impl AccountManager {
         dispatch_deadline: Option<Instant>,
     ) -> ExternalCapacityDecision {
         let reason = context.reason;
-        let wait_for = context.wait_for;
-        if reason == PoolCapacityWaitReason::CoordinatorUnavailable {
-            if config.capacity_mode != CapacityMode::Wait {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-
-            let started = *wait_started_at.get_or_insert_with(Instant::now);
-            let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-            let max_wait = dispatch_deadline
-                .map(|deadline| {
-                    configured_wait.min(deadline.saturating_duration_since(Instant::now()))
-                })
-                .unwrap_or(configured_wait);
-            if max_wait.is_zero() || started.elapsed() >= max_wait {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-
-            // Redis itself is the account capacity coordinator, so do not
-            // try to enter the Redis-backed queue while the coordinator is
-            // unavailable. Sleep briefly within the dispatch deadline, then let
-            // the caller re-read the coordinator and select a pool if it has
-            // recovered.
-            let mut wakeup = wait_for
-                .unwrap_or_else(|| Duration::from_millis(100))
-                .min(Duration::from_secs(1));
-            let remaining = max_wait.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-            wakeup = wakeup.min(remaining);
-            if !wakeup.is_zero() {
-                let _ = timeout(wakeup, capacity_waiter.wait_for_change()).await;
-            }
-            return ExternalCapacityDecision::Retry;
-        }
-
-        if context.is_model_unavailable() || config.capacity_mode != CapacityMode::Wait {
-            let (error_type, message) = external_capacity_error(reason);
+        let coordinator_down = reason == PoolCapacityWaitReason::CoordinatorUnavailable;
+        let fail = |error_type: &str, message: &str| {
             self.record_external_failure(
                 route,
                 None,
@@ -8781,185 +8709,91 @@ impl AccountManager {
                     Some(&context),
                 ),
             );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
+            ExternalCapacityDecision::FinalError(external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 error_type,
                 message,
                 &route.error_id,
-            ));
+            ))
+        };
+        if config.capacity_mode != CapacityMode::Wait
+            || (!coordinator_down && context.is_model_unavailable())
+        {
+            let (error_type, message) = external_capacity_error(reason);
+            return fail(error_type, message);
         }
 
         let started = *wait_started_at.get_or_insert_with(Instant::now);
         let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-        let max_wait = dispatch_deadline
-            .map(|deadline| configured_wait.min(deadline.saturating_duration_since(Instant::now())))
-            .unwrap_or(configured_wait);
-        if max_wait.is_zero() {
-            let message = "Request dispatch deadline exceeded";
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "account_deadline_exceeded",
-                message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "account_deadline_exceeded",
-                message,
-                &route.error_id,
-            ));
-        }
-        if started.elapsed() >= max_wait {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "account_wait_timeout",
-                &message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "account_wait_timeout",
-                message,
-                &route.error_id,
-            ));
-        }
+        let remaining_wait = || {
+            external_capacity_wait_remaining(
+                started,
+                configured_wait,
+                dispatch_deadline,
+                Instant::now(),
+            )
+        };
+        let mut budget = remaining_wait();
 
-        if queue_guard.is_none() {
-            match self
-                .enter_account_queue(config.max_queued_requests, max_wait)
-                .await
-            {
-                Ok(Some(guard)) => *queue_guard = Some(guard),
-                Ok(None) => {
-                    let message = "Request dispatch queue is full";
-                    self.record_external_failure(
-                        route,
-                        None,
-                        attempts,
-                        "account_queue_full",
-                        message,
-                        synthetic_external_capacity_error_diagnostics(
-                            route,
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "external_dispatch",
-                            config,
-                            Some(&context),
-                        ),
-                    );
-                    return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "account_queue_full",
-                        message,
-                        &route.error_id,
-                    ));
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "占用账号 Redis 调度排队 lease 失败");
-                    let message =
-                        "Request dispatch queue unavailable: Redis coordination unavailable";
-                    self.record_external_failure(
-                        route,
-                        None,
-                        attempts,
-                        "account_queue_error",
-                        message,
-                        synthetic_external_capacity_error_diagnostics(
-                            route,
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "external_dispatch",
-                            config,
-                            Some(&context),
-                        ),
-                    );
-                    return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "account_queue_error",
-                        message,
-                        &route.error_id,
-                    ));
+        // Redis coordinates the queue itself. During an outage retry selection without admission.
+        if !coordinator_down && let Ok(remaining) = budget {
+            let queue_error = "Request dispatch queue unavailable: Redis coordination unavailable";
+            if queue_guard.is_none() {
+                match self
+                    .enter_account_queue(config.max_queued_requests, remaining)
+                    .await
+                {
+                    Ok(Some(guard)) => *queue_guard = Some(guard),
+                    Ok(None) => {
+                        return fail("account_queue_full", "Request dispatch queue is full");
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "占用账号 Redis 调度排队 lease 失败");
+                        return fail("account_queue_error", queue_error);
+                    }
                 }
             }
-        }
-        let queue_renew_error = match queue_guard.as_mut() {
-            Some(guard) => guard.renew_if_needed().await.err(),
-            None => None,
-        };
-        if let Some(err) = queue_renew_error {
-            tracing::warn!(error = %err, "续期账号 Redis 调度排队 lease 失败");
-            let message = "Request dispatch queue unavailable: Redis coordination unavailable";
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "account_queue_error",
-                message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "account_queue_error",
-                message,
-                &route.error_id,
-            ));
+            if let Some(guard) = queue_guard.as_mut()
+                && let Err(err) = guard.renew_if_needed().await
+            {
+                tracing::warn!(error = %err, "续期账号 Redis 调度排队 lease 失败");
+                return fail("account_queue_error", queue_error);
+            }
+            budget = remaining_wait();
         }
 
-        let mut wakeup = wait_for
-            .unwrap_or_else(|| Duration::from_secs(1))
-            .min(Duration::from_secs(1));
-        let remaining = max_wait.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "account_wait_timeout",
-                &message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "account_wait_timeout",
-                message,
-                &route.error_id,
-            ));
-        }
-        wakeup = wakeup.min(remaining);
+        let remaining = match budget {
+            Ok(remaining) => remaining,
+            Err(_) if coordinator_down => {
+                let (error_type, message) = external_capacity_error(reason);
+                return fail(error_type, message);
+            }
+            Err(CapacityWaitExpiry::DispatchDeadline) => {
+                return fail(
+                    "account_deadline_exceeded",
+                    "Request dispatch deadline exceeded",
+                );
+            }
+            Err(CapacityWaitExpiry::WaitTimeout) => {
+                return fail(
+                    "account_wait_timeout",
+                    &format!(
+                        "Request capacity wait timed out after {} seconds",
+                        configured_wait.as_secs()
+                    ),
+                );
+            }
+        };
+        let default_wakeup = if coordinator_down {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(1)
+        };
+        let wakeup = context
+            .wait_for
+            .unwrap_or(default_wakeup)
+            .min(Duration::from_secs(1))
+            .min(remaining);
         if !wakeup.is_zero() {
             let _ = timeout(wakeup, capacity_waiter.wait_for_change()).await;
         }

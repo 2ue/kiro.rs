@@ -5115,6 +5115,187 @@ async fn account_coordinator_failure_fails_closed_in_fail_fast_mode_without_queu
     postgres.drop_test_schema().await.unwrap();
 }
 
+#[test]
+fn capacity_wait_uses_the_smaller_remaining_budget_on_every_retry() {
+    let started = Instant::now();
+    let secs = Duration::from_secs;
+    let remaining = |limit, deadline: Option<u64>, elapsed| {
+        external_capacity_wait_remaining(
+            started,
+            secs(limit),
+            deadline.map(|offset| started + secs(offset)),
+            started + secs(elapsed),
+        )
+    };
+    assert_eq!(remaining(60, Some(30), 15), Ok(secs(15)));
+    assert_eq!(remaining(60, Some(30), 29), Ok(secs(1)));
+    assert_eq!(remaining(30, Some(60), 25), Ok(secs(5)));
+    assert_eq!(remaining(30, None, 25), Ok(secs(5)));
+    assert_eq!(remaining(u64::MAX, Some(30), 20), Ok(secs(10)));
+    assert_eq!(
+        remaining(30, Some(60), 30),
+        Err(CapacityWaitExpiry::WaitTimeout)
+    );
+    assert_eq!(
+        remaining(30, None, 31),
+        Err(CapacityWaitExpiry::WaitTimeout)
+    );
+    assert_eq!(
+        remaining(30, Some(30), 30),
+        Err(CapacityWaitExpiry::DispatchDeadline)
+    );
+    assert_eq!(
+        remaining(60, Some(30), 31),
+        Err(CapacityWaitExpiry::DispatchDeadline)
+    );
+}
+
+#[tokio::test]
+async fn capacity_wait_expiry_preserves_error_type_without_queue_admission() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let config = AccountsConfig {
+        enabled: true,
+        capacity_mode: CapacityMode::Wait,
+        max_queued_requests: 1,
+        dispatch_max_wait_secs: 30,
+        ..AccountsConfig::default()
+    };
+    let route = test_route("claude-sonnet-4-5");
+    let now = Instant::now();
+    let started = now - Duration::from_secs(30);
+    let later = now + Duration::from_secs(60);
+    for (reason, deadline, expected, retryable) in [
+        (
+            PoolCapacityWaitReason::Full,
+            now,
+            "account_deadline_exceeded",
+            false,
+        ),
+        (
+            PoolCapacityWaitReason::Cooldown,
+            later,
+            "account_wait_timeout",
+            true,
+        ),
+        (
+            PoolCapacityWaitReason::CoordinatorUnavailable,
+            now,
+            "account_coordinator_unavailable",
+            true,
+        ),
+        (
+            PoolCapacityWaitReason::CoordinatorUnavailable,
+            later,
+            "account_coordinator_unavailable",
+            true,
+        ),
+    ] {
+        let mut queue_guard = None;
+        let mut wait_started_at = Some(started);
+        let mut waiter = manager.capacity_signal.register();
+        let decision = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                PoolAvailabilitySnapshot {
+                    wait_reason: Some(reason),
+                    ..Default::default()
+                }
+                .capacity_context(),
+                &mut queue_guard,
+                &mut wait_started_at,
+                &mut waiter,
+                Some(deadline),
+            )
+            .await;
+        let ExternalCapacityDecision::FinalError(error) = decision else {
+            panic!("expected {expected} after expiry");
+        };
+        assert_eq!(error.route_error_type, expected);
+        assert_eq!(error.retryable, retryable);
+        assert!(queue_guard.is_none());
+    }
+    postgres.drop_test_schema().await.unwrap();
+}
+
+async fn assert_capacity_wait_at_half_dispatch_budget(reason: PoolCapacityWaitReason) {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let config = AccountsConfig {
+        enabled: true,
+        capacity_mode: CapacityMode::Wait,
+        max_queued_requests: 1,
+        dispatch_max_wait_secs: 30,
+        ..AccountsConfig::default()
+    };
+    let route = test_route("claude-sonnet-4-5");
+    let mut queue_guard = None;
+    let started = Instant::now() - Duration::from_secs(15);
+    let mut wait_started_at = Some(started);
+    let deadline = started + Duration::from_secs(30);
+    let coordinator_down = reason == PoolCapacityWaitReason::CoordinatorUnavailable;
+    let context = PoolAvailabilitySnapshot {
+        wait_reason: Some(reason),
+        wait_for: Some(Duration::from_millis(1)),
+        coordinator_unavailable_kind: coordinator_down
+            .then_some(PoolCoordinatorUnavailableKind::RedisError),
+        ..Default::default()
+    }
+    .capacity_context();
+    for _ in 0..2 {
+        let mut waiter = manager.capacity_signal.register();
+        let decision = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                context.clone(),
+                &mut queue_guard,
+                &mut wait_started_at,
+                &mut waiter,
+                Some(deadline),
+            )
+            .await;
+        if let ExternalCapacityDecision::FinalError(error) = decision {
+            panic!(
+                "{reason:?} expired halfway through dispatch: {}",
+                error.route_error_type
+            );
+        }
+        assert_eq!(wait_started_at, Some(started));
+        assert_eq!(queue_guard.is_none(), coordinator_down);
+        assert_eq!(
+            manager.redis.account_dispatch_queue_size().await.unwrap(),
+            u32::from(!coordinator_down)
+        );
+    }
+    drop(queue_guard);
+    timeout(Duration::from_secs(5), async {
+        while manager.redis.account_dispatch_queue_size().await.unwrap() != 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("capacity wait queue lease was not released");
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn capacity_wait_halfway_through_dispatch_keeps_one_queue_lease() {
+    assert_capacity_wait_at_half_dispatch_budget(PoolCapacityWaitReason::Full).await;
+    assert_capacity_wait_at_half_dispatch_budget(PoolCapacityWaitReason::Cooldown).await;
+}
+
+#[tokio::test]
+async fn capacity_wait_halfway_through_dispatch_retries_without_coordinator() {
+    assert_capacity_wait_at_half_dispatch_budget(PoolCapacityWaitReason::CoordinatorUnavailable)
+        .await;
+}
+
 #[tokio::test]
 async fn account_coordinator_failure_wait_mode_retries_without_queue_admission() {
     let Some((manager, postgres)) = test_account_manager().await else {
