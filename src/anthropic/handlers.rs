@@ -13890,11 +13890,11 @@ fn same_converted_payload_ignoring_runtime_ids(left: &str, right: &str) -> bool 
         return false;
     };
     for value in [&mut left_value, &mut right_value] {
-        if let Some(state) = value.get_mut("conversationState") {
-            if let Some(object) = state.as_object_mut() {
-                object.remove("conversationId");
-                object.remove("agentContinuationId");
-            }
+        if let Some(state) = value.get_mut("conversationState")
+            && let Some(object) = state.as_object_mut()
+        {
+            object.remove("conversationId");
+            object.remove("agentContinuationId");
         }
     }
     left_value == right_value
