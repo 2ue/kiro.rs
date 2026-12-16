@@ -985,6 +985,7 @@ fn log_kiro_conversion_summary(
         warning_sanitized_assistant_history_leaks = warnings.sanitized_assistant_history_leaks,
         warning_sanitized_assistant_history_leak_chars = warnings
             .sanitized_assistant_history_leak_chars,
+        warning_tool_schema_limits_adjusted = warnings.tool_schema_limits_adjusted,
         "Kiro conversion summary"
     );
 }
@@ -1842,11 +1843,7 @@ impl PayloadTooLongRetryRequest {
                 }
             };
             let unchanged = last_body.as_deref().is_some_and(|last_body| {
-                last_body == retry_body
-                    || serde_json::from_str::<serde_json::Value>(last_body)
-                        .ok()
-                        .zip(serde_json::from_str::<serde_json::Value>(retry_body).ok())
-                        .is_some_and(|(last, retry)| last == retry)
+                same_converted_payload_ignoring_runtime_ids(last_body, retry_body)
             });
             if unchanged {
                 usage_context.payload_breakdown = prior_breakdown;
@@ -8138,6 +8135,7 @@ fn is_upstream_payload_too_long_error(value: &str) -> bool {
         || lower.contains("payload is too large")
         || lower.contains("request payload is too large")
         || lower.contains("request body is too large")
+        || lower.contains("request exceeds the maximum allowed size")
         || lower.contains("content length exceeded")
         || lower.contains("content length exceeds")
         || lower.contains("input content length exceeded")
@@ -13867,6 +13865,41 @@ enum NonStreamRetryOutcome {
     Rerouted(Response),
 }
 
+fn retryable_precommit_read_error(error: &crate::http_client::HttpSendError) -> bool {
+    !matches!(
+        error,
+        crate::http_client::HttpSendError::ResponseBodyTooLarge { .. }
+    )
+}
+
+fn retryable_precommit_timeout(kind: UpstreamTimeoutKind, budget: &InferenceAttemptBudget) -> bool {
+    if budget
+        .remaining_first_output_timeout()
+        .is_some_and(|remaining| remaining.is_zero())
+    {
+        return false;
+    }
+    kind == UpstreamTimeoutKind::Idle
+}
+
+fn same_converted_payload_ignoring_runtime_ids(left: &str, right: &str) -> bool {
+    let Ok(mut left_value) = serde_json::from_str::<Value>(left) else {
+        return left == right;
+    };
+    let Ok(mut right_value) = serde_json::from_str::<Value>(right) else {
+        return false;
+    };
+    for value in [&mut left_value, &mut right_value] {
+        if let Some(state) = value.get_mut("conversationState") {
+            if let Some(object) = state.as_object_mut() {
+                object.remove("conversationId");
+                object.remove("agentContinuationId");
+            }
+        }
+    }
+    left_value == right_value
+}
+
 struct NonStreamEmptyTurnRetry<'a> {
     provider: &'a Arc<KiroProvider>,
     request_body: &'a str,
@@ -13878,6 +13911,7 @@ struct NonStreamEmptyTurnRetry<'a> {
     stream_retry_config: &'a LocalStreamRetryConfig,
     attempt: u32,
     usage_context: &'a RequestUsageContext,
+    credential_attempts: &'a mut Vec<KiroCredentialAttempt>,
 }
 
 /// 非流式零帧或空响应体：在首输出前重试次数内排除该账号并换号重发原请求。
@@ -13990,6 +14024,67 @@ async fn retry_non_stream_empty_turn(
             );
             let mut attempts = completion.attempts().to_vec();
             attempts.extend(KiroProvider::diagnostic_attempts_from_error(&error));
+            *retry.credential_attempts =
+                merge_credential_attempts(retry.credential_attempts.clone(), attempts.clone());
+            forced_target_routing::retry(retry.usage_context, attempts)
+                .await
+                .map(NonStreamRetryOutcome::Rerouted)
+        }
+    }
+}
+
+async fn retry_non_stream_precommit_failure(
+    retry: NonStreamEmptyTurnRetry<'_>,
+    completion: &crate::kiro::provider::KiroApiCompletion,
+    reason: StreamRetryReason,
+    detail: &str,
+) -> Option<NonStreamRetryOutcome> {
+    let config = retry.stream_retry_config;
+    if !config.can_retry(reason, detail, retry.attempt)
+        || retry
+            .usage_context
+            .latency
+            .inference_attempt_budget
+            .dispatch_remaining()
+            .is_some_and(|remaining| remaining.is_zero())
+    {
+        return None;
+    }
+    let budget = retry.usage_context.latency.inference_attempt_budget.clone();
+    let rule = config.rule_for(reason, detail);
+    if rule.force_different_credential {
+        budget.exclude_empty_turn_credential(completion.credential_id());
+    }
+    completion.report_upstream_body_status_failure(detail.to_string());
+    wait_before_empty_turn_retry(retry.provider, retry.attempt.max(1), &budget).await;
+    let before = budget.snapshot().consumed;
+    let body = retry_body_with_fresh_identity(retry.request_body);
+    let result = call_api_maybe_fail_fast(
+        retry.provider,
+        &body,
+        Some(retry.kiro_request),
+        Some(retry.request_id),
+        retry.external_fallback,
+        retry.capacity_weight_units,
+        Some(retry.model),
+        budget.clone(),
+    )
+    .await;
+    let sends = budget.snapshot().consumed.saturating_sub(before);
+    if sends > 0 {
+        retry.usage_context.mark_stream_retry_sends(sends, reason);
+    } else if result.is_err() {
+        retry
+            .usage_context
+            .mark_stream_retry_dispatch_failure(reason);
+    }
+    match result {
+        Ok(response) => Some(NonStreamRetryOutcome::Upstream(Box::new(response))),
+        Err(error) => {
+            let mut attempts = completion.attempts().to_vec();
+            attempts.extend(KiroProvider::diagnostic_attempts_from_error(&error));
+            *retry.credential_attempts =
+                merge_credential_attempts(retry.credential_attempts.clone(), attempts.clone());
             forced_target_routing::retry(retry.usage_context, attempts)
                 .await
                 .map(NonStreamRetryOutcome::Rerouted)
@@ -14362,6 +14457,12 @@ async fn retry_stream_before_downstream_commit_inner(
                 reason = reason.as_str(),
                 error = %retry_detail,
                 "本地 Kiro 流式首输出前重试失败"
+            );
+            // A failed redispatch can still have sent requests. No new usage guard
+            // will be built for them on this terminal path.
+            state.usage_guard.usage_context.credential_attempts = merge_credential_attempts(
+                state.prior_attempts.clone(),
+                KiroProvider::diagnostic_attempts_from_error(&err),
             );
             if let Some(config) = state.empty_response_config.as_mut()
                 && let Some(scenario) = empty_response_scenario(reason, &detail)
@@ -15163,7 +15264,7 @@ fn create_sse_stream(
                             // EventStream frame and then close the stream. That path does
                             // not produce a decoder/read/protocol error, so handle it here
                             // while replay is still safe (nothing reached the downstream).
-                            if !state.downstream_committed {
+                            if !state.downstream_committed && !state.ctx.upstream_model_access_restricted() {
                                 if let Some((error_type, detail)) =
                                     state.ctx.stream_error_detail()
                                 {
@@ -15190,7 +15291,10 @@ fn create_sse_stream(
                                 }
                             }
 
-                            if !state.ctx.has_delivered_answer() && !state.ctx.has_emitted_content() && state.ctx.upstream_content_filter_refusal().is_some() {
+                            if !state.ctx.has_delivered_answer()
+                                && !state.ctx.has_model_content_block()
+                                && state.ctx.upstream_content_filter_refusal().is_some()
+                            {
                                 let scenario = if state.ctx.upstream_model_access_restricted() { EmptyResponseScenario::ModelAccessRestricted } else { EmptyResponseScenario::ContentRefusal };
                                 let config = &state.empty_response_config;
                                 let action = config.as_ref().map(|config| {
@@ -16335,7 +16439,7 @@ async fn handle_non_stream_request(
             retry_attempt_prefix.clone(),
             api_response.attempts().to_vec(),
         );
-        let credential_usage = prepare_credential_usage_context(
+        let mut credential_usage = prepare_credential_usage_context(
             usage_context.clone(),
             &provider,
             api_response.credential_id(),
@@ -16396,6 +16500,40 @@ async fn handle_non_stream_request(
             Err(NonStreamBodyError::FirstOutputTimeout { .. }) => Bytes::new(),
             Err(NonStreamBodyError::TimedOut(kind)) => {
                 let detail = kind.code().to_string();
+                let retry_budget = &credential_usage.request.latency.inference_attempt_budget;
+                if retryable_precommit_timeout(kind, retry_budget)
+                    && let Some(response) = retry_non_stream_precommit_failure(
+                        NonStreamEmptyTurnRetry {
+                            provider: &provider,
+                            request_body,
+                            kiro_request,
+                            request_id: &request_id,
+                            external_fallback: external_fallback.as_ref(),
+                            capacity_weight_units,
+                            model,
+                            stream_retry_config: &stream_retry_config,
+                            attempt: non_stream_status_retry_attempt,
+                            usage_context: &usage_context,
+                            credential_attempts: &mut credential_usage.credential_attempts,
+                        },
+                        &completion,
+                        StreamRetryReason::IdleTimeout,
+                        &detail,
+                    )
+                    .await
+                {
+                    retry_attempt_prefix = merge_credential_attempts(
+                        retry_attempt_prefix,
+                        completion.attempts().to_vec(),
+                    );
+                    api_response = match response {
+                        NonStreamRetryOutcome::Upstream(response) => *response,
+                        NonStreamRetryOutcome::Rerouted(response) => return response,
+                    };
+                    non_stream_status_retry_attempt =
+                        non_stream_status_retry_attempt.saturating_add(1);
+                    continue;
+                }
                 completion.report_upstream_body_status_failure(detail.clone());
                 credential_usage.request.mark_stream_terminal(match kind {
                     UpstreamTimeoutKind::FirstOutput => StreamTerminalReason::FirstOutputTimeout,
@@ -16416,16 +16554,13 @@ async fn handle_non_stream_request(
             Err(NonStreamBodyError::Http(e)) => {
                 tracing::error!("读取响应体失败: {}", e);
                 let detail = format!("upstream stream read error: {e}");
-                let recoverable_read_error = !matches!(
-                    &e,
-                    crate::http_client::HttpSendError::ResponseBodyTooLarge { .. }
-                );
+                let recoverable_read_error = retryable_precommit_read_error(&e);
                 if recoverable_read_error
-                    && stream_retry_config.empty_response_policy.enabled
-                    && stream_retry_config
-                        .empty_response_policy
-                        .scenarios
-                        .contains_key(&EmptyResponseScenario::ReadError)
+                    && stream_retry_config.can_retry(
+                        StreamRetryReason::ReadError,
+                        &detail,
+                        non_stream_status_retry_attempt,
+                    )
                     && let Some(response) = retry_non_stream_empty_turn(
                         NonStreamEmptyTurnRetry {
                             provider: &provider,
@@ -16438,6 +16573,7 @@ async fn handle_non_stream_request(
                             stream_retry_config: &stream_retry_config,
                             attempt: non_stream_status_retry_attempt,
                             usage_context: &usage_context,
+                            credential_attempts: &mut credential_usage.credential_attempts,
                         },
                         &completion,
                         &detail,
@@ -16573,6 +16709,7 @@ async fn handle_non_stream_request(
                                 stream_retry_config: &stream_retry_config,
                                 attempt: non_stream_status_retry_attempt,
                                 usage_context: &usage_context,
+                                credential_attempts: &mut credential_usage.credential_attempts,
                             },
                             &completion,
                             &error.internal_detail,
@@ -16653,6 +16790,7 @@ async fn handle_non_stream_request(
                                 stream_retry_config: &stream_retry_config,
                                 attempt: non_stream_status_retry_attempt,
                                 usage_context: &usage_context,
+                                credential_attempts: &mut credential_usage.credential_attempts,
                             },
                             &completion,
                             &detail,
@@ -17161,6 +17299,7 @@ async fn handle_non_stream_request(
                     stream_retry_config: &stream_retry_config,
                     attempt: non_stream_status_retry_attempt,
                     usage_context: &usage_context,
+                    credential_attempts: &mut credential_usage.credential_attempts,
                 },
                 &completion,
                 detail,
@@ -17202,6 +17341,7 @@ async fn handle_non_stream_request(
                     stream_retry_config: &stream_retry_config,
                     attempt: non_stream_status_retry_attempt,
                     usage_context: &usage_context,
+                    credential_attempts: &mut credential_usage.credential_attempts,
                 },
                 &completion,
                 detail,
@@ -17994,6 +18134,7 @@ async fn handle_non_stream_request(
                         stream_retry_config: &stream_retry_config,
                         attempt: non_stream_status_retry_attempt,
                         usage_context: &usage_context,
+                        credential_attempts: &mut credential_usage.credential_attempts,
                     },
                     &completion,
                     FILTERED_TOOL_OUTPUT_DETAIL,

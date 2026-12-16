@@ -233,6 +233,8 @@ pub struct ProxyWarnings {
     pub sanitized_assistant_history_leaks: u32,
     /// 已从 assistant 历史正文中移除的内部工具 transcript 字符数
     pub sanitized_assistant_history_leak_chars: u32,
+    /// 工具 Schema 中超过上游限制的 maxItems/maxLength 已被兼容性封顶。
+    pub tool_schema_limits_adjusted: u32,
 }
 
 impl ProxyWarnings {
@@ -288,6 +290,12 @@ impl ProxyWarnings {
             parts.push(format!(
                 "sanitized-assistant-history-leak-chars={}",
                 self.sanitized_assistant_history_leak_chars
+            ));
+        }
+        if self.tool_schema_limits_adjusted > 0 {
+            parts.push(format!(
+                "tool-schema-limit-adjusted={}",
+                self.tool_schema_limits_adjusted
             ));
         }
         if parts.is_empty() {
@@ -508,6 +516,9 @@ fn convert_request_with_model_id(
         &mut tool_name_map,
         options.clone(),
     )?;
+    warnings.tool_schema_limits_adjusted = warnings
+        .tool_schema_limits_adjusted
+        .saturating_add(converted_tools.schema_limits_adjusted);
     if converted_tools.chunked_suffix_applied {
         applied_injections.push(InjectionId::ChunkedWriteToolSuffix);
     }
@@ -1585,6 +1596,59 @@ mod tests {
             normalized["properties"]["mode"]["properties"]["nested"]
                 .get("additionalProperties")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn tool_schema_limit_warning_header_reports_compatibility_clamps() {
+        let warnings = ProxyWarnings {
+            tool_schema_limits_adjusted: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            warnings.encode_header().as_deref(),
+            Some("tool-schema-limit-adjusted=3")
+        );
+    }
+
+    #[test]
+    fn normalize_json_schema_caps_provider_string_and_array_limits_recursively() {
+        let schema = serde_json::json!({
+            "type":"object",
+            "properties":{
+                "items":{
+                    "type":"array",
+                    "maxItems":10001,
+                    "items":{
+                        "type":"object",
+                        "properties":{
+                            "text":{"type":"string","maxLength":4194305},
+                            "within_limits":{"type":"array","maxItems":9999},
+                            "provider_incompatible":{"type":"array","minItems":10001,"maxItems":10002}
+                        }
+                    }
+                }
+            }
+        });
+
+        let (normalized, adjusted_limits) = schema::normalize_json_schema_with_report(schema);
+        assert_eq!(adjusted_limits, 2);
+        assert_eq!(normalized["properties"]["items"]["maxItems"], 10000);
+        assert_eq!(
+            normalized["properties"]["items"]["items"]["properties"]["text"]["maxLength"],
+            4_194_304
+        );
+        assert_eq!(
+            normalized["properties"]["items"]["items"]["properties"]["within_limits"]["maxItems"],
+            9999
+        );
+        assert_eq!(
+            normalized["properties"]["items"]["items"]["properties"]["provider_incompatible"]["minItems"],
+            10001
+        );
+        assert_eq!(
+            normalized["properties"]["items"]["items"]["properties"]["provider_incompatible"]["maxItems"],
+            10002
         );
     }
 

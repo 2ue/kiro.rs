@@ -1921,6 +1921,7 @@ pub struct StreamContext {
     /// 官方在思考开启、显示被隐藏时仍会下发带签名的 thinking 块；缺了它，检查方会把
     /// 响应当成"不是这个模型产出的"。
     proactive_thinking_block: bool,
+    initial_placeholder_blocks: i32,
     /// 是否把可见文本里的 `antml:` 命名空间前缀去掉。
     ///
     /// 官方网关在输出时会拦截 `antml:` 前缀，能原样吐出反而证明不是官方通道。
@@ -2217,6 +2218,7 @@ impl StreamContext {
             official_thinking_timeline: false,
             stream_start_usage_estimate: false,
             proactive_thinking_block: false,
+            initial_placeholder_blocks: 0,
             strip_antml_namespace: false,
             thinking_buffer: String::new(),
             xml_thinking_content: String::new(),
@@ -2645,6 +2647,11 @@ impl StreamContext {
     /// Whether this stream has produced any downstream content block yet.
     pub fn has_emitted_content(&self) -> bool {
         self.state_manager.has_started_content_block()
+    }
+
+    /// A buffered synthetic thinking block reserves an index before the model responds.
+    pub(crate) fn has_model_content_block(&self) -> bool {
+        self.state_manager.next_block_index > self.initial_placeholder_blocks
     }
 
     pub fn saw_upstream_assistant_response(&self) -> bool {
@@ -3166,6 +3173,7 @@ impl StreamContext {
         }
         if self.proactive_thinking_block {
             events.extend(self.emit_proactive_thinking_block());
+            self.initial_placeholder_blocks += 1;
         }
 
         // 不在这里预开文本块：文本块在 emit_text_delta_raw 收到首段真实文本时才创建。
@@ -3254,7 +3262,7 @@ impl StreamContext {
         if self.initial_tool_input.is_none() {
             if self.initial_tool_input_released
                 || !self.response_tool_policy.buffers_initial_tool_input()
-                || self.has_emitted_content()
+                || self.has_model_content_block()
                 || self.saw_upstream_assistant_content
                 || self.saw_upstream_reasoning_content
                 || !self.tool_input_buffers.is_empty()

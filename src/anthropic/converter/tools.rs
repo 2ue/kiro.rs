@@ -10,7 +10,7 @@ use crate::anthropic::types::{MessagesRequest, Tool as AnthropicTool};
 use crate::kiro::model::requests::conversation::Message;
 use crate::kiro::model::requests::tool::{InputSchema, Tool, ToolSpecification};
 
-use super::schema::normalize_json_schema;
+use super::schema::{normalize_json_schema, normalize_json_schema_with_report};
 use super::{ConversionError, ConverterOptions};
 use crate::model::config::InjectionId;
 use crate::model::prompt_injection::TextKey;
@@ -452,16 +452,21 @@ fn input_schema_from_json(
     mapped_tool_name: &str,
     mapper: &SchemaKeyMapper,
     options: ConverterOptions,
-) -> Result<(InputSchema, HashMap<String, String>), ConversionError> {
-    let mut schema = if options.conversion.tool_schema_normalization.is_enabled() {
-        normalize_json_schema(schema)
-    } else {
-        schema
-    };
+) -> Result<(InputSchema, HashMap<String, String>, u32), ConversionError> {
+    let (mut schema, schema_limits_adjusted) =
+        if options.conversion.tool_schema_normalization.is_enabled() {
+            normalize_json_schema_with_report(schema)
+        } else {
+            (schema, 0)
+        };
     let schema_key_mapping = mapper
         .apply_to_schema(mapped_tool_name, &mut schema)
         .map_err(|err| ConversionError::UnsupportedContent(err.to_string()))?;
-    Ok((InputSchema::from_json(schema), schema_key_mapping))
+    Ok((
+        InputSchema::from_json(schema),
+        schema_key_mapping,
+        schema_limits_adjusted,
+    ))
 }
 
 fn normalize_tool_description(tool_name: &str, description: &str) -> String {
@@ -697,6 +702,7 @@ pub(super) struct ConvertedTools {
     pub(super) tool_schema_key_map: ToolSchemaKeyMap,
     /// Write/Edit 描述后缀至少加到了一个工具上。
     pub(super) chunked_suffix_applied: bool,
+    pub(super) schema_limits_adjusted: u32,
     /// 由 toolset 条目（如 `computer_toolset_20260801`）展开出的成员工具：客户端侧工具名 → toolset 名。
     pub(super) toolset_members: HashMap<String, String>,
 }
@@ -794,6 +800,7 @@ pub(super) fn convert_tools(
     let mut chunked_suffix_applied = false;
     let mut cache_point_insert_after = Vec::new();
     let mut tool_schema_key_map = ToolSchemaKeyMap::default();
+    let mut schema_limits_adjusted = 0u32;
     let schema_key_mapper = match SchemaKeyMapper::new(
         options.conversion.tool_schema_key_mapping,
         options.conversion.tool_schema_key_validation_regex.clone(),
@@ -858,8 +865,9 @@ pub(super) fn convert_tools(
             .as_ref()
             .map(|(schema, _)| schema.clone())
             .unwrap_or_else(|| serde_json::json!(t.input_schema));
-        let (input_schema, schema_key_mapping) =
+        let (input_schema, schema_key_mapping, adjusted_limits) =
             input_schema_from_json(schema, &mapped_name, &schema_key_mapper, options.clone())?;
+        schema_limits_adjusted = schema_limits_adjusted.saturating_add(adjusted_limits);
         if !schema_key_mapping.is_empty() {
             tool_schema_key_map.insert_tool_mapping(mapped_name.clone(), schema_key_mapping);
         }
@@ -886,6 +894,7 @@ pub(super) fn convert_tools(
         tool_cache_point_insert_after: cache_point_insert_after,
         tool_schema_key_map,
         chunked_suffix_applied,
+        schema_limits_adjusted,
         toolset_members,
     })
 }
