@@ -14,6 +14,24 @@ use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ScreeningSettingsUpdate {
+    pub screening_revision: String,
+    pub request_screening: crate::model::request_screening::RequestScreeningUpdate,
+    pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
+}
+
+pub(super) async fn update_settings(
+    State(state): State<AdminState>,
+    Json(update): Json<ScreeningSettingsUpdate>,
+) -> Response {
+    match state.service.update_screening_settings(update) {
+        Ok(config) => Json(config).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ListQuery {
     limit: Option<u32>,

@@ -101,7 +101,7 @@ struct Facts {
     error: Option<String>,
     hold: Option<String>,
     third_party: Option<Value>,
-    moderation_elapsed: std::time::Duration,
+    moderation_window: Option<std::ops::Range<std::time::Instant>>,
 }
 
 fn blocking_hit(hit: &request_screening::ScreeningHit) -> bool {
@@ -368,10 +368,18 @@ impl RequestPoolScreening {
         state.pending = Some(control.clone());
         control
     }
-    pub(crate) fn moderation_elapsed(&self) -> std::time::Duration {
+    pub(crate) fn moderation_elapsed_since(
+        &self,
+        started_at: std::time::Instant,
+    ) -> std::time::Duration {
         self.facts
             .get()
-            .map(|facts| facts.moderation_elapsed)
+            .and_then(|facts| facts.moderation_window.as_ref())
+            .map(|window| {
+                window
+                    .end
+                    .saturating_duration_since(window.start.max(started_at))
+            })
             .unwrap_or_default()
     }
 
@@ -423,7 +431,7 @@ impl RequestPoolScreening {
                 protection.map(Arc::as_ref),
             )
             .await;
-            facts.moderation_elapsed = started.elapsed();
+            facts.moderation_window = Some(started..std::time::Instant::now());
             facts.error = result.error;
             facts.third_party = result.trace;
         }
@@ -1055,13 +1063,21 @@ mod tests {
         for _ in 0..2 {
             budget.gate_pool(PoolSide::Local).await.unwrap();
             assert!(p.pending().is_none());
-            assert!(!p.moderation_elapsed().is_zero());
-            assert_eq!(
-                budget.dispatch_deadline(),
-                Some(dispatch + p.moderation_elapsed())
-            );
+            let elapsed = p.moderation_elapsed_since(budget.started_at());
+            assert!(!elapsed.is_zero());
+            assert_eq!(budget.dispatch_deadline(), Some(dispatch + elapsed));
             assert_eq!(budget.first_output_deadline(), first_output);
         }
+        // Summary calls reuse the decision after moderation has finished.
+        let summary = super::super::inference_attempt_budget::InferenceAttemptBudget::new(2);
+        summary.set_pool_screening(p.clone());
+        let wait = std::time::Duration::from_secs(30);
+        summary.set_dispatch_deadline_after(wait);
+        summary.gate_pool(PoolSide::Local).await.unwrap();
+        assert_eq!(
+            summary.dispatch_deadline(),
+            Some(summary.started_at() + wait)
+        );
         assert_eq!(calls.load(Ordering::Relaxed), 5);
         let items = crate::storage::screening::list(store.pool(), 50, None)
             .await

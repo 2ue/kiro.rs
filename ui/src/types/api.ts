@@ -2908,6 +2908,7 @@ export interface RuntimeConfig {
   forceHideThinking: boolean
   reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
   requestScreening: RequestScreeningConfig
+  screeningRevision?: string
   thinkingPolicy: ThinkingPolicyConfig
   exposeProxyWarnings: boolean
   auditLogRetentionEnabled: boolean

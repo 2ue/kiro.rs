@@ -361,6 +361,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
             get(get_runtime_config).put(update_runtime_config),
         )
         .route(
+            "/config/request-screening",
+            patch(super::screening_handlers::update_settings),
+        )
+        .route(
             "/config/request-screening/preview",
             post(preview_request_screening),
         )

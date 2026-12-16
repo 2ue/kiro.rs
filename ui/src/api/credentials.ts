@@ -472,7 +472,16 @@ export async function previewPromptInjection(
 }
 
 export async function updateRuntimeConfig(req: UpdateRuntimeConfigRequest): Promise<RuntimeConfig> {
-  const { data } = await api.put<RuntimeConfig>('/config/runtime', req)
+  const { requestScreening: _screening, reasoningExtractionGuard: _guard, screeningRevision: _revision, ...settings } = req
+  const { data } = await api.put<RuntimeConfig>('/config/runtime', settings)
+  return data
+}
+
+export async function updateScreeningSettings(req: UpdateRuntimeConfigRequest): Promise<RuntimeConfig> {
+  const { requestScreening, reasoningExtractionGuard, screeningRevision } = req
+  const { data } = await api.patch<RuntimeConfig>('/config/request-screening', {
+    requestScreening, reasoningExtractionGuard, screeningRevision,
+  })
   return data
 }
 

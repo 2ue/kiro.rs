@@ -25575,6 +25575,45 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
                 .request_screening,
             loaded.request_screening
         );
+        // A second admin can edit routing while the screening draft is open.
+        manager
+            .update_runtime_config(|config| {
+                config.external_pools.external_pool_route_rules = vec!["/cc".into()];
+            })
+            .unwrap();
+        let settings = json!({
+            "screeningRevision": canonical["screeningRevision"],
+            "requestScreening": {"observeOnly":true},
+            "reasoningExtractionGuard": {"enabled":true,"mode":"extended"}
+        });
+        for expected in [StatusCode::OK, StatusCode::CONFLICT] {
+            let mut update = settings.clone();
+            if expected == StatusCode::CONFLICT {
+                update["requestScreening"]["observeOnly"] = json!(false);
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PATCH")
+                        .uri("/config/request-screening")
+                        .header("x-api-key", "admin-fixture")
+                        .header("content-type", "application/json")
+                        .body(Body::from(update.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+            let stored = store.load_runtime_config().await.unwrap().unwrap();
+            assert_eq!(stored.external_pools.external_pool_route_rules, ["/cc"]);
+            assert!(stored.request_screening.observe_only);
+            assert!(stored.reasoning_extraction_guard.enabled);
+            assert_eq!(
+                stored.request_screening.rules,
+                loaded.request_screening.rules
+            );
+        }
         check_screening_incident_admin_routes(
             app,
             store.pool(),

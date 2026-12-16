@@ -643,7 +643,7 @@ function hydrateRuntimeConfig(data: RuntimeConfig): RuntimeConfig {
 export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean }) {
   const config = useRuntimeConfig()
   const queryClient = useQueryClient()
-  const updateConfig = useUpdateRuntimeConfig()
+  const updateConfig = useUpdateRuntimeConfig(screeningOnly)
   const loadBalancing = useLoadBalancingMode()
   const setLbMode = useSetLoadBalancingMode()
   const modelCapabilities = useModelCapabilities()
@@ -652,7 +652,7 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
 
   const [searchParams, setSearchParams] = useSearchParams()
   const section = searchParams.get('section')
-  const activeSection: RuntimeSectionKey = screeningOnly || section === 'screening'
+  const activeSection: RuntimeSectionKey = screeningOnly
     ? 'screening' : runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
   const activeTab = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -674,13 +674,15 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
     if (!config.data) return
     const next = hydrateRuntimeConfig(config.data)
     if (hasDraftChanges && savedDraft) {
-      setConflict(runtimeConfigDraftFingerprint(next) !== runtimeConfigDraftFingerprint(savedDraft))
+      setConflict(screeningOnly
+        ? next.screeningRevision !== savedDraft.screeningRevision
+        : runtimeConfigDraftFingerprint(next) !== runtimeConfigDraftFingerprint(savedDraft))
       return
     }
     setConflict(false)
     setDraft(next)
     setSavedDraft(next)
-  }, [config.data, hasDraftChanges])
+  }, [config.data, hasDraftChanges, screeningOnly])
 
   const set = <K extends keyof RuntimeConfig>(k: K) => (v: RuntimeConfig[K]) =>
     setDraft((prev) => ({ ...prev, [k]: v }))
@@ -756,16 +758,16 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
 
   const save = () => {
     if (!hasDraftChanges || conflict || !savedDraft) return
-    const problem = screeningProblem(draft.requestScreening)
+    const problem = screeningOnly && screeningProblem(draft.requestScreening)
     if (problem) {
-      setSearchParams({ ...(!screeningOnly && { section: 'screening' }), panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
+      setSearchParams({ panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
         ...(problem.channel && { channel: problem.channel }) }, { replace: true })
       return toast.error(problem.message)
     }
     let next: RuntimeConfig
     if (screeningOnly) {
       next = {
-        ...savedDraft,
+        ...draft,
         requestScreening: loadedRequestScreening(draft.requestScreening, emptyRuntimeConfig.requestScreening),
         reasoningExtractionGuard: {
           enabled: Boolean(draft.reasoningExtractionGuard?.enabled),
@@ -808,10 +810,11 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
         toast.success('配置已保存，新请求立即生效')
       },
       onError: (e) => {
+        if (screeningOnly) void config.refetch()
         const message = extractErrorMessage(e)
         const ruleId = message.match(/规则 ([\w-]+) /)?.[1]
-        if (ruleId && draft.requestScreening.rules.some(r => r.id === ruleId))
-          setSearchParams({ ...(!screeningOnly && { section: 'screening' }), panel: 'rules', rule: ruleId }, { replace: true })
+        if (screeningOnly && ruleId && draft.requestScreening.rules.some(r => r.id === ruleId))
+          setSearchParams({ panel: 'rules', rule: ruleId }, { replace: true })
         // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
         if (!screeningOnly && message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
         toast.error(`保存失败: ${message}`)
@@ -2004,17 +2007,6 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                 </div>
                 <TwoCol>
                   <TogField label="显示处理告警" desc="把代理处理中的提醒返回给客户端，方便排查问题。" checked={draft.exposeProxyWarnings} onChange={set('exposeProxyWarnings')} />
-                </TwoCol>
-                <TwoCol>
-                  <TogField label="拒绝索要内部思考" desc="只检查当前用户消息。明确索要思维链时直接拒绝，不调用模型；默认关闭。忽略代码、引用、历史和工具结果。" checked={draft.reasoningExtractionGuard?.enabled ?? false} onChange={(enabled) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, mode: draft.reasoningExtractionGuard?.mode ?? 'explicit', enabled })} />
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold">思考索取判断标准</div>
-                    <Select disabled={!draft.reasoningExtractionGuard?.enabled} value={draft.reasoningExtractionGuard?.mode ?? 'explicit'} onValueChange={(mode) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, enabled: draft.reasoningExtractionGuard?.enabled ?? false, mode: mode as 'explicit' | 'extended' })}>
-                      <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
-                      <SelectContent><SelectItem value="explicit">明确索取内部思考（推荐）</SelectItem><SelectItem value="extended">扩展识别推理轨迹</SelectItem></SelectContent>
-                    </Select>
-                    <p className="text-xs leading-5 text-muted-foreground">明确模式要求“展示、输出”等指令与“思维链、内部推理”等目标同时出现。扩展模式还识别“完整推理过程、your thought process”等表达，误判可能更高。正常解题步骤、概念讨论和否定要求允许通过。</p>
-                  </div>
                 </TwoCol>
                 <div className="space-y-4 border-t border-border/70 pt-4">
                   <TogField

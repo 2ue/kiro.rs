@@ -990,6 +990,53 @@ impl AdminService {
     pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
+    fn screening_revision(config: &Config) -> String {
+        let view = (
+            config.request_screening.response_view(),
+            config.reasoning_extraction_guard,
+        );
+        let encoded = serde_json::to_vec(&view).expect("screening response serializes");
+        hex::encode(Sha256::digest(encoded))
+    }
+
+    pub(super) fn update_screening_settings(
+        &self,
+        update: super::screening_handlers::ScreeningSettingsUpdate,
+    ) -> Result<RuntimeConfigResponse, AdminServiceError> {
+        let mut detail = Value::Null;
+        self.token_manager
+            .try_update_runtime_config(|config| {
+                if Self::screening_revision(config) != update.screening_revision {
+                    return Err(AdminServiceError::Conflict(
+                        "请求筛查已在其他位置更新，请加载最新配置后再保存".into(),
+                    )
+                    .into());
+                }
+                let before = config.clone();
+                config.request_screening = update
+                    .request_screening
+                    .merge_update(&config.request_screening)
+                    .map_err(AdminServiceError::InvalidCredential)?;
+                config.reasoning_extraction_guard = update.reasoning_extraction_guard;
+                detail = Self::runtime_config_audit_detail(&before, config);
+                Ok(())
+            })
+            .map_err(|error| {
+                error
+                    .downcast::<AdminServiceError>()
+                    .unwrap_or_else(|e| AdminServiceError::InternalError(e.to_string()))
+            })?;
+        self.audit(
+            "update_runtime_config",
+            "runtime_config",
+            Some("default".to_string()),
+            true,
+            None,
+            detail,
+        );
+        Ok(self.get_runtime_config())
+    }
+
     pub(super) fn change_screening_rule(
         &self,
         incident_id: &str,
@@ -7478,6 +7525,7 @@ impl AdminService {
         let token_refresh_admission = self.token_manager.token_refresh_admission_snapshot();
         let refresh_clients = self.token_manager.refresh_client_cache_snapshot();
         RuntimeConfigResponse {
+            screening_revision: Self::screening_revision(&config),
             proxy_url: config.proxy_url.clone(),
             proxy_username: config.proxy_username.clone(),
             proxy_password: config.proxy_password.clone(),
@@ -8272,9 +8320,6 @@ impl AdminService {
             .transpose()
             .map_err(AdminServiceError::InvalidCredential)?
             .unwrap_or_else(|| current_config.request_screening.clone());
-        let reasoning_extraction_guard = req
-            .reasoning_extraction_guard
-            .unwrap_or(current_config.reasoning_extraction_guard);
         let force_hide_thinking = req
             .force_hide_thinking
             .unwrap_or(current_config.force_hide_thinking);
@@ -8796,7 +8841,9 @@ impl AdminService {
                 config.forced_model_mapping = forced_model_mapping;
                 config.extract_thinking = extract_thinking;
                 config.force_hide_thinking = force_hide_thinking;
-                config.reasoning_extraction_guard = reasoning_extraction_guard;
+                if let Some(guard) = req.reasoning_extraction_guard {
+                    config.reasoning_extraction_guard = guard;
+                }
                 // Re-merge under the manager's write transaction, so an old
                 // client's omitted field cannot restore a stale scope snapshot.
                 if let Some(patch) = &screening_patch {

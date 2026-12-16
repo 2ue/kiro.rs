@@ -2178,6 +2178,7 @@ pub struct RuntimeConfigResponse {
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     pub request_screening: crate::model::request_screening::RequestScreeningConfigResponse,
+    pub screening_revision: String,
     pub thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     pub expose_proxy_warnings: bool,
     pub audit_log_retention_enabled: bool,
