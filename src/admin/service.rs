@@ -101,6 +101,7 @@ use crate::kiro::provider::KiroProvider;
 use crate::kiro::token_manager::{
     CredentialAuthUpdate, CredentialBaseSnapshot, CredentialEntrySnapshot, KeepThenDeleteError,
     MultiTokenManager, RefreshFailure, RefreshFailureKind, RefreshFailureStage,
+    RuntimeConfigConflict,
 };
 use crate::model::config::{
     Config, ExternalPoolsConfig, MAX_LOCAL_BERSERK_ROUND_DELAY_MS, MAX_LOCAL_BERSERK_ROUNDS,
@@ -234,6 +235,18 @@ const PROXY_TEST_TIMEOUT_SECS: u64 = 12;
 const PROXY_TEST_PREVIEW_CHARS: usize = 300;
 const ADMIN_EXTERNAL_POOL_TEST_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 const ADMIN_MODEL_TEST_RESPONSE_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+fn map_runtime_config_error(error: anyhow::Error) -> AdminServiceError {
+    match error.downcast::<AdminServiceError>() {
+        Ok(error) => error,
+        Err(error) => match error.downcast::<RuntimeConfigConflict>() {
+            Ok(_) => AdminServiceError::Conflict(
+                "运行配置已在其他实例更新，请加载最新配置后再保存".into(),
+            ),
+            Err(error) => AdminServiceError::InternalError(error.to_string()),
+        },
+    }
+}
 
 /// 积分单价只用于总览换算。0 视为未配置；负数、非有限值或明显离谱的值拒绝写入。
 fn normalize_kiro_credit_unit_price_usd(
@@ -990,13 +1003,19 @@ impl AdminService {
     pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
+
     fn screening_revision(config: &Config) -> String {
         let view = (
             config.request_screening.response_view(),
             config.reasoning_extraction_guard,
         );
         let encoded = serde_json::to_vec(&view).expect("screening response serializes");
-        hex::encode(Sha256::digest(encoded))
+        let mut digest = Sha256::new();
+        digest.update(encoded);
+        if let Some(change_id) = &config.screening_change_id {
+            digest.update(change_id.as_bytes());
+        }
+        hex::encode(digest.finalize())
     }
 
     pub(super) fn update_screening_settings(
@@ -1021,11 +1040,7 @@ impl AdminService {
                 detail = Self::runtime_config_audit_detail(&before, config);
                 Ok(())
             })
-            .map_err(|error| {
-                error
-                    .downcast::<AdminServiceError>()
-                    .unwrap_or_else(|e| AdminServiceError::InternalError(e.to_string()))
-            })?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "update_runtime_config",
             "runtime_config",
@@ -1059,8 +1074,11 @@ impl AdminService {
                     .inspect_err(|error| validation_error = Some(error.to_string()))?;
                 Ok(())
             })
-            .map_err(|_| match validation_error {
+            .map_err(|error| match validation_error {
                 Some(msg) => AdminServiceError::Conflict(msg),
+                None if error.downcast_ref::<RuntimeConfigConflict>().is_some() => {
+                    map_runtime_config_error(error)
+                }
                 None => AdminServiceError::InternalError("规则保存失败，配置未生效".into()),
             })?;
         self.audit(
@@ -1277,6 +1295,7 @@ impl AdminService {
 
     fn persist_request_api_keys(
         &self,
+        expected_version: Option<i64>,
         keys: Vec<String>,
         policies: Vec<RequestApiKeyPolicy>,
         action: &'static str,
@@ -1291,11 +1310,12 @@ impl AdminService {
             .map_err(AdminServiceError::InvalidCredential)?;
 
         self.token_manager
-            .update_runtime_config(|config| {
-                config.set_request_api_keys(keys.clone());
-                config.set_request_api_key_policies(policies.clone());
+            .try_update_runtime_config_at_version(expected_version, |config| {
+                config.set_request_api_keys(keys);
+                config.set_request_api_key_policies(policies);
+                Ok(())
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         let config = self.token_manager.runtime_config();
         self.refresh_request_api_key_runtime(&config);
         self.seed_request_key_usage_counters(&config);
@@ -1458,6 +1478,7 @@ impl AdminService {
             trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
         });
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "create_request_api_key",
@@ -1553,6 +1574,7 @@ impl AdminService {
             });
         }
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "update_request_api_key",
@@ -1576,6 +1598,7 @@ impl AdminService {
         remove_request_api_key_by_id(&mut keys, key_id)?;
         policies.retain(|policy| stable_request_api_key_id(&policy.api_key) != key_id);
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "delete_request_api_key",
@@ -2134,7 +2157,7 @@ impl AdminService {
             .update_runtime_config(|config| {
                 config.admin_api_key = Some(next_admin_api_key.clone());
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "update_admin_api_key",
             "security_keys",
@@ -6784,9 +6807,7 @@ impl AdminService {
                     config.subscription_model_lists.insert(key, list);
                 }
             })
-            .map_err(|e| {
-                AdminServiceError::InternalError(format!("保存订阅等级模型列表失败: {e}"))
-            })?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_subscription_model_list",
             "subscription_model_list",
@@ -6877,9 +6898,7 @@ impl AdminService {
             .update_runtime_config(move |config| {
                 config.subscription_model_lists.insert(key, list);
             })
-            .map_err(|e| {
-                AdminServiceError::InternalError(format!("保存订阅等级模型列表失败: {e}"))
-            })?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "sync_subscription_model_list",
             "subscription_model_list",
@@ -7821,8 +7840,14 @@ impl AdminService {
         let mut updated = current.clone();
         let applied = super::score_profile::apply(&mut updated);
         self.token_manager
-            .update_runtime_config(move |config| *config = updated)
-            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+            .try_update_runtime_config_at_version(
+                current.runtime_config_db_version,
+                move |config| {
+                    *config = updated;
+                    Ok(())
+                },
+            )
+            .map_err(map_runtime_config_error)?;
 
         let after = self.token_manager.runtime_config();
         Ok(ScoreProfileApplyResponse {
@@ -7852,6 +7877,10 @@ impl AdminService {
                 "只能恢复满分配置自动留下的备份".to_string(),
             ));
         }
+        let expected_version = self
+            .token_manager
+            .runtime_config_snapshot()
+            .runtime_config_db_version;
         let loaded = self
             .postgres_store
             .load_runtime_config_backup(id)
@@ -7863,8 +7892,11 @@ impl AdminService {
             )));
         };
         self.token_manager
-            .update_runtime_config(move |current| *current = config)
-            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+            .try_update_runtime_config_at_version(expected_version, move |current| {
+                *current = config;
+                Ok(())
+            })
+            .map_err(map_runtime_config_error)?;
         Ok(ScoreProfileRestoreResponse {
             restored_from: id.to_string(),
             restored_label: label,
@@ -8681,8 +8713,9 @@ impl AdminService {
         let compression = req.compression();
 
         let screening_patch = req.request_screening.clone();
+        let expected_version = current_config.runtime_config_db_version;
         self.token_manager
-            .try_update_runtime_config(|config| {
+            .try_update_runtime_config_at_version(expected_version, |config| {
                 config.credential_rpm = credential_rpm;
                 config.request_admission = request_admission;
                 config.credential_max_concurrent_requests = req.credential_max_concurrent_requests;
@@ -8857,7 +8890,7 @@ impl AdminService {
                 config.audit_log_retention_days = audit_log_retention_days;
                 Ok(())
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.request_admission.update_config(request_admission);
         let updated_config = self.token_manager.runtime_config();
         self.refresh_request_api_key_runtime(&updated_config);
@@ -8936,7 +8969,7 @@ impl AdminService {
 
         self.token_manager
             .set_load_balancing_mode(req.mode.clone())
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_load_balancing_mode",
             "runtime_config",
@@ -12765,16 +12798,18 @@ impl AdminService {
         local: &super::route_scenarios::RoutePolicy,
         external: &super::route_scenarios::RoutePolicy,
     ) -> Result<(), AdminServiceError> {
-        let mut external_pools = self.token_manager.runtime_config().external_pools;
-        external_pools.local_pool_route_mode = local.route_mode;
-        external_pools.local_pool_route_rules = local.route_rules.clone();
-        external_pools.external_pool_route_mode = external.route_mode;
-        external_pools.external_pool_route_rules = external.route_rules.clone();
-        validate_external_pools_config(&external_pools)
-            .map_err(AdminServiceError::InvalidCredential)?;
         self.token_manager
-            .update_runtime_config(|config| config.external_pools = external_pools.clone())
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .try_update_runtime_config(|config| {
+                let pools = &mut config.external_pools;
+                pools.local_pool_route_mode = local.route_mode;
+                pools.local_pool_route_rules = local.route_rules.clone();
+                pools.external_pool_route_mode = external.route_mode;
+                pools.external_pool_route_rules = external.route_rules.clone();
+                validate_external_pools_config(pools)
+                    .map_err(AdminServiceError::InvalidCredential)?;
+                Ok(())
+            })
+            .map_err(map_runtime_config_error)?;
         self.external_pool_manager
             .invalidate_external_pool_policy_state();
         self.invalidate_admin_cache_pattern("admin_cache:external_pools:*");
@@ -12924,7 +12959,7 @@ impl AdminService {
                 config.public_pool_view_enabled = enabled;
                 config.public_pool_free_accounts = free_accounts;
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_public_pool_view",
             "runtime_config",

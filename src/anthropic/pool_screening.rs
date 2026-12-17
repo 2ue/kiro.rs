@@ -190,6 +190,10 @@ impl RequestPoolScreening {
                 }
         })
     }
+
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
+    }
     pub fn target(&self) -> Option<PoolSide> {
         self.state.lock().target
     }

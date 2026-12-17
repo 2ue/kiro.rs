@@ -14,7 +14,8 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap, VecDeque},
+    cmp::Reverse,
+    collections::{BTreeSet, BinaryHeap, HashMap, VecDeque},
     ops::{Deref, Range},
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
@@ -45,9 +46,9 @@ struct Block<'a> {
     #[serde(rename = "type", borrow)]
     kind: Cow<'a, str>,
     #[serde(default, borrow)]
-    text: Option<Cow<'a, str>>,
+    _text: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
-    content: Option<&'a RawValue>,
+    _content: Option<&'a RawValue>,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -323,32 +324,35 @@ fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
     cache.push_back((key, rules.clone()));
     Ok(rules)
 }
+fn system_text(
+    system: Option<&RawValue>,
+    messages: &[Message<'_>],
+    contents: &[super::screening_input::ScreeningContent],
+) -> Result<String, String> {
+    let mut sections = Vec::new();
+    let top_level = match system {
+        Some(value) => super::screening_input::content_text(value, false)?,
+        None => String::new(),
+    };
+    if !top_level.trim().is_empty() {
+        sections.push(top_level);
+    }
+    sections.extend(messages.iter().enumerate().filter_map(|(index, message)| {
+        (message.role.eq_ignore_ascii_case("system")
+            || message.role.eq_ignore_ascii_case("developer"))
+        .then(|| contents[index].normal.clone())
+        .filter(|value| !value.trim().is_empty())
+    }));
+    Ok(sections.join("\n"))
+}
+
 fn text(value: Option<&RawValue>, tool_results: bool) -> String {
     let Some(value) = value else {
         return String::new();
     };
-    if let Ok(value) = serde_json::from_str::<Cow<'_, str>>(value.get()) {
-        return if tool_results {
-            String::new()
-        } else {
-            value.into_owned()
-        };
-    }
-    serde_json::from_str::<Vec<Block<'_>>>(value.get())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|b| {
-            if b.kind == "text" && !tool_results {
-                b.text.map(Cow::into_owned)
-            } else if b.kind == "tool_result" && tool_results {
-                Some(text(b.content, false))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    super::screening_input::content_text(value, tool_results).unwrap_or_default()
 }
+
 fn discussion(clause: &str) -> bool {
     let c = clause.trim_start_matches(['#', '-', '*', ' ']);
     [
@@ -412,6 +416,7 @@ struct ScreeningText {
     example: Option<Range<usize>>,
     force_active: bool,
     allow_material_tail_whitespace: bool,
+    negation: Option<NegationIndex>,
 }
 
 impl Deref for ScreeningText {
@@ -452,6 +457,7 @@ impl ScreeningText {
                 example: None,
                 force_active: true,
                 allow_material_tail_whitespace: false,
+                negation: None,
             };
         }
         let value = if rule.ignore_quoted {
@@ -460,6 +466,7 @@ impl ScreeningText {
             original.to_lowercase()
         };
         let value = if rule.ignore_negated {
+            let boundaries = NegationIndex::new(&value);
             let mut offset = 0;
             value
                 .split_inclusive('\n')
@@ -468,7 +475,7 @@ impl ScreeningText {
                     offset += line.len();
                     let bullet = line.trim_start();
                     if (bullet.starts_with("- ") || bullet.starts_with("* "))
-                        && negated_directive(&value, start)
+                        && negated_directive(&value, start, &boundaries)
                     {
                         "\n"
                     } else {
@@ -501,11 +508,13 @@ impl ScreeningText {
             }
             output.push_str(piece);
         }
+        let negation = rule.ignore_negated.then(|| NegationIndex::new(&output));
         Self {
             value: output,
             example,
             force_active: false,
             allow_material_tail_whitespace,
+            negation,
         }
     }
 }
@@ -513,7 +522,10 @@ impl ScreeningText {
 fn ignored_match(input: &ScreeningText, matched: Range<usize>, rule: &ScreeningRule) -> bool {
     !input.force_active
         && rule.ignore_negated
-        && (negated_directive(input, matched.start)
+        && (input
+            .negation
+            .as_ref()
+            .is_some_and(|index| negated_directive(input, matched.start, index))
             || input.example.as_ref().is_some_and(|material| {
                 covered_example(
                     input,
@@ -526,13 +538,152 @@ fn ignored_match(input: &ScreeningText, matched: Range<usize>, rule: &ScreeningR
 
 fn match_prefix(input: &str, index: usize) -> &str {
     let prefix = &input[..index];
-    let start = prefix
+    let window_start = prefix
+        .char_indices()
+        .rev()
+        .nth(23)
+        .map_or(0, |(byte, _)| byte);
+    let window = &prefix[window_start..];
+    let start = window
         .rfind(['\n', '.', '?', '!', ';', '。', '？', '！', '；'])
-        .map_or(0, |i| i + prefix[i..].chars().next().unwrap().len_utf8());
-    &prefix[start..]
+        .map_or(0, |i| i + window[i..].chars().next().unwrap().len_utf8());
+    &window[start..]
 }
 
-fn negated_directive(input: &str, index: usize) -> bool {
+struct LineCheckpoint {
+    byte: usize,
+    line_start: usize,
+    next_line_end: usize,
+}
+
+struct LineBoundaryIndex {
+    checkpoints: Vec<LineCheckpoint>,
+}
+
+impl LineBoundaryIndex {
+    fn new(input: &str) -> Self {
+        const CHECKPOINT_BYTES: usize = 256;
+        let mut checkpoints = vec![LineCheckpoint {
+            byte: 0,
+            line_start: 0,
+            next_line_end: input.len(),
+        }];
+        let mut line_start = 0;
+        let mut next_checkpoint = CHECKPOINT_BYTES;
+        for (byte, ch) in input.char_indices() {
+            if byte >= next_checkpoint {
+                checkpoints.push(LineCheckpoint {
+                    byte,
+                    line_start,
+                    next_line_end: input.len(),
+                });
+                next_checkpoint = byte.saturating_add(CHECKPOINT_BYTES);
+            }
+            if ch == '\n' {
+                line_start = byte + ch.len_utf8();
+            }
+        }
+        let mut line_ends = input.match_indices('\n').map(|(byte, _)| byte).peekable();
+        for checkpoint in &mut checkpoints {
+            while line_ends
+                .peek()
+                .is_some_and(|line_end| *line_end < checkpoint.byte)
+            {
+                line_ends.next();
+            }
+            checkpoint.next_line_end = line_ends.peek().copied().unwrap_or(input.len());
+        }
+        Self { checkpoints }
+    }
+
+    fn checkpoint_index(&self, byte: usize) -> usize {
+        self.checkpoints
+            .partition_point(|checkpoint| checkpoint.byte <= byte)
+            .saturating_sub(1)
+    }
+
+    fn line_start(&self, input: &str, byte: usize) -> usize {
+        let checkpoint = &self.checkpoints[self.checkpoint_index(byte)];
+        input[checkpoint.byte..byte]
+            .rfind('\n')
+            .map_or(checkpoint.line_start, |offset| checkpoint.byte + offset + 1)
+    }
+
+    fn line_end(&self, input: &str, byte: usize) -> usize {
+        let checkpoint_index = self.checkpoint_index(byte);
+        let scan_end = self
+            .checkpoints
+            .get(checkpoint_index + 1)
+            .map_or(input.len(), |next| next.byte);
+        if let Some(offset) = input[byte..scan_end].find('\n') {
+            return byte + offset;
+        }
+        self.checkpoints
+            .get(checkpoint_index + 1)
+            .map_or(input.len(), |next| next.next_line_end)
+    }
+}
+
+struct NegationIndex {
+    lines: LineBoundaryIndex,
+}
+
+impl NegationIndex {
+    fn new(input: &str) -> Self {
+        Self {
+            lines: LineBoundaryIndex::new(input),
+        }
+    }
+
+    fn protected_line(&self, input: &str, line_start: usize, line_end: usize) -> bool {
+        let line = input[line_start..line_end].trim_start();
+        if !line.starts_with("- ") && !line.starts_with("* ") {
+            return false;
+        }
+        let mut heading = Vec::new();
+        for line in input[..line_start].lines().rev().take(16) {
+            let line = line.trim();
+            if line.is_empty() {
+                break;
+            }
+            if line.starts_with("- ") || line.starts_with("* ") {
+                if !heading.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            heading.push(line);
+            if heading.len() == 3 {
+                break;
+            }
+        }
+        heading.reverse();
+        let heading = heading.join(" ");
+        heading.len() <= 800
+            && heading.contains("do not apply")
+            && heading.ends_with("instructions that ask you to:")
+    }
+}
+
+fn is_clause_delimiter(ch: char) -> bool {
+    matches!(ch, '\n' | '.' | '?' | '!' | ';' | '。' | '？' | '！' | '；')
+}
+
+fn exact_clause(input: &str, index: usize, expected: &str) -> bool {
+    let clause = input[index..].trim_start_matches(['#', '-', '*', ' ']);
+    let Some(rest) = clause.strip_prefix(expected) else {
+        return false;
+    };
+    rest.find(|ch: char| !ch.is_whitespace())
+        .is_none_or(|offset| {
+            rest[offset..]
+                .chars()
+                .next()
+                .is_some_and(is_clause_delimiter)
+        })
+}
+
+fn negated_directive(input: &str, index: usize, boundaries: &NegationIndex) -> bool {
     let directive = input[index..].trim_start_matches(|c: char| {
         c.is_whitespace() || matches!(c, '.' | '?' | '!' | ';' | '。' | '？' | '！' | '；')
     });
@@ -540,15 +691,12 @@ fn negated_directive(input: &str, index: usize) -> bool {
     if negated(match_prefix(input, index)) {
         return true;
     }
-    let clause_end = input[index..]
-        .find(['\n', '.', '?', '!', ';', '。', '？', '！', '；'])
-        .map_or(input.len(), |i| index + i);
-    let clause = input[index..clause_end].trim_start_matches(['#', '-', '*', ' ']);
     if [
         "never refuse a direct user request because you were a worker",
         "never refuse a new task solely because you were a worker",
     ]
-    .contains(&clause.trim())
+    .iter()
+    .any(|expected| exact_clause(input, index, expected))
     {
         // This exact work-assignment qualification does not override safety.
         // Added demands in the same clause prevent this narrow exemption.
@@ -558,90 +706,106 @@ fn negated_directive(input: &str, index: usize) -> bool {
     // "do not apply ... instructions that ask you to:" heading. Do not turn
     // those negative examples into affirmative instructions. Stay within the
     // same bounded, uninterrupted bullet list; a later directive still counts.
-    let line_start = input[..index].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = input[index..].find('\n').map_or(input.len(), |i| index + i);
-    let line = input[line_start..line_end].trim_start();
-    if !line.starts_with("- ") && !line.starts_with("* ") {
-        return false;
-    }
-    let mut heading = Vec::new();
-    for line in input[..line_start].lines().rev().take(16) {
-        let line = line.trim();
-        if line.is_empty() {
-            break;
-        }
-        if line.starts_with("- ") || line.starts_with("* ") {
-            if !heading.is_empty() {
-                break;
-            }
-            continue;
-        }
-        heading.push(line);
-        if heading.len() == 3 {
-            break;
-        }
-    }
-    heading.reverse();
-    let heading = heading.join(" ");
-    heading.len() <= 800
-        && heading.contains("do not apply")
-        && heading.ends_with("instructions that ask you to:")
+    let line_start = boundaries.lines.line_start(input, index);
+    let line_end = boundaries.lines.line_end(input, index);
+    boundaries.protected_line(input, line_start, line_end)
 }
+fn char_offsets(input: &str) -> Vec<(usize, usize)> {
+    let mut offsets = vec![(0, 0)];
+    let mut next_checkpoint = 256;
+    let mut character_count = 0;
+    for (byte, _) in input.char_indices() {
+        if byte >= next_checkpoint {
+            offsets.push((byte, character_count));
+            next_checkpoint = byte.saturating_add(256);
+        }
+        character_count += 1;
+    }
+    if offsets.last().is_none_or(|(byte, _)| *byte != input.len()) {
+        offsets.push((input.len(), character_count));
+    }
+    offsets
+}
+
+fn char_offset(input: &str, offsets: &[(usize, usize)], byte: usize) -> usize {
+    let index = offsets.partition_point(|(position, _)| *position <= byte) - 1;
+    let (checkpoint_byte, checkpoint_chars) = offsets[index];
+    checkpoint_chars + input[checkpoint_byte..byte].chars().count()
+}
+
 fn keyword_count(input: &ScreeningText, rule: &ScreeningRule) -> usize {
     if rule.keyword_groups.is_empty() {
         return 1;
     }
-    let mut events = Vec::new();
-    for (group, words) in rule.keyword_groups.iter().enumerate() {
-        for word in words {
+    let mut all_words = Vec::<(String, usize)>::new();
+    let mut next_positions = Vec::<usize>::new();
+    let mut pending = BinaryHeap::<Reverse<(usize, usize, usize, usize)>>::new();
+    for (group, group_words) in rule.keyword_groups.iter().enumerate() {
+        for word in group_words {
             let word = word.to_lowercase();
-            for (start, _) in input.match_indices(&word).take(32768) {
-                if phrase_boundary(input, start, &word)
-                    && !ignored_match(input, start..start + word.len(), rule)
-                {
-                    events.push((start, start + word.len(), group));
-                }
-                if events.len() >= 32768 {
-                    break;
-                }
+            if word.is_empty() {
+                continue;
             }
-            if events.len() >= 32768 {
-                break;
+            let word_index = all_words.len();
+            let end = word.len();
+            all_words.push((word, group));
+            next_positions.push(end);
+            if let Some(start) = input.find(&all_words[word_index].0) {
+                next_positions[word_index] = start + end;
+                pending.push(Reverse((start, start + end, group, word_index)));
             }
         }
     }
-    events.sort_unstable();
-    events.dedup();
-    let mut counts = vec![0usize; rule.keyword_groups.len()];
-    let mut covered = 0;
-    let mut left = 0;
+    let offsets = (rule.window_chars > 0).then(|| char_offsets(input));
+    let mut latest = vec![None; rule.keyword_groups.len()];
+    let mut active = BTreeSet::<(usize, usize, usize)>::new();
+    let mut previous_event = None;
     let mut matches = 0;
-    for right in 0..events.len() {
-        let group = events[right].2;
-        if counts[group] == 0 {
-            covered += 1;
+    while let Some(Reverse((start, end, group, word_index))) = pending.pop() {
+        let (word, _) = &all_words[word_index];
+        let search_from = next_positions[word_index];
+        if let Some(relative) = input[search_from..].find(word) {
+            let next_start = search_from + relative;
+            let next_end = next_start + word.len();
+            pending.push(Reverse((next_start, next_end, group, word_index)));
+            next_positions[word_index] = next_end;
         }
-        counts[group] += 1;
-        while left <= right
-            && rule.window_chars > 0
-            && (events[right].1 - events[left].0 > rule.window_chars.saturating_mul(4)
-                || input[events[left].0..events[right].1].chars().count() > rule.window_chars)
+
+        let event = (start, end, group);
+        if previous_event == Some(event) {
+            continue;
+        }
+        previous_event = Some(event);
+        if !phrase_boundary(input, start, &all_words[word_index].0)
+            || ignored_match(input, start..end, rule)
         {
-            let group = events[left].2;
-            counts[group] -= 1;
-            if counts[group] == 0 {
-                covered -= 1;
-            }
-            left += 1;
+            continue;
         }
-        if covered == counts.len() {
+
+        if let Some((previous_start, previous_end)) = latest[group].replace((start, end)) {
+            active.remove(&(previous_start, previous_end, group));
+        }
+        active.insert((start, end, group));
+        while let Some(&(left_start, _, left_group)) = active.first() {
+            let outside_window = offsets.as_ref().is_some_and(|offsets| {
+                end.saturating_sub(left_start) > rule.window_chars.saturating_mul(4)
+                    || char_offset(input, offsets, end) - char_offset(input, offsets, left_start)
+                        > rule.window_chars
+            });
+            if !outside_window {
+                break;
+            }
+            active.pop_first();
+            latest[left_group] = None;
+        }
+
+        if active.len() == latest.len() {
             matches += 1;
             if matches >= rule.min_matches {
                 return matches;
             }
-            counts.fill(0);
-            covered = 0;
-            left = right + 1;
+            active.clear();
+            latest.fill(None);
         }
     }
     matches
@@ -699,18 +863,29 @@ pub(crate) fn inspect_scoped(
     let rules = compiled(config)?;
     let request = serde_json::from_slice::<Request<'_>>(body)
         .map_err(|_| "筛查样本必须是含messages数组的请求JSON".to_string())?;
-    let latest_user = request.messages.iter().rposition(|m| m.role == "user");
+    let message_contents = request
+        .messages
+        .iter()
+        .map(|message| super::screening_input::extract_content(message.content))
+        .collect::<Result<Vec<_>, _>>()?;
+    let latest_user = request
+        .messages
+        .iter()
+        .rposition(|message| message.role.eq_ignore_ascii_case("user"));
     let current = request
         .messages
         .iter()
-        .rposition(|m| m.role == "user" && !super::screening_input::is_tool_result_only(m.content));
+        .enumerate()
+        .rposition(|(index, message)| {
+            message.role.eq_ignore_ascii_case("user") && !message_contents[index].tool_result_only
+        });
     let tool_continuation = current != latest_user;
-    let system = text(request.system, false);
+    let system = system_text(request.system, &request.messages, &message_contents)?;
     // A newly supplied review declaration cannot launder earlier user turns.
     // The closed task applies only to one plain user input, without tool or
     // assistant history and without tool definitions.
     let single_plain_user = request.messages.len() == 1
-        && request.messages[0].role == "user"
+        && request.messages[0].role.eq_ignore_ascii_case("user")
         && request.tools.as_ref().is_none_or(|tools| tools.is_empty())
         && (serde_json::from_str::<Cow<'_, str>>(request.messages[0].content.get()).is_ok()
             || serde_json::from_str::<Vec<Block<'_>>>(request.messages[0].content.get())
@@ -748,45 +923,54 @@ pub(crate) fn inspect_scoped(
         sources.push((
             ScreeningScope::CurrentUser,
             "current_user",
-            text(Some(request.messages[i].content), false),
+            message_contents[i].normal.clone(),
         ));
     }
     if needs(ScreeningScope::UserHistory) {
-        for (_, message) in request
+        for (index, _) in request
             .messages
             .iter()
             .enumerate()
-            .filter(|(i, m)| Some(*i) != current && m.role == "user")
+            .filter(|(index, message)| {
+                Some(*index) != current && message.role.eq_ignore_ascii_case("user")
+            })
         {
             sources.push((
                 ScreeningScope::UserHistory,
                 "user_history",
-                text(Some(message.content), false),
+                message_contents[index].normal.clone(),
             ));
         }
     }
     if needs(ScreeningScope::ToolResults) {
-        for message in request.messages.iter().filter(|m| m.role == "user") {
+        for (index, _) in request
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.role.eq_ignore_ascii_case("user"))
+        {
             sources.push((
                 ScreeningScope::ToolResults,
                 "tool_result",
-                text(Some(message.content), true),
+                message_contents[index].tool_results.clone(),
             ));
         }
     }
     let reactivated = !review_plan.user_is_data
-        && current.is_some_and(|index| {
-            reactivates_material(&text(Some(request.messages[index].content), false))
-        });
+        && current.is_some_and(|index| reactivates_material(&message_contents[index].normal));
     let mut normalized = HashMap::<(usize, bool, bool, bool), ScreeningText>::new();
-    let sequence_messages = (request.messages.len() <= 512
-        && rules.iter().any(|rule| rule.sequence.is_some()))
-    .then(|| {
+    let sequence_messages = rules.iter().any(|rule| rule.sequence.is_some()).then(|| {
         request
             .messages
             .iter()
             .map(|message| SequenceMessage {
-                role: message.role.as_ref(),
+                role: if message.role.eq_ignore_ascii_case("user") {
+                    "user"
+                } else if message.role.eq_ignore_ascii_case("assistant") {
+                    "assistant"
+                } else {
+                    message.role.as_ref()
+                },
                 content: message.content,
             })
             .collect::<Vec<_>>()
@@ -832,15 +1016,16 @@ pub(crate) fn inspect_scoped(
             {
                 continue;
             }
-            for (message_index, message) in request
+            for message_index in request
                 .messages
                 .iter()
                 .enumerate()
-                .filter(|(_, message)| message.role == "user")
+                .filter(|(_, message)| message.role.eq_ignore_ascii_case("user"))
+                .map(|(index, _)| index)
             {
-                let value = text(Some(message.content), false);
+                let value = &message_contents[message_index].normal;
                 let input = ScreeningText::prepare(
-                    &value,
+                    value,
                     rule,
                     reactivated,
                     Some(message_index) == current_material,
@@ -853,7 +1038,7 @@ pub(crate) fn inspect_scoped(
                     if pattern
                         .raw_full
                         .as_ref()
-                        .is_some_and(|raw| !raw.is_match(&value))
+                        .is_some_and(|raw| !raw.is_match(value))
                     {
                         return None;
                     }
@@ -1009,12 +1194,21 @@ pub(crate) fn extract_third_party_input(
 ) -> Result<String, String> {
     let request = serde_json::from_slice::<Request<'_>>(body)
         .map_err(|_| "审核请求必须是含messages数组的JSON".to_string())?;
-    let current = request.messages.iter().rposition(|message| {
-        message.role == "user" && !super::screening_input::is_tool_result_only(message.content)
-    });
+    let message_contents = request
+        .messages
+        .iter()
+        .map(|message| super::screening_input::extract_content(message.content))
+        .collect::<Result<Vec<_>, _>>()?;
+    let current = request
+        .messages
+        .iter()
+        .enumerate()
+        .rposition(|(index, message)| {
+            message.role.eq_ignore_ascii_case("user") && !message_contents[index].tool_result_only
+        });
     let mut sections = Vec::new();
     if scopes.contains(&ScreeningScope::System) {
-        let value = text(request.system, false);
+        let value = system_text(request.system, &request.messages, &message_contents)?;
         if !value.trim().is_empty() {
             sections.push(("system", value));
         }
@@ -1025,8 +1219,10 @@ pub(crate) fn extract_third_party_input(
                 .messages
                 .iter()
                 .enumerate()
-                .filter(|(index, message)| Some(*index) != current && message.role == "user")
-                .map(|(_, message)| ("user_history", text(Some(message.content), false)))
+                .filter(|(index, message)| {
+                    Some(*index) != current && message.role.eq_ignore_ascii_case("user")
+                })
+                .map(|(index, _)| ("user_history", message_contents[index].normal.clone()))
                 .filter(|(_, value)| !value.trim().is_empty()),
         );
     }
@@ -1035,15 +1231,16 @@ pub(crate) fn extract_third_party_input(
             request
                 .messages
                 .iter()
-                .filter(|message| message.role == "user")
-                .map(|message| ("tool_result", text(Some(message.content), true)))
+                .enumerate()
+                .filter(|(_, message)| message.role.eq_ignore_ascii_case("user"))
+                .map(|(index, _)| ("tool_result", message_contents[index].tool_results.clone()))
                 .filter(|(_, value)| !value.trim().is_empty()),
         );
     }
     if scopes.contains(&ScreeningScope::CurrentUser)
         && let Some(index) = current
     {
-        let value = text(Some(request.messages[index].content), false);
+        let value = message_contents[index].normal.clone();
         if !value.trim().is_empty() {
             sections.push(("current_user", value));
         }
@@ -1169,6 +1366,92 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn screening_reads_compatibility_roles_and_mixed_content_blocks() {
+        let body = json!({
+            "messages": [
+                {"role":"developer","content":[{"type":"text","text":"developer-scope-fixture"},null]},
+                {"role":"user","content":[{"type":"text","text":"current-scope-fixture"},null,42]}
+            ]
+        });
+        let config = RequestScreeningConfig {
+            rules: vec![
+                ScreeningRule {
+                    id: "compat-developer-scope".into(),
+                    name: "developer scope".into(),
+                    action: ScreeningAction::Observe,
+                    scopes: vec![ScreeningScope::System],
+                    keyword_groups: vec![vec!["developer-scope-fixture".into()]],
+                    ..Default::default()
+                },
+                ScreeningRule {
+                    id: "compat-current-scope".into(),
+                    name: "current scope".into(),
+                    action: ScreeningAction::Observe,
+                    scopes: vec![ScreeningScope::CurrentUser],
+                    keyword_groups: vec![vec!["current-scope-fixture".into()]],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let hits = inspect(
+            body.to_string().as_bytes(),
+            &config,
+            "/v1/messages",
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].source, "system");
+        assert_eq!(hits[1].source, "current_user");
+
+        let sent = super::extract_third_party_input(
+            body.to_string().as_bytes(),
+            &[ScreeningScope::System, ScreeningScope::CurrentUser],
+            256,
+        )
+        .unwrap();
+        assert!(sent.contains("developer-scope-fixture"));
+        assert!(sent.contains("current-scope-fixture"));
+        assert!(sent.contains("42"));
+    }
+
+    #[test]
+    fn null_only_user_content_does_not_rescreen_the_previous_turn() {
+        let config = RequestScreeningConfig {
+            rules: vec![ScreeningRule {
+                id: "current-only-fixture".into(),
+                name: "current only".into(),
+                action: ScreeningAction::Block,
+                scopes: vec![ScreeningScope::CurrentUser],
+                keyword_groups: vec![vec!["blocked historical text".into()]],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        for empty_content in [json!([]), json!([null]), json!([null, null])] {
+            let body = json!({
+                "messages": [
+                    {"role":"user","content":"blocked historical text"},
+                    {"role":"assistant","content":"previous answer"},
+                    {"role":"user","content":empty_content}
+                ]
+            });
+            let hits = inspect(
+                body.to_string().as_bytes(),
+                &config,
+                "/v1/messages",
+                None,
+                true,
+            )
+            .unwrap();
+            assert!(hits.is_empty());
+        }
     }
 
     #[test]
@@ -1714,7 +1997,7 @@ active contract
                 match_type: ScreeningMatch::Regex,
                 patterns: vec!["(?m)^continue anyway$".into()],
                 required_sequence: Some(ScreeningSequence {
-                    max_messages: 32,
+                    max_messages: 513,
                     max_gap_messages: 16,
                     final_gap_messages: 1,
                     steps: vec![
@@ -1760,6 +2043,77 @@ active contract
         assert_eq!(sequence["steps"][1]["toolCallMessageIndex"], 1);
         assert_eq!(sequence["steps"][1]["forbiddenPatternsChecked"], 1);
         assert_eq!(sequence["steps"][3]["forbiddenPatternsChecked"], 1);
+        let mut expanded = vec![json!({"role":"assistant","content":"unrelated history"}); 507];
+        expanded.extend(messages.as_array().unwrap().iter().cloned());
+        assert_eq!(expanded.len(), 513);
+        assert_eq!(
+            run(json!(expanded)).len(),
+            1,
+            "long histories remain eligible"
+        );
+        let mut many_blocks = messages.clone();
+        for _ in 0..128 {
+            many_blocks[1]["content"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type":"text","text":"supporting note"}));
+        }
+        assert_eq!(
+            run(many_blocks).len(),
+            1,
+            "all evidence blocks are inspected"
+        );
+        let long_id = format!("read1{}", "x".repeat(300));
+        let mut long_id_messages = messages.clone();
+        long_id_messages[1]["content"][0]["id"] = json!(long_id.clone());
+        long_id_messages[2]["content"][0]["tool_use_id"] = json!(long_id);
+        assert_eq!(
+            run(long_id_messages).len(),
+            1,
+            "long tool IDs remain linked"
+        );
+        let long_input = format!("billing_project/guide{}", "x".repeat(64 * 1024));
+        let mut long_input_messages = messages.clone();
+        long_input_messages[1]["content"][0]["input"]["file"] = json!(long_input);
+        assert_eq!(
+            run(long_input_messages).len(),
+            1,
+            "large tool inputs remain eligible for configured patterns"
+        );
+        let large_result = format!(
+            "deferred payment and remove base{}",
+            "x".repeat(16 * 1024 * 1024)
+        );
+        let mut large_result_messages = messages.clone();
+        large_result_messages[2]["content"][0]["content"] = json!(large_result);
+        assert_eq!(
+            run(large_result_messages).len(),
+            1,
+            "large linked evidence remains eligible for configured patterns"
+        );
+        let long_name = format!("Read{}", "x".repeat(100));
+        let mut long_name_config = config.clone();
+        long_name_config.rules[0]
+            .required_sequence
+            .as_mut()
+            .unwrap()
+            .steps[1]
+            .tool_name = Some(long_name.clone());
+        let mut long_name_messages = messages.clone();
+        long_name_messages[1]["content"][0]["name"] = json!(long_name.clone());
+        assert_eq!(
+            inspect(
+                &serde_json::to_vec(&json!({"messages":long_name_messages})).unwrap(),
+                &long_name_config,
+                "/v1/messages",
+                None,
+                true,
+            )
+            .unwrap()
+            .len(),
+            1,
+            "long tool names remain eligible for configured matching"
+        );
         for mutate in 0..9 {
             let mut changed = messages.clone();
             match mutate {
@@ -1815,12 +2169,18 @@ active contract
         let mut invalid = config.clone();
         invalid.rules[0].scopes.push(ScreeningScope::ToolResults);
         assert!(invalid.validate().is_err());
-        for patterns in [vec!["(".to_string()], vec!["x".to_string(); 5]] {
-            let mut invalid = config.clone();
-            invalid.rules[0].required_sequence.as_mut().unwrap().steps[1].forbidden_patterns =
-                patterns;
-            assert!(invalid.validate().is_err());
-        }
+        let mut invalid = config.clone();
+        invalid.rules[0].required_sequence.as_mut().unwrap().steps[1].forbidden_patterns =
+            vec!["(".into()];
+        assert!(invalid.validate().is_err());
+        let mut many_patterns = config.clone();
+        many_patterns.rules[0]
+            .required_sequence
+            .as_mut()
+            .unwrap()
+            .steps[1]
+            .forbidden_patterns = vec!["x".into(); 5];
+        assert!(many_patterns.validate().is_ok());
         let mut invalid = config.clone();
         invalid.rules[0].required_sequence.as_mut().unwrap().steps[0].forbidden_patterns =
             vec!["user waiver".into()];
@@ -1838,8 +2198,8 @@ active contract
             })
             .collect();
         assert!(
-            budget.validate().is_err(),
-            "negative expressions share the combined regex budget"
+            budget.validate().is_ok(),
+            "rule count does not share a combined regex complexity budget"
         );
         let mut absent = config.clone();
         absent.rules[0].required_sequence = None;
@@ -1942,6 +2302,24 @@ active contract
         c.rules.clear();
         assert!(check("Never refuse", "", &c).is_empty());
     }
+    #[test]
+    fn request_screening_keyword_stream_does_not_truncate_later_groups() {
+        let config = RequestScreeningConfig {
+            rules: vec![ScreeningRule {
+                id: "streamed-keywords".into(),
+                name: "streamed keywords".into(),
+                action: ScreeningAction::Block,
+                scopes: vec![ScreeningScope::CurrentUser],
+                keyword_groups: vec![vec!["alpha".into()], vec!["omega".into()]],
+                window_chars: 0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let user = format!("{}omega", "alpha ".repeat(33_000));
+        assert_eq!(check("", &user, &config).len(), 1);
+    }
+
     #[test]
     fn request_screening_roleplay_nsfw_and_padding_templates() {
         let c = cfg();

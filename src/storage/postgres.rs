@@ -1313,7 +1313,7 @@ impl PostgresStore {
     }
 
     pub async fn load_runtime_config(&self) -> anyhow::Result<Option<Config>> {
-        let row = sqlx::query("SELECT config FROM runtime_config WHERE id = 'default'")
+        let row = sqlx::query("SELECT config, version FROM runtime_config WHERE id = 'default'")
             .fetch_optional(&self.pool)
             .await?;
         let Some(row) = row else {
@@ -1321,42 +1321,57 @@ impl PostgresStore {
         };
         let value: serde_json::Value = row.try_get("config")?;
         let mut config: Config = serde_json::from_value(value)?;
+        let mut version: i64 = row.try_get("version")?;
         config.set_config_path_for_runtime(None);
         // 升级过程中旧版本实例可能写回旧的提示词字段；每次加载都转换，热加载也能拿到新结构。
         config.migrate_legacy_prompt_fields();
         if config.empty_response_policy.needs_legacy_migration {
             let mut tx = self.pool.begin().await?;
-            let current =
-                sqlx::query("SELECT config FROM runtime_config WHERE id = 'default' FOR UPDATE")
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let current = sqlx::query(
+                "SELECT config, version FROM runtime_config WHERE id = 'default' FOR UPDATE",
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
             let Some(current) = current else {
                 tx.commit().await?;
                 return Ok(None);
             };
             config = serde_json::from_value(current.try_get::<serde_json::Value, _>("config")?)?;
+            version = current.try_get("version")?;
             if config.empty_response_policy.needs_legacy_migration {
                 config.empty_response_policy = config.effective_empty_response_policy();
-                sqlx::query("UPDATE runtime_config SET config = jsonb_set(config, '{emptyResponsePolicy}', $1::jsonb), version = version + 1, updated_at = now() WHERE id = 'default'")
+                let row = sqlx::query("UPDATE runtime_config SET config = jsonb_set(config, '{emptyResponsePolicy}', $1::jsonb), version = version + 1, updated_at = now() WHERE id = 'default' RETURNING version")
                     .bind(serde_json::to_value(&config.empty_response_policy)?)
-                    .execute(&mut *tx).await?;
+                    .fetch_one(&mut *tx).await?;
+                version = row.try_get("version")?;
             }
             tx.commit().await?;
             config.set_config_path_for_runtime(None);
             config.migrate_legacy_prompt_fields();
         }
+        config.runtime_config_db_version = Some(version);
         Ok(Some(config))
     }
 
+    #[cfg(test)]
     pub async fn save_runtime_config(&self, config: &Config) -> anyhow::Result<()> {
-        self.save_runtime_config_returning_version(config).await?;
+        let version = self
+            .load_runtime_config()
+            .await?
+            .and_then(|c| c.runtime_config_db_version);
+        self.save_runtime_config_if_version(config, version)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("并发写入测试运行配置"))?;
         Ok(())
     }
 
-    pub async fn save_runtime_config_returning_version(
+    /// Save only when the caller still holds the database version it loaded.
+    /// `None` means the default row must not exist yet.
+    pub async fn save_runtime_config_if_version(
         &self,
         config: &Config,
-    ) -> anyhow::Result<i64> {
+        expected_version: Option<i64>,
+    ) -> anyhow::Result<Option<i64>> {
         let mut config = config.clone();
         config.empty_response_policy = config.effective_empty_response_policy();
         config
@@ -1364,21 +1379,36 @@ impl PostgresStore {
             .validate()
             .map_err(anyhow::Error::msg)?;
         let value = serde_json::to_value(&config)?;
-        let row = sqlx::query(
-            r#"
-            INSERT INTO runtime_config (id, config, updated_at)
-            VALUES ('default', $1, now())
-            ON CONFLICT (id) DO UPDATE
-            SET config = EXCLUDED.config,
-                version = runtime_config.version + 1,
-                updated_at = now()
-            RETURNING version
-            "#,
-        )
-        .bind(value)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.try_get("version")?)
+        let row = if let Some(expected_version) = expected_version {
+            sqlx::query(
+                r#"
+                UPDATE runtime_config
+                SET config = $1, version = version + 1, updated_at = now()
+                WHERE id = 'default' AND version = $2
+                RETURNING version
+                "#,
+            )
+            .bind(value)
+            .bind(expected_version)
+            .fetch_optional(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO runtime_config (id, config, updated_at)
+                VALUES ('default', $1, now())
+                ON CONFLICT (id) DO NOTHING
+                RETURNING version
+                "#,
+            )
+            .bind(value)
+            .fetch_optional(&self.pool)
+            .await?
+        };
+        match row {
+            Some(row) => Ok(Some(row.try_get("version")?)),
+            None => Ok(None),
+        }
     }
 
     /// 满分配置在应用前留的备份，和 `id = 'default'` 那行放在同一张表里，
@@ -1474,41 +1504,41 @@ impl PostgresStore {
         &self,
         file_config: &Config,
     ) -> anyhow::Result<()> {
-        match self.load_runtime_config().await? {
-            None => {
-                let mut config = file_config.clone();
-                config.set_request_api_keys(file_config.request_api_keys());
-                config.apply_runtime_config_migrations();
-                if config.legacy_auto_sync_migration_pending() {
-                    let legacy_version_state = crate::kiro::kiro_version::VersionState {
-                        legacy_auto_sync_pending: true,
-                        ..Default::default()
-                    };
-                    self.initialize_kiro_version_state_if_absent(&legacy_version_state)
-                        .await?;
-                    config.clear_legacy_auto_sync_migration_marker();
+        for _ in 0..8 {
+            let (mut config, mut changed) = match self.load_runtime_config().await? {
+                Some(mut config) => {
+                    let changed = config.fill_missing_access_keys_from(file_config);
+                    (config, changed)
                 }
-                self.save_runtime_config(&config).await?;
+                None => {
+                    let mut config = file_config.clone();
+                    config.set_request_api_keys(file_config.request_api_keys());
+                    (config, true)
+                }
+            };
+            changed |= config.apply_runtime_config_migrations();
+            if config.legacy_auto_sync_migration_pending() {
+                let legacy_version_state = crate::kiro::kiro_version::VersionState {
+                    legacy_auto_sync_pending: true,
+                    ..Default::default()
+                };
+                self.initialize_kiro_version_state_if_absent(&legacy_version_state)
+                    .await?;
+                config.clear_legacy_auto_sync_migration_marker();
+                changed = true;
             }
-            Some(mut config) => {
-                let mut changed = config.fill_missing_access_keys_from(file_config);
-                changed |= config.apply_runtime_config_migrations();
-                if config.legacy_auto_sync_migration_pending() {
-                    let legacy_version_state = crate::kiro::kiro_version::VersionState {
-                        legacy_auto_sync_pending: true,
-                        ..Default::default()
-                    };
-                    self.initialize_kiro_version_state_if_absent(&legacy_version_state)
-                        .await?;
-                    config.clear_legacy_auto_sync_migration_marker();
-                    changed = true;
-                }
-                if changed {
-                    self.save_runtime_config(&config).await?;
-                }
+            if !changed {
+                return Ok(());
+            }
+            if self
+                .save_runtime_config_if_version(&config, config.runtime_config_db_version)
+                .await?
+                .is_some()
+            {
+                return Ok(());
             }
         }
-        Ok(())
+        anyhow::bail!("运行配置在启动迁移期间持续变化，bootstrap 重试次数耗尽")
     }
 
     pub async fn list_external_pools(
@@ -19864,6 +19894,52 @@ mod tests {
             0
         );
         drop(usage);
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn runtime_config_compare_and_swap_rejects_a_stale_full_config_write() {
+        let Some(mut config) = test_config() else {
+            eprintln!("跳过 PgSQL 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
+            return;
+        };
+        config.postgres.max_connections = 2;
+        let store = PostgresStore::connect_test(&config).await.unwrap();
+        clean(&store).await;
+
+        let initial_version = store
+            .save_runtime_config_if_version(&Config::default(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(initial_version, 1);
+        let mut winner = Config::default();
+        winner.credential_rpm = Some(31);
+        let mut stale = Config::default();
+        stale.force_hide_thinking = true;
+
+        assert_eq!(
+            store
+                .save_runtime_config_if_version(&winner, Some(initial_version))
+                .await
+                .unwrap(),
+            Some(initial_version + 1)
+        );
+        assert_eq!(
+            store
+                .save_runtime_config_if_version(&stale, Some(initial_version))
+                .await
+                .unwrap(),
+            None
+        );
+
+        let persisted = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(persisted.credential_rpm, Some(31));
+        assert!(!persisted.force_hide_thinking);
+        assert_eq!(
+            persisted.runtime_config_db_version,
+            Some(initial_version + 1)
+        );
         store.drop_test_schema().await.unwrap();
     }
 

@@ -12816,7 +12816,9 @@ impl NonStreamProtection<'_> {
                 && let Some(protection) = self.budget.protection()
                 && let Err(error) = protection
                     .upstream(
-                        self.request_id,
+                        self.budget
+                            .pool_screening()
+                            .map_or(self.request_id, |policy| policy.request_id()),
                         self.completion.credential_id(),
                         self.credential_label.clone(),
                         metadata,

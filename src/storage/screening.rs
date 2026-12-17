@@ -716,6 +716,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn history_counts_deduplicate_parent_observation_and_summary_refusal() {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        let session = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
+        for (id, source, data) in [
+            (
+                "inc_parent_observation",
+                "local_rule",
+                json!({
+                    "downstreamUserHash":"subject_hash",
+                    "requestScreening":{"facts":{"matchedRules":1,"hits":[{"rule":"observe"}]}}
+                }),
+            ),
+            (
+                "inc_summary_refusal",
+                "upstream_refusal",
+                json!({
+                    "downstreamUserHash":"subject_hash",
+                    "riskKind":"content_refusal",
+                    "signals":["refusal"],
+                    "upstreamRefusal":{"stopReason":"CONTENT_FILTERED"}
+                }),
+            ),
+        ] {
+            record(
+                store.pool(),
+                NewIncident {
+                    id: id.into(),
+                    request_id: "parent_request".into(),
+                    request_key_id: Some("key_shared".into()),
+                    conversation_id: Some(session.into()),
+                    credential_id: None,
+                    source: source.into(),
+                    data,
+                    raw_body: String::new(),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        }
+
+        let count = history_counts(
+            store.pool(),
+            "key_shared",
+            "subject_hash",
+            &[session.into()],
+            "next_request",
+            &[HistoryReview {
+                window_minutes: 60,
+                min_requests: 1,
+                sample_percent: 100,
+                include_upstream: true,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(count, [1]);
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn screening_account_tag_preserves_legacy_null_and_existing_tags() {
         let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
             return;

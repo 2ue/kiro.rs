@@ -69,8 +69,8 @@ function RawRequest({ raw, words, search, onObserve }: {
       <Button key={word} size="xs" className="max-w-full" variant="secondary" onClick={() => locate(word)}><span className="truncate">{word}</span></Button>)}</div>}
     {matches > visible && <p className="text-xs text-muted-foreground">仅高亮和定位前 {visible} 处，可缩小搜索范围。</p>}
     {onObserve && <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-xs text-muted-foreground">选中原文中的关键词可添加观察规则，最多 120 字。</span>
-      <Button size="xs" variant="outline" disabled={!selection || selection.length > 120} onClick={() => onObserve(selection)}>用选中内容添加观察</Button>
+      <span className="text-xs text-muted-foreground">选中原文中的关键词可添加观察规则。</span>
+      <Button size="xs" variant="outline" disabled={!selection} onClick={() => onObserve(selection)}>用选中内容添加观察</Button>
     </div>}
     <pre onMouseUp={() => setSelection(window.getSelection()?.toString().trim() ?? '')}
       onTouchEnd={() => setSelection(window.getSelection()?.toString().trim() ?? '')}
@@ -271,7 +271,7 @@ export function IncidentSheet({ row, initialTab, rawSearch, onTrace, onClose, on
               {row.kind !== 'error' && <div className="space-y-2 rounded-lg border border-dashed p-3">
                 <p className="text-sm font-medium">从这次请求添加观察规则</p>
                 <div className="flex gap-2">
-                  <Input disabled={busy} aria-label="观察关键词" placeholder="手动填写有区分度的关键词" value={keyword} onChange={e => setKeyword(e.target.value)} maxLength={120} />
+                  <Input disabled={busy} aria-label="观察关键词" placeholder="手动填写有区分度的关键词" value={keyword} onChange={e => setKeyword(e.target.value)} />
                   <Button variant="outline" onClick={addRule} disabled={busy || !keyword.trim()}><Plus />添加观察</Button>
                 </div>
                 <p className="text-xs leading-5 text-muted-foreground">只匹配当前用户文本。观察规则不拦截请求，也不解除已有封禁。</p>

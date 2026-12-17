@@ -5,7 +5,7 @@ import {
   changeDestination, changeProvider, changeStageAudience, channelProblem, channelProviderPatch, feeGroups, feeProblem,
   feeSummary, fullRule, importedRules, keywordGroups, localPreviewConfig, mergeRules, moderationStages, moveItem, newStage,
   nextEnabledStage, protectionSettings, qwenActions, relocateModerationChannel, removeModerationStage, replaceStages, screeningProblem, screeningSummary, stageAudience,
-  stageSummary, stageTrigger,
+  ruleProblem, stageSummary, stageTrigger,
 } from '../src/lib/screening-settings.ts'
 import type { ModerationChannel, RequestScreeningConfig } from '../src/types/api.ts'
 
@@ -350,4 +350,25 @@ test('replacing a rule clears old optional conditions and keeps unrelated rules'
   assert.equal(screeningProblem({ ...current, rules: result }), undefined)
   assert.throws(() => mergeRules([], [...incoming, ...incoming]), /重复/)
   assert.equal(screeningProblem({ ...current, rules: [fullRule({ id: 'draft' })] })?.rule, 'draft')
+})
+
+test('local screening rules have no configured rule, entry, or text capacity cap', () => {
+  const largeRule = fullRule({
+    id: 'r'.repeat(100),
+    name: '规则'.repeat(200),
+    keywordGroups: Array.from({ length: 17 }, () => Array(1025).fill('x')),
+    patterns: Array(9).fill('x'),
+    requiredUserPatterns: Array(5).fill('x'),
+    exclusions: Array(65).fill('排除'),
+    routes: Array(33).fill('/'),
+    exemptKeyIds: Array(129).fill('key'),
+  })
+  assert.equal(ruleProblem(largeRule), undefined)
+  const manyRules = Array.from({ length: 65 }, (_, index) => fullRule({
+    id: 'rule-' + index,
+    name: '规则 ' + index,
+    keywordGroups: [['keyword']],
+  }))
+  assert.equal(mergeRules([], manyRules).length, 65)
+  assert.equal(screeningProblem({ ...current, rules: manyRules }), undefined)
 })

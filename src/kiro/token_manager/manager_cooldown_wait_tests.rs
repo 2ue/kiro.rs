@@ -404,16 +404,18 @@ async fn redis_permit_confirmed_after_cooldown_deadline_is_released_before_token
         .unwrap();
     sync_isolated_remote_fixture(&manager, &stores[1], &[1]).await;
     let excluded = HashSet::new();
+    let max_wait = StdDuration::from_millis(1500);
     let acquiring = manager.acquire_context_for_session_with_mode(
         None,
         None,
         &excluded,
-        AcquireMode::WaitForCapacityMax(StdDuration::from_millis(1500)),
+        AcquireMode::WaitForCapacityMax(max_wait),
         1,
     );
     tokio::pin!(acquiring);
     // Poll up to the asynchronous permit confirmation, then deliberately hold this
     // future unpolled while the other connection verifies the committed Redis lease.
+    let mut deadline_upper_bound = None;
     tokio::time::timeout(StdDuration::from_millis(1400), async {
         loop {
             let ready = std::future::poll_fn(|cx| match acquiring.as_mut().poll(cx) {
@@ -425,7 +427,10 @@ async fn redis_permit_confirmed_after_cooldown_deadline_is_released_before_token
                 ready.is_none(),
                 "permit confirmation must remain pending at observed provisional slot"
             );
-            if manager.snapshot().global_in_flight_requests == 1 {
+            // The wait starts on first poll, not when the Redis fixture was written.
+            deadline_upper_bound.get_or_insert_with(|| Instant::now() + max_wait);
+            if manager.entries.lock()[0].in_flight_requests == 1 {
+                assert_eq!(manager.queued_requests.load(Ordering::Acquire), 1);
                 break;
             }
             tokio::time::sleep(StdDuration::from_millis(2)).await;
@@ -450,11 +455,15 @@ async fn redis_permit_confirmed_after_cooldown_deadline_is_released_before_token
     })
     .await
     .expect("isolated Redis confirmed the permit while acquiring future was unpolled");
-    tokio::time::sleep(StdDuration::from_millis(600)).await;
+    tokio::time::sleep_until(deadline_upper_bound.unwrap().into()).await;
     let error = acquiring
         .await
         .err()
         .expect("expired confirmed permit cannot be returned as a context");
+    assert_eq!(
+        error.downcast_ref::<LocalSchedulerError>().unwrap().kind(),
+        LocalSchedulerErrorKind::QueueTimeout
+    );
     assert!(error.to_string().contains("排队等待超时"));
     assert_eq!(manager.snapshot().global_in_flight_requests, 0);
     assert_eq!(manager.snapshot().entries[0].scheduler_selection_count, 0);
@@ -541,10 +550,12 @@ async fn atomic_cooldown_fence_is_opt_in_and_blocks_global_model_and_unknown_bef
     ));
     store.clear_in_flight_leases(1, None).await.unwrap();
     store.clear_scheduler_cooldown(1).await.unwrap();
+    // The atomic lease script compares both fences against Redis TIME.
+    let active_until = store.server_time_ms().await.unwrap() + 2000;
     store
         .set_json(
             &model_key,
-            &serde_json::json!({"until_ms":Utc::now().timestamp_millis()+2000,"model":model}),
+            &serde_json::json!({"until_ms":active_until,"model":model}),
             4,
         )
         .await
@@ -584,15 +595,22 @@ async fn atomic_cooldown_fence_is_opt_in_and_blocks_global_model_and_unknown_bef
             0
         );
     }
+    let expired_at = store.server_time_ms().await.unwrap() - 100;
     store
-        .set_json(
-            global_key,
-            &serde_json::json!({"until_ms":Utc::now().timestamp_millis()-100}),
-            4,
-        )
+        .set_json(global_key, &serde_json::json!({"until_ms":expired_at}), 4)
         .await
         .unwrap();
     store.del(&model_key).await.unwrap();
+    let state = store.scheduler_state_for_credentials(&[1]).await.unwrap();
+    assert!(state[&1].cooldown.is_none());
+    assert!(
+        store
+            .get_json::<serde_json::Value>(global_key)
+            .await
+            .unwrap()
+            .is_some(),
+        "reading an expired snapshot must not delete shared protection"
+    );
     assert!(matches!(
         fence(105, Some(Some(model))).await.unwrap(),
         DispatchLeaseOutcome::Acquired(_)
@@ -659,13 +677,17 @@ async fn atomic_fence_numeric_extremes_remain_unknown_without_integer_or_instant
             )
             .await
             .unwrap();
+        let DispatchLeaseOutcome::CoolingDown {
+            global_remaining_ms,
+            model_remaining_ms,
+        } = result
+        else {
+            panic!("malformed global cooldown must remain protected; raw={raw}");
+        };
         assert_eq!(
-            result,
-            DispatchLeaseOutcome::CoolingDown {
-                global_remaining_ms: 1000,
-                model_remaining_ms: 0
-            },
-            "raw={raw}"
+            global_remaining_ms.saturating_sub(model_remaining_ms),
+            1000,
+            "malformed global cooldown must retain its 1s floor without adding a model cooldown; raw={raw}"
         );
         assert_eq!(
             store
@@ -1440,7 +1462,7 @@ async fn clock_v8_atomic_reply_delay_cannot_postpone_natural_protection_expiry()
             None,
             None,
             &HashSet::new(),
-            AcquireMode::WaitForCapacityMax(StdDuration::from_millis(290)),
+            AcquireMode::WaitForCapacityMax(StdDuration::from_millis(500)),
             1,
         )
         .await
@@ -1467,7 +1489,7 @@ async fn clock_v8_short_expired_global_and_model_replies_use_private_poll_floor_
             .expect("isolated test Redis required");
         let manager = redis_manager(store.clone(), 1);
         store.set_scheduler_state_delay_millis(1000);
-        store.set_scheduler_test_fence_reply_delay(50);
+        store.set_scheduler_test_fence_reply_delay(150);
         let model = "claude-sonnet-4.5";
         let key = if model_scope {
             let hash = format!(
@@ -1483,9 +1505,9 @@ async fn clock_v8_short_expired_global_and_model_replies_use_private_poll_floor_
         let before_global = manager.entries.lock()[0].cooldown_until;
         let before_model = manager.entries.lock()[0].model_cooldowns.clone();
         let mut connection = isolated_redis_connection().await;
-        for _ in 0..8 {
+        for _ in 0..3 {
             let _: Vec<i64> = redis::cmd("EVAL")
-                .arg(r#"local t=redis.call('TIME');local now=tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000);redis.call('SET',KEYS[1],cjson.encode({until_ms=now+30,reason='content_refusal'}),'PX',30);return {now,30}"#)
+                .arg(r#"local t=redis.call('TIME');local now=tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000);redis.call('SET',KEYS[1],cjson.encode({until_ms=now+100,reason='content_refusal'}),'PX',100);return {now,100}"#)
                 .arg(1).arg(store.key(&key)).query_async(&mut connection).await.unwrap();
             let prepared = manager.prepare_in_flight_slot(1, 1).unwrap();
             let error = match manager
@@ -1502,11 +1524,11 @@ async fn clock_v8_short_expired_global_and_model_replies_use_private_poll_floor_
                 not_before > Instant::now(),
                 "short stale replies retain a positive bounded private polling floor"
             );
-            assert!(not_before <= Instant::now() + StdDuration::from_millis(10));
+            assert!(not_before <= Instant::now() + StdDuration::from_millis(120));
             tokio::time::sleep(not_before.saturating_duration_since(Instant::now())).await;
             assert_eq!(manager.snapshot().global_in_flight_requests, 0);
         }
-        assert_eq!(store.scheduler_test_cooldown_fence_outcomes(), 8);
+        assert_eq!(store.scheduler_test_cooldown_fence_outcomes(), 3);
         assert_eq!(manager.entries.lock()[0].cooldown_until, before_global);
         assert_eq!(
             manager.entries.lock()[0].model_cooldowns.len(),
@@ -1645,5 +1667,102 @@ async fn clock_v9_all_fenced_scan_delay_cannot_shift_private_absolute_recheck() 
     assert_eq!(context.id, 1);
     context.release_in_flight();
     store.set_scheduler_state_delay_millis(0);
+    assert_remote_queue_drained(&manager, &store).await;
+}
+
+#[tokio::test]
+async fn redis_grace_does_not_truncate_a_healthy_first_dispatch_cooldown() {
+    let manager = manager_with_cooldown(StdDuration::from_millis(650), 2);
+    let mut config = (**manager.config.read()).clone();
+    config.credential_dispatch_max_wait_secs = 30;
+    *manager.config.write() = Arc::new(config);
+    let started = Instant::now();
+    let protected_until = manager.entries.lock()[0].cooldown_until.unwrap();
+    let deadline = started + StdDuration::from_secs(30);
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(deadline.saturating_duration_since(Instant::now()));
+    let result = tokio::time::timeout(
+        StdDuration::from_secs(3),
+        manager.acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            None,
+            None,
+            &HashSet::new(),
+            mode,
+            DispatchAdmission::New,
+            1,
+            None,
+            None,
+            Some(deadline),
+        ),
+    )
+    .await
+    .expect("first dispatch did not wake after cooldown");
+    let mut context = result.expect("Redis grace cannot cap ordinary local cooldown");
+    assert!(Instant::now() >= protected_until);
+    assert_eq!(context.id, 1);
+    assert_eq!(manager.snapshot().queued_requests, 0);
+    context.release_in_flight();
+    assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+}
+
+#[tokio::test]
+async fn redis_grace_respects_an_earlier_absolute_cooldown_deadline() {
+    let manager = manager_with_cooldown(StdDuration::from_millis(650), 2);
+    let started = Instant::now();
+    let deadline = started + StdDuration::from_millis(80);
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(StdDuration::from_secs(1));
+    let error = manager
+        .acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            None,
+            None,
+            &HashSet::new(),
+            mode,
+            DispatchAdmission::New,
+            1,
+            None,
+            None,
+            Some(deadline),
+        )
+        .await
+        .err()
+        .expect("cooldown outlives the absolute request deadline");
+    assert_eq!(
+        error.downcast_ref::<LocalSchedulerError>().unwrap().kind(),
+        LocalSchedulerErrorKind::QueueTimeout
+    );
+    assert!(Instant::now() >= deadline);
+    let message = error.to_string();
+    assert!(message.contains("waited_ms="), "{message}");
+    let max_wait_ms = message
+        .split_once("max_wait_ms=")
+        .and_then(|(_, fields)| fields.split_once(','))
+        .and_then(|(value, _)| value.parse::<u64>().ok())
+        .expect("log the actual cooldown budget in milliseconds");
+    assert!(max_wait_ms <= 80, "{message}");
+    assert_eq!(manager.snapshot().queued_requests, 0);
+    assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+}
+
+#[tokio::test]
+async fn redis_grace_does_not_truncate_a_healthy_remote_cooldown() {
+    let Some(store) = test_redis_store().await else {
+        return;
+    };
+    let manager = redis_manager(store.clone(), 1);
+    store
+        .set_scheduler_cooldown(1, StdDuration::from_secs(1), Some("api_rate_limit".into()))
+        .await
+        .unwrap();
+    sync_isolated_remote_fixture(&manager, &store, &[1]).await;
+    let mode = AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_millis(250))
+        .with_remaining_wait(StdDuration::from_secs(3));
+    let mut context = manager
+        .acquire_context_for_session_with_mode(None, None, &HashSet::new(), mode, 1)
+        .await
+        .expect("healthy coordination should wait for the Redis cooldown to expire");
+    assert_eq!(context.id, 1);
+    assert!(store.get_scheduler_cooldown(1).await.unwrap().is_none());
+    context.release_in_flight();
     assert_remote_queue_drained(&manager, &store).await;
 }

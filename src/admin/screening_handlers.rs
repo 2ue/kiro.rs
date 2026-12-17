@@ -205,11 +205,8 @@ impl RuleChange {
             }
             Self::Observe { keyword } => {
                 let keyword = keyword.trim();
-                if keyword.is_empty()
-                    || keyword.chars().count() > 120
-                    || keyword.chars().any(char::is_control)
-                {
-                    return Err("请填写不超过 120 个字符的单行关键词");
+                if keyword.is_empty() || keyword.chars().any(char::is_control) {
+                    return Err("请填写非空的单行关键词");
                 }
             }
         }

@@ -24831,7 +24831,7 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
             let local =
                 HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
                     .await;
-            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
                 &local.base_url,
                 1,
                 1,
@@ -24857,6 +24857,10 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
                 Some(external_manager.clone()),
                 Some(store.clone()),
             );
+            if scope {
+                ready_external_fee_fixture(&external_manager, manager.as_ref(), "/cc/v1/messages")
+                    .await;
+            }
             let session = uuid::Uuid::new_v4().to_string();
             let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", true);
             request
@@ -25439,6 +25443,7 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
         });
         config.request_screening.rules[0].action = ScreeningAction::Block;
         store.save_runtime_config(&config).await.unwrap();
+        let config = store.load_runtime_config().await.unwrap().unwrap();
         let (app, manager) =
             screening_admin_router(config.clone(), store.clone(), external_manager.clone());
         let required = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
@@ -25614,6 +25619,84 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
                 loaded.request_screening.rules
             );
         }
+        let current = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let current: Value = serde_json::from_slice(
+            &axum::body::to_bytes(current.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut oversized = serde_json::to_vec(&json!({
+            "screeningRevision":current["screeningRevision"],
+            "requestScreening":{"observeOnly":true},
+            "reasoningExtractionGuard":{"enabled":true,"mode":"extended"}
+        }))
+        .unwrap();
+        oversized.resize(2 * 1024 * 1024 + 1, b' ');
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/config/request-screening")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut preview_config = config.request_screening.clone();
+        preview_config
+            .rules
+            .push(crate::model::request_screening::ScreeningRule {
+                id: "large-preview".into(),
+                name: "n".repeat(2 * 1024 * 1024),
+                scopes: vec![crate::model::request_screening::ScreeningScope::CurrentUser],
+                keyword_groups: vec![vec!["fixture".into()]],
+                ..Default::default()
+            });
+        let preview_body = serde_json::to_vec(&json!({
+            "config":preview_config,
+            "body":{"messages":[{"role":"user","content":"fixture"}]},
+            "endpoint":"/v1/messages"
+        }))
+        .unwrap();
+        assert!(preview_body.len() > 2 * 1024 * 1024);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/config/request-screening/preview")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(preview_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
         check_screening_incident_admin_routes(
             app,
             store.pool(),
@@ -25732,15 +25815,16 @@ async fn check_screening_incident_admin_routes(
         StatusCode::OK,
     )
     .await;
+    let observed_keyword = "待分析新短语".repeat(30);
     call(
         rules,
-        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        Some(json!({"operation":"observe","keyword":observed_keyword.clone()})),
         StatusCode::OK,
     )
     .await;
     call(
         rules,
-        Some(json!({"operation":"observe","keyword":"待分析新短语"})),
+        Some(json!({"operation":"observe","keyword":observed_keyword.clone()})),
         StatusCode::CONFLICT,
     )
     .await;
@@ -25755,7 +25839,7 @@ async fn check_screening_incident_admin_routes(
     assert_eq!(updated["requestScreening"]["rules"][0]["action"], "observe");
     assert_eq!(
         updated["requestScreening"]["rules"][0]["keywordGroups"],
-        json!([["待分析新短语"]])
+        json!([[observed_keyword]])
     );
     let result = call(
         "/screening/incidents/inc_admin/release",
@@ -26308,6 +26392,34 @@ fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_
     });
 }
 
+// Finish the fixture's first database and coordinator lookup before timing
+// the request. The regular routing preflight still runs on the request path.
+async fn ready_external_fee_fixture(
+    external: &ExternalPoolManager,
+    manager: &MultiTokenManager,
+    endpoint: &str,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if external
+            .has_immediately_available_pool_for_route_and_model(
+                &manager.runtime_config_snapshot().external_pools,
+                endpoint,
+                "claude-sonnet-4-20250514",
+                Duration::from_secs(5),
+            )
+            .await
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "external fee fixture did not become available for {endpoint} within 30 seconds"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 #[test]
 fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
     use crate::model::request_screening::{
@@ -26398,8 +26510,10 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         Some(external_manager.clone()),
                         Some(store.clone()),
                     );
-                    let mut held = Vec::new();
                     if !local_source {
+                        ready_external_fee_fixture(&external_manager, &manager, "/v1/messages")
+                            .await;
+                        let mut held = Vec::new();
                         for _ in 0..2 {
                             held.push(
                                 manager
@@ -26416,20 +26530,11 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                                     .unwrap(),
                             );
                         }
+                        // Only the source receiving the request may free local capacity.
+                        let held = StdMutex::new(held);
+                        *external.state.on_first_hit.lock().unwrap() =
+                            Some(Arc::new(move || held.lock().unwrap().clear()));
                     }
-                    let source_state = external.state.clone();
-                    let release = tokio::spawn(async move {
-                        if !held.is_empty() {
-                            tokio::time::timeout(Duration::from_secs(2), async {
-                                while source_state.hits() == 0 {
-                                    tokio::task::yield_now().await;
-                                }
-                            })
-                            .await
-                            .unwrap();
-                        }
-                        drop(held);
-                    });
                     let response = app
                         .oneshot(handler_eventstream_fault_request_for_path(
                             "/v1/messages",
@@ -26437,7 +26542,6 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         ))
                         .await
                         .unwrap();
-                    release.await.unwrap();
                     let status = response.status();
                     let id = response_request_id(&response);
                     let headers = response.headers().clone();
@@ -26447,14 +26551,23 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                     let body = String::from_utf8_lossy(&bytes);
                     let label =
                         format!("local_source={local_source} stream={stream} target={target}");
-                    assert_eq!(external.state.hits(), 1, "{label}: {body}");
-                    assert_eq!(local.hits(), 1, "{label}: {body}");
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        external.state.hits(),
+                        1,
+                        "{label}: status={status} local_hits={} body={body} record={record:?}",
+                        local.hits()
+                    );
+                    assert_eq!(
+                        local.hits(),
+                        1,
+                        "{label}: status={status} body={body} record={record:?}"
+                    );
                     assert!(
                         !body.contains("private_source_risk")
                             && !body.contains("private_target_technical"),
                         "{label}: {body}"
                     );
-                    let record = usage_record_for_request(&recorder, &id);
                     assert!(
                         record
                             .error_metadata
@@ -27476,6 +27589,7 @@ fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
                     Some(store.clone()),
                 );
                 let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                ready_external_fee_fixture(&external_manager, &manager, "/v1/messages").await;
                 let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
                 // Deterministically fill the real scheduler's queue counter only
                 // after the real source HTTP request. This tests the actual local
@@ -27815,19 +27929,7 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
                         Some(store.clone()),
                     );
                     let (limiter, key) = global_fee_test_limiter(&recorder).await;
-                    // Keep coordinator startup outside the preflight deadline.
-                    // This fixture exercises local validation after one external attempt.
-                    assert!(
-                        external_manager
-                            .has_immediately_available_pool_for_route_and_model(
-                                &manager.runtime_config_snapshot().external_pools,
-                                "/v1/messages",
-                                "claude-sonnet-4-20250514",
-                                Duration::from_secs(5),
-                            )
-                            .await,
-                        "external fixture must be ready before {kind}"
-                    );
+                    ready_external_fee_fixture(&external_manager, &manager, "/v1/messages").await;
                     // Release capacity synchronously at the source's actual
                     // request, so Local parse (not queue timing) owns the exit.
                     let held = Arc::new(StdMutex::new(Some(
