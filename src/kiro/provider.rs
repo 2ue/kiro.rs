@@ -14353,12 +14353,15 @@ impl KiroProvider {
             anyhow::bail!("没有健康且可用于同步模型能力的账号");
         }
         let discovery_round = self.model_discovery_round.fetch_add(1, Ordering::AcqRel) as usize;
+        // One representative per cohort is the only way a contract covering every cohort can be
+        // established; anything above the HTTP budget would starve pagination, so the sampling
+        // ceiling scales with the cohort count but stays below the round's send budget.
+        let attempt_cap = cohort_count.clamp(
+            MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS,
+            MODEL_DISCOVERY_MAX_HTTP_SENDS.saturating_sub(4),
+        );
         let mut samples = Vec::<(usize, u64)>::new();
-        for (cohort_index, cohort) in cohorts
-            .iter()
-            .enumerate()
-            .take(MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS)
-        {
+        for (cohort_index, cohort) in cohorts.iter().enumerate().take(attempt_cap) {
             if !cohort.credential_ids.is_empty() {
                 let index =
                     discovery_round.wrapping_add(cohort_index) % cohort.credential_ids.len();
@@ -14369,10 +14372,10 @@ impl KiroProvider {
         // rotating representative. This detects same-class account drift over repeated syncs
         // without scaling auxiliary RPM with account count.
         let mut secondary_depth = 1usize;
-        while samples.len() < MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS {
+        while samples.len() < attempt_cap {
             let mut added = false;
             for offset in 0..cohort_count {
-                if samples.len() >= MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS {
+                if samples.len() >= attempt_cap {
                     break;
                 }
                 let cohort_index = discovery_round.wrapping_add(offset) % cohort_count;
@@ -14445,8 +14448,11 @@ impl KiroProvider {
 
         if !successful_catalogs.is_empty() {
             let successful_cohort_count = successful_cohorts.len();
-            let complete = cohort_count <= MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS
-                && successful_cohort_count == cohort_count;
+            // A contract is complete when every cohort the round could sample reported. The
+            // previous form also demanded `cohort_count <= 4`, which made any pool with more than
+            // four cohorts permanently "partially observed" and forced native reasoning to fail
+            // closed forever.
+            let complete = successful_cohort_count == cohort_count;
             if !complete {
                 tracing::warn!(
                     attempted,
