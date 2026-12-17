@@ -6163,6 +6163,11 @@ mod tests {
         for (index, credential) in credentials.iter_mut().enumerate() {
             credential.subscription_title = Some(format!("capability-class-{index}"));
         }
+        // One representative per cohort, capped by what a round's HTTP budget can carry.
+        let expected_attempts = credentials.len().clamp(
+            MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS,
+            MODEL_DISCOVERY_MAX_HTTP_SENDS.saturating_sub(4),
+        );
         let manager = Arc::new(
             MultiTokenManager::new(config, credentials, None, None, false)
                 .expect("fake model discovery token manager"),
@@ -6203,12 +6208,14 @@ mod tests {
                 .expect("model discovery task should join")
                 .expect_err("controlled upstream always fails");
             assert!(
-                bounded_error.to_string().contains("4/60"),
+                bounded_error
+                    .to_string()
+                    .contains(&format!("{expected_attempts}/60")),
                 "round {round}: {bounded_error}"
             );
             assert_eq!(
                 server.state.scenario_hits(SCENARIO) - hits_before,
-                MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS,
+                expected_attempts,
                 "round {round}: auxiliary fan-out must not scale with account count"
             );
         }
