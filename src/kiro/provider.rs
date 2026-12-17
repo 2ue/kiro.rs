@@ -74,6 +74,7 @@ const INSUFFICIENT_MODEL_CAPACITY_REASON: &str = "INSUFFICIENT_MODEL_CAPACITY";
 /// credential fan-out independent from the size of the configured account pool.
 const MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS: usize = 4;
 const MODEL_DISCOVERY_MAX_HTTP_SENDS: usize = 20;
+const TIER_MODEL_LIST_FETCH_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
 mod api_keys;
 pub mod model_diagnostics;
@@ -665,8 +666,8 @@ pub struct KiroProvider {
     profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics,
     /// Weak handle to this provider for background work started from `&self` paths.
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
-    /// Tiers whose model list is being fetched, so concurrent calls fetch once.
-    tier_list_fetches: Mutex<HashSet<&'static str>>,
+    /// Per-tier model-list fetch state, including a failure cooldown.
+    tier_list_fetches: Mutex<HashMap<&'static str, TierModelListFetchState>>,
     model_access_reviews: Mutex<HashMap<u64, Instant>>,
     model_access_review_slots: Arc<tokio::sync::Semaphore>,
     /// Historical thinking signatures the upstream rejected, per conversation.
@@ -685,6 +686,12 @@ struct ProviderClientCache {
 
 struct ModelDiscoveryRunGuard<'a> {
     flag: &'a AtomicBool,
+}
+
+#[derive(Default)]
+struct TierModelListFetchState {
+    in_flight: bool,
+    retry_after: Option<Instant>,
 }
 
 impl<'a> ModelDiscoveryRunGuard<'a> {
@@ -6751,6 +6758,95 @@ mod tests {
         (hits, KiroProvider::attempts_from_error(&error))
     }
 
+    async fn call_free_model_filter_provider(
+        server: &FakeBadRequestServer,
+        scenario: &str,
+        account_models_by_credential: &[&[&str]],
+    ) -> (
+        usize,
+        usize,
+        Vec<crate::kiro::call_trace::KiroCredentialAttempt>,
+    ) {
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 2;
+        config.credential_retry_max_attempts = 20;
+        config.subscription_model_lists.insert(
+            "free".to_string(),
+            crate::model::config::SubscriptionModelList {
+                models: vec!["claude-sonnet-4".to_string()],
+                source: "manual".to_string(),
+                updated_at: None,
+                source_credential_id: None,
+                metadata: Default::default(),
+            },
+        );
+        let mut credentials = fake_bad_request_credentials(4);
+        for (index, credential) in credentials.iter_mut().enumerate() {
+            credential.subscription_title = Some("KIRO FREE".to_string());
+            credential.supported_models = account_models_by_credential
+                .get(index)
+                .copied()
+                .unwrap_or_default()
+                .iter()
+                .map(|model| (*model).to_string())
+                .collect();
+            credential.profile_arn = Some(
+                "arn:aws:codewhisperer:us-east-1:123456789012:profile/FREE_MODEL_FILTER"
+                    .to_string(),
+            );
+        }
+        let manager = Arc::new(
+            MultiTokenManager::new(config, credentials, None, None, false)
+                .expect("Free model-filter token manager"),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let request_body = serde_json::json!({
+            "testScenario": scenario,
+            "conversationState": {
+                "conversationId": format!("free-model-filter-{scenario}"),
+                "currentMessage": {
+                    "userInputMessage": {
+                        "content": "test",
+                        "modelId": "claude-sonnet-4"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let budget = Arc::new(InferenceAttemptBudget::new(4));
+        let hits_before = server.state.scenario_hits(scenario);
+        let total_hits_before = server.state.total_hits.load(Ordering::Relaxed);
+        let error = match provider
+            .call_api_with_context_with_request_id_and_attempt_budget(
+                &request_body,
+                Some("req-free-model-filter"),
+                AcquireMode::WaitForCapacity,
+                1,
+                Some("claude-sonnet-4"),
+                budget.clone(),
+                false,
+            )
+            .await
+        {
+            Ok(_) => panic!("fake upstream must return a controlled error"),
+            Err(error) => error,
+        };
+        let hits = server.state.scenario_hits(scenario) - hits_before;
+        assert_eq!(
+            server.state.total_hits.load(Ordering::Relaxed) - total_hits_before,
+            hits,
+            "Free model-filter request must not cause auxiliary upstream calls"
+        );
+        (
+            hits,
+            budget.snapshot().consumed as usize,
+            KiroProvider::attempts_from_error(&error),
+        )
+    }
+
     fn fake_thinking_signature_provider(
         base_url: &str,
         pool_size: usize,
@@ -8324,6 +8420,128 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn free_account_model_filters_gate_upstream_sends_and_retries() {
+        let server = FakeBadRequestServer::start().await;
+
+        let (hits, consumed, attempts) = call_free_model_filter_provider(
+            &server,
+            "provider_status_500",
+            &[
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+            ],
+        )
+        .await;
+        assert_eq!(hits, 0, "no Free account allows the requested model");
+        assert_eq!(consumed, 0, "an unavailable model spends no send budget");
+        assert!(attempts.is_empty(), "no upstream attempt is recorded");
+
+        let (hits, consumed, attempts) = call_free_model_filter_provider(
+            &server,
+            "model_unavailable",
+            &[
+                &["claude-opus-4"],
+                &["claude-sonnet-4"],
+                &["claude-opus-4"],
+                &["claude-sonnet-4"],
+            ],
+        )
+        .await;
+        assert_eq!(hits, 2, "only compatible accounts receive bounded retries");
+        assert_eq!(consumed, 2, "each retry consumes one physical send");
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|attempt| attempt.credential_id)
+                .collect::<HashSet<_>>()
+                .len(),
+            2,
+            "compatible retry dispatch rotates only through matching Free accounts"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_automatic_free_model_list_fetch_is_cooldown_limited_and_recovers() {
+        let server = FakeBadRequestServer::start().await;
+        let mut credentials = fake_bad_request_credentials(1);
+        credentials[0].subscription_title = Some("KIRO FREE".to_string());
+        credentials[0].profile_arn = Some(
+            "arn:aws:codewhisperer:us-east-1:123456789012:profile/FREE_FETCH_RETRY".to_string(),
+        );
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 2;
+        let manager = Arc::new(
+            MultiTokenManager::new(config, credentials, None, None, false)
+                .expect("Free model-list retry token manager"),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider = Arc::new(KiroProvider::with_proxy(
+            manager,
+            None,
+            endpoints,
+            "ide".to_string(),
+        ));
+        provider.attach_runtime();
+
+        let scenario = "model_discovery_failure";
+        let initial_hits = server.state.scenario_hits(scenario);
+        provider.ensure_tier_model_list_for(1, "free");
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while server.state.scenario_hits(scenario) < initial_hits + 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            loop {
+                let in_flight = provider
+                    .tier_list_fetches
+                    .lock()
+                    .get("free")
+                    .is_some_and(|state| state.in_flight);
+                if !in_flight {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("first Free catalog fetch must complete");
+        assert_eq!(
+            server.state.scenario_hits(scenario) - initial_hits,
+            1,
+            "concurrent calls coalesce into one discovery"
+        );
+
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            server.state.scenario_hits(scenario) - initial_hits,
+            1,
+            "a failed discovery cannot be retriggered on every request"
+        );
+
+        provider
+            .tier_list_fetches
+            .lock()
+            .get_mut("free")
+            .expect("failed fetch state remains available")
+            .retry_after = Some(Instant::now() - std::time::Duration::from_millis(1));
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while server.state.scenario_hits(scenario) < initial_hits + 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("Free catalog discovery becomes retryable after cooldown");
+        assert_eq!(server.state.scenario_hits(scenario) - initial_hits, 2);
     }
 
     #[tokio::test]
@@ -11979,7 +12197,7 @@ impl KiroProvider {
             profile_arn_discovery_policy: ProfileArnDiscoveryPolicy::default(),
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
             self_handle: std::sync::OnceLock::new(),
-            tier_list_fetches: Mutex::new(HashSet::new()),
+            tier_list_fetches: Mutex::new(HashMap::new()),
             model_access_reviews: Mutex::new(HashMap::new()),
             model_access_review_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             rejected_reasoning_signatures: Default::default(),
@@ -14526,25 +14744,45 @@ impl KiroProvider {
     /// Fetches the tier list from credential `id` when `tier` is auto-listed and has no list yet.
     /// The stored list then restricts every account of that tier through the normal model check.
     fn ensure_tier_model_list_for(&self, id: u64, tier: &'static str) {
-        if !Self::AUTO_LISTED_TIERS.contains(&tier)
-            || self
-                .token_manager
-                .runtime_config()
-                .subscription_model_lists
-                .get(tier)
-                .is_some_and(|list| !list.models.is_empty())
+        if !Self::AUTO_LISTED_TIERS.contains(&tier) {
+            return;
+        }
+        if self
+            .token_manager
+            .runtime_config()
+            .subscription_model_lists
+            .get(tier)
+            .is_some_and(|list| !list.models.is_empty())
         {
+            self.tier_list_fetches.lock().remove(tier);
             return;
         }
         let Some(provider) = self.self_handle() else {
             return;
         };
-        if !provider.tier_list_fetches.lock().insert(tier) {
-            return;
+        {
+            let now = Instant::now();
+            let mut fetches = provider.tier_list_fetches.lock();
+            let state = fetches.entry(tier).or_default();
+            if state.in_flight
+                || state
+                    .retry_after
+                    .is_some_and(|retry_after| retry_after > now)
+            {
+                return;
+            }
+            state.in_flight = true;
         }
         tokio::spawn(async move {
-            provider.auto_fetch_subscription_model_list(id, tier).await;
-            provider.tier_list_fetches.lock().remove(tier);
+            let succeeded = provider.auto_fetch_subscription_model_list(id, tier).await;
+            let mut fetches = provider.tier_list_fetches.lock();
+            if succeeded {
+                fetches.remove(tier);
+            } else {
+                let state = fetches.entry(tier).or_default();
+                state.in_flight = false;
+                state.retry_after = Some(Instant::now() + TIER_MODEL_LIST_FETCH_FAILURE_COOLDOWN);
+            }
         });
     }
 
@@ -14580,9 +14818,12 @@ impl KiroProvider {
     }
 
     /// Fetches the model list of `tier` from credential `id` and stores it unless the tier got a
-    /// list in the meantime. A failed or empty fetch stores nothing, so the tier stays
-    /// unrestricted and the next call to one of its accounts tries again.
-    pub(crate) async fn auto_fetch_subscription_model_list(&self, id: u64, tier: &'static str) {
+    /// list in the meantime. Failed and empty fetches remain retryable after a cooldown.
+    pub(crate) async fn auto_fetch_subscription_model_list(
+        &self,
+        id: u64,
+        tier: &'static str,
+    ) -> bool {
         let discovered = match self.list_available_models_for_credential(id).await {
             Ok(models) => models,
             Err(error) => {
@@ -14592,7 +14833,7 @@ impl KiroProvider {
                     "自动获取订阅等级模型列表失败: {}",
                     error
                 );
-                return;
+                return false;
             }
         };
         let metadata = discovered
@@ -14611,7 +14852,7 @@ impl KiroProvider {
                 tier,
                 "自动获取订阅等级模型列表返回空列表，未保存"
             );
-            return;
+            return false;
         }
         let count = models.len();
         let list = crate::model::config::SubscriptionModelList {
@@ -14631,9 +14872,13 @@ impl KiroProvider {
                 count,
                 "已自动保存订阅等级模型列表"
             ),
-            Ok(false) => {}
-            Err(error) => tracing::warn!(tier, "保存订阅等级模型列表失败: {}", error),
+            Ok(false) => return true,
+            Err(error) => {
+                tracing::warn!(tier, "保存订阅等级模型列表失败: {}", error);
+                return false;
+            }
         }
+        true
     }
 
     fn spawn_model_access_review(self: &Arc<Self>, id: u64) {
