@@ -6855,6 +6855,10 @@ mod tests {
                 "assistant_prefill_bad_request",
             ),
             (
+                r#"{"message":"Request exceeds the maximum allowed size"}"#,
+                "content_length_exceeds_threshold",
+            ),
+            (
                 r#"{"message":"profileArn is required for this request"}"#,
                 "profile_arn_bad_request",
             ),
@@ -19042,6 +19046,7 @@ impl KiroProvider {
             || lower.contains("payload is too large")
             || lower.contains("request payload is too large")
             || lower.contains("request body is too large")
+            || lower.contains("request exceeds the maximum allowed size")
             || lower.contains("content length exceeded")
             || lower.contains("content length exceeds")
         {

@@ -4497,6 +4497,8 @@ enum HandlerEventStreamFault {
     ModelAccessRestrictedCodeJson,
     ConfiguredRiskMarkerThenPending,
     ModelAccessRestrictedThenNormal,
+    RestrictedThenInvalid,
+    RestrictedTwice,
     PartialOutputRefusal,
     ToolThenRefusalSameChunk,
     CommittedTextThenToolRefusal,
@@ -4828,7 +4830,14 @@ async fn handler_eventstream_fault_upstream(
             handler_eventstream_unavailable_tool_body(false, false)
         });
     }
-    if hit > 1 {
+    if matches!(state.fault, HandlerEventStreamFault::RestrictedThenInvalid) && hit > 1 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"message":"Invalid input","reason":"REQUEST_BODY_INVALID"})),
+        )
+            .into_response();
+    }
+    if hit > 1 && !matches!(state.fault, HandlerEventStreamFault::RestrictedTwice) {
         return match state.fault {
             HandlerEventStreamFault::SignatureInvalidThenJsonLabeledEventStreamSuccess => {
                 handler_eventstream_json_labeled_bytes_response(handler_eventstream_normal_body())
@@ -5102,8 +5111,10 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::CompletedWithoutContentEveryAttempt => {
             handler_eventstream_bytes_response(handler_eventstream_completed_without_content_body())
         }
-        HandlerEventStreamFault::ModelAccessRestrictedThenNormal => {
-            if state.hits.load(Ordering::Acquire) > 1 {
+        HandlerEventStreamFault::RestrictedThenInvalid
+        | HandlerEventStreamFault::RestrictedTwice
+        | HandlerEventStreamFault::ModelAccessRestrictedThenNormal => {
+            if state.hits.load(Ordering::Acquire) > 1 && !matches!(state.fault, HandlerEventStreamFault::RestrictedTwice) {
                 handler_eventstream_bytes_response(handler_eventstream_normal_body())
             } else {
                 handler_eventstream_bytes_response(eventstream_test_frame(
@@ -24351,5 +24362,89 @@ fn error_followup_eof_buffered_text_success_records_committed_delivery() {
             "first semantic content and final events are flushed at EOF before the success snapshot"
         );
         assert_eq!(upstream.hits(), 1);
+    });
+}
+
+#[test]
+fn thinking_placeholder_preserves_initial_tool_validation() {
+    run_handler_fixture_on_large_stack_thread("initial-tool-thinking", || async {
+        for timeline in [true, false] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::InvalidToolInputThenRecover,
+            )
+            .await;
+            let (app, recorder, _) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                4,
+                1,
+                |config| {
+                    config.empty_response_policy = EmptyResponsePolicy::default();
+                    configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 4);
+                    config.body_conversion.official_thinking_timeline = timeline;
+                    config.stream_pre_output_hold_secs = 180;
+                    config.empty_response_policy.scenarios.insert(
+                        EmptyResponseScenario::IncompleteTool,
+                        EmptyResponseRule::retry(1),
+                    );
+                },
+                None,
+            );
+            let (status, id, body) =
+                call_handler_eventstream_fault_on_path(app, "/v1/messages", true).await;
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            assert_eq!(upstream.hits(), 2);
+            assert_eq!(body.matches("event: message_start").count(), 1);
+            assert!(body.contains("recovered-ok"));
+            assert!(!body.contains("printf broken"));
+            assert_eq!(record.credential_attempts.len(), 2);
+            assert_ne!(
+                record.credential_attempts[0].credential_id,
+                record.credential_attempts[1].credential_id
+            );
+        }
+    });
+}
+
+#[test]
+fn restricted_retry_is_terminal_and_retains_failed_sends() {
+    run_handler_fixture_on_large_stack_thread("restricted-retry", || async {
+        for fault in [
+            HandlerEventStreamFault::RestrictedThenInvalid,
+            HandlerEventStreamFault::RestrictedTwice,
+        ] {
+            for timeline in [true, false] {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, _) = handler_eventstream_fault_router_with_manager(
+                    &upstream.base_url,
+                    6,
+                    1,
+                    |config| {
+                        config.body_conversion.official_thinking_timeline = timeline;
+                        config.request_screening.session_protection.enabled = false;
+                        config.empty_response_policy = EmptyResponsePolicy::default();
+                        config.credential_warmup_requests = 0;
+                        config.kiro_upstream_stream_retry_max_attempts = 6;
+                        config.inference_upstream_max_attempts = 16;
+                        config.stream_pre_output_hold_secs = 180;
+                    },
+                    None,
+                );
+                let (status, id, _) =
+                    call_handler_eventstream_fault_on_path(app, "/v1/messages", true).await;
+                let record = usage_record_for_request(&recorder, &id);
+                let trace = serde_json::to_value(&record.latency_trace).unwrap();
+                assert_eq!(status, StatusCode::BAD_GATEWAY);
+                assert_eq!(upstream.hits(), 2);
+                assert_eq!(record.credential_attempts.len(), 2);
+                assert_eq!(trace["inferenceAttempts"]["consumed"], 2);
+                assert_eq!(
+                    trace["streamRetryReasons"],
+                    json!(["model_access_restricted:sends=1"])
+                );
+                assert_ne!(record.error_type.as_deref(), Some("empty_response"));
+            }
+        }
     });
 }

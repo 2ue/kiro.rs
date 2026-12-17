@@ -1,17 +1,28 @@
 //! JSON Schema normalization for Kiro tool definitions.
 
+const KIRO_MAX_TOOL_STRING_CHARS: u64 = 4_194_304;
+const KIRO_MAX_TOOL_ARRAY_ITEMS: u64 = 10_000;
+
 /// 规范化 JSON Schema，修复 MCP/OpenAPI/Zod 工具定义中常见的兼容性问题。
 ///
 /// 上游按 draft 2020-12 校验工具 `input_schema`，但 Claude Code / MCP 工具定义
 /// 经常混入旧 draft、OpenAPI 或简写结构。这里保守清洗成 Kiro/Anthropic 更容易
 /// 接受的 JSON Schema 子集，避免单个脏工具 schema 导致整次请求被 400 拒绝。
 pub(super) fn normalize_json_schema(schema: serde_json::Value) -> serde_json::Value {
+    normalize_json_schema_with_report(schema).0
+}
+
+pub(super) fn normalize_json_schema_with_report(
+    schema: serde_json::Value,
+) -> (serde_json::Value, u32) {
     let serde_json::Value::Object(mut obj) = schema else {
-        return empty_object_schema();
+        return (empty_object_schema(), 0);
     };
 
     normalize_schema_object(&mut obj, true);
     flatten_root_schema_combinators(&mut obj);
+    let mut adjusted_limits = 0;
+    clamp_schema_tree(&mut obj, &mut adjusted_limits);
     obj.insert(
         "type".to_string(),
         serde_json::Value::String("object".to_string()),
@@ -22,7 +33,73 @@ pub(super) fn normalize_json_schema(schema: serde_json::Value) -> serde_json::Va
             serde_json::Value::Object(serde_json::Map::new()),
         );
     }
-    serde_json::Value::Object(obj)
+    (serde_json::Value::Object(obj), adjusted_limits)
+}
+
+fn clamp_schema_tree(schema: &mut serde_json::Map<String, serde_json::Value>, adjusted: &mut u32) {
+    for (key, minimum_key, maximum) in [
+        ("maxLength", "minLength", KIRO_MAX_TOOL_STRING_CHARS),
+        ("maxItems", "minItems", KIRO_MAX_TOOL_ARRAY_ITEMS),
+    ] {
+        let minimum = schema.get(minimum_key).and_then(serde_json::Value::as_u64);
+        if minimum.is_some_and(|minimum| minimum > maximum) {
+            continue;
+        }
+        if let Some(value) = schema.get_mut(key)
+            && let Some(limit) = value.as_u64()
+            && limit > maximum
+        {
+            *value = serde_json::Value::from(maximum);
+            *adjusted = adjusted.saturating_add(1);
+        }
+    }
+
+    for key in [
+        "properties",
+        "patternProperties",
+        "$defs",
+        "dependentSchemas",
+    ] {
+        if let Some(serde_json::Value::Object(children)) = schema.get_mut(key) {
+            for child in children.values_mut() {
+                if let serde_json::Value::Object(child) = child {
+                    clamp_schema_tree(child, adjusted);
+                }
+            }
+        }
+    }
+    for key in [
+        "items",
+        "contains",
+        "propertyNames",
+        "not",
+        "if",
+        "then",
+        "else",
+    ] {
+        if let Some(child) = schema.get_mut(key) {
+            match child {
+                serde_json::Value::Object(child) => clamp_schema_tree(child, adjusted),
+                serde_json::Value::Array(children) => {
+                    for child in children {
+                        if let serde_json::Value::Object(child) = child {
+                            clamp_schema_tree(child, adjusted);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for key in ["oneOf", "anyOf", "allOf", "prefixItems"] {
+        if let Some(serde_json::Value::Array(children)) = schema.get_mut(key) {
+            for child in children {
+                if let serde_json::Value::Object(child) = child {
+                    clamp_schema_tree(child, adjusted);
+                }
+            }
+        }
+    }
 }
 
 fn flatten_root_schema_combinators(obj: &mut serde_json::Map<String, serde_json::Value>) {
