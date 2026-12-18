@@ -472,3 +472,68 @@ async fn scenario_http_options_preview_and_effective_route_report_platform_appli
     assert!(!ignored.contains(&json!("features.returnRequestModel")));
     postgres.drop_test_schema().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn routes_http_preserves_wire_format_and_rejects_stale_forms() {
+    use axum::http::header::{ETAG, IF_MATCH};
+    let Some((mut service, postgres, _redis)) = setup().await else {
+        return;
+    };
+    let initial = postgres
+        .save_runtime_config_returning_version(&service.runtime.snapshot())
+        .await
+        .unwrap();
+    let config = postgres.load_runtime_config().await.unwrap().unwrap();
+    service.runtime =
+        crate::config::runtime::RuntimeConfigStore::new(config, Some(postgres.clone()));
+    let app = crate::admin::create_admin_router(crate::admin::middleware::AdminState::new(
+        "g5-admin-key-12345678",
+        service,
+    ));
+    let send = |method: &str, tag: Option<&str>, payload: &Value| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri("/routes")
+            .header("x-api-key", "g5-admin-key-12345678")
+            .header("content-type", "application/json");
+        if let Some(tag) = tag {
+            builder = builder.header(IF_MATCH, tag)
+        }
+        app.clone()
+            .oneshot(builder.body(Body::from(payload.to_string())).unwrap())
+    };
+    let get = send("GET", None, &Value::Null).await.unwrap();
+    assert_eq!(get.status(), StatusCode::OK);
+    let tag = get.headers()[ETAG].to_str().unwrap().to_owned();
+    assert_eq!(tag, format!("\"{initial}\""));
+    let mut routes: Value = serde_json::from_slice(
+        &axum::body::to_bytes(get.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(routes.is_array());
+    routes[0]["retryMaxAttempts"] = json!(2);
+    let put = send("PUT", Some(&tag), &routes).await.unwrap();
+    assert_eq!(put.status(), StatusCode::OK);
+    let version = put.headers()[ETAG].to_str().unwrap().to_owned();
+    assert_eq!(version, format!("\"{}\"", initial + 1));
+    for bad in [&tag[..], "broken", "W/\"2\""] {
+        routes[0]["retryMaxAttempts"] = json!(1);
+        assert_eq!(
+            send("PUT", Some(bad), &routes).await.unwrap().status(),
+            StatusCode::PRECONDITION_FAILED
+        );
+    }
+    let loaded = postgres.load_runtime_config().await.unwrap().unwrap();
+    assert_eq!(loaded.routes.routes[0].retry_max_attempts, Some(2));
+    assert_eq!(loaded.storage_revision, Some(initial + 1));
+    assert_eq!(
+        send("PUT", None, &routes).await.unwrap().status(),
+        StatusCode::OK
+    );
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[path = "configuration_lifecycle_tests.rs"]
+mod configuration_lifecycle_tests;

@@ -401,6 +401,11 @@ fn normalize_package(package: &mut ConfigPackage) -> Result<usize, AdminServiceE
         )
         .map_err(invalid)?;
     }
+    for account in &mut package.accounts {
+        if let Some(name) = account["name"].as_str() {
+            account["name"] = json!(name.trim());
+        }
+    }
     for items in [&package.model_pricing, &package.manual_models] {
         let mut keys = BTreeSet::new();
         for item in items {
@@ -834,7 +839,13 @@ pub(crate) async fn publish_runtime_change(config: &Config) {
                 "{}:events:runtime_config_changed",
                 config.redis.key_prefix
             ))
-            .arg("{\"reason\":\"admin_config_changed\"}")
+            .arg(
+                serde_json::json!({
+                    "reason":"admin_config_changed",
+                    "generation":config.storage_revision,
+                })
+                .to_string(),
+            )
             .query_async::<i64>(&mut connection)
             .await?;
         Ok::<_, anyhow::Error>(())

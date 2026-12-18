@@ -12,7 +12,7 @@ impl PostgresStore {
         error_message: Option<&str>,
         mut detail: serde_json::Value,
     ) -> anyhow::Result<()> {
-        if object_type == "account"
+        if matches!(object_type, "account" | "credential")
             && detail.get("platform").is_none()
             && let Some(id) = object_id.and_then(|id| id.parse::<i64>().ok())
         {
@@ -27,12 +27,43 @@ impl PostgresStore {
                 detail.insert("platform".to_string(), platform.into());
             }
         }
+        let account_event = detail
+            .get("accountEvent")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let account_source = detail
+            .get("accountSource")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let platform = detail
+            .get("platform")
+            .and_then(|value| value.as_str())
+            .or_else(|| {
+                (matches!(object_type, "account" | "credential") || account_event.is_some())
+                    .then_some("claude")
+            })
+            .map(str::to_owned);
+        let target_label = detail
+            .get("targetLabel")
+            .or_else(|| detail.get("accountLabel"))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let credential_label = detail
+            .get("credentialLabel")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let resource_revision = detail.get("revision").and_then(serde_json::Value::as_i64);
+        let config_generation = detail
+            .get("configGeneration")
+            .and_then(serde_json::Value::as_i64);
         sqlx::query(
             r#"
             INSERT INTO admin_audit_logs (
-                actor, action, object_type, object_id, success, error_message, detail, created_at
+                actor, action, object_type, object_id, success, error_message, detail,
+                account_event, account_source, platform, target_label, credential_label,
+                resource_revision, config_generation, structured_version, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, now())
             "#,
         )
         .bind(actor)
@@ -42,6 +73,13 @@ impl PostgresStore {
         .bind(success)
         .bind(error_message)
         .bind(detail)
+        .bind(account_event)
+        .bind(account_source)
+        .bind(platform)
+        .bind(target_label)
+        .bind(credential_label)
+        .bind(resource_revision)
+        .bind(config_generation)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -58,7 +96,7 @@ impl PostgresStore {
         let limit = if limit == 0 { 20 } else { limit.min(1000) };
         let offset = page.saturating_sub(1).saturating_mul(limit);
         let mut builder = QueryBuilder::<Postgres>::new(
-            "SELECT id, created_at, actor, action, object_type, object_id, success, error_message, detail FROM admin_audit_logs WHERE TRUE",
+            "SELECT id, created_at, actor, action, object_type, object_id, success, error_message, detail, account_event, account_source, platform, target_label, credential_label FROM admin_audit_logs WHERE TRUE",
         );
         push_admin_audit_log_filter(&mut builder, filter);
         builder.push(" ORDER BY created_at DESC, id DESC OFFSET ");
@@ -74,16 +112,13 @@ impl PostgresStore {
                 let created_at: DateTime<Utc> = row.try_get("created_at")?;
                 let object_type: String = row.try_get("object_type")?;
                 let detail: serde_json::Value = row.try_get("detail")?;
-                let platform = detail
-                    .get("platform")
-                    .and_then(|value| value.as_str())
-                    .and_then(Platform::parse)
-                    .or_else(|| {
-                        (detail.get("platform").is_none()
-                            && (matches!(object_type.as_str(), "account" | "credential")
-                                || detail.get("accountEvent").is_some()))
-                        .then_some(Platform::Claude)
-                    });
+                let platform: Option<String> = row.try_get("platform")?;
+                let platform = platform.as_deref().and_then(Platform::parse).or_else(|| {
+                    (platform.is_none()
+                        && (matches!(object_type.as_str(), "account" | "credential")
+                            || detail.get("accountEvent").is_some()))
+                    .then_some(Platform::Claude)
+                });
                 Ok(AdminAuditLogRow {
                     platform,
                     id: row.try_get("id")?,
@@ -117,16 +152,16 @@ impl PostgresStore {
     ) -> anyhow::Result<Vec<AccountEventSummaryRow>> {
         let rows = sqlx::query(
             r#"
-            SELECT detail->>'accountEvent' AS event,
+            SELECT COALESCE(account_event, detail->>'accountEvent') AS event,
                    COUNT(*) AS events,
                    COUNT(DISTINCT (object_type, object_id)) AS accounts
             FROM admin_audit_logs
-            WHERE detail ? 'accountEvent'
+            WHERE COALESCE(account_event, detail->>'accountEvent') IS NOT NULL
               AND created_at >= $1
               AND ($3::timestamptz IS NULL OR created_at < $3)
-              AND ($2::text IS NULL OR detail->>'accountSource' = $2)
+              AND ($2::text IS NULL OR COALESCE(account_source, detail->>'accountSource') = $2)
               AND ($4::text IS NULL OR object_id = $4)
-            GROUP BY detail->>'accountEvent'
+            GROUP BY COALESCE(account_event, detail->>'accountEvent')
             "#,
         )
         .bind(since)
@@ -160,7 +195,7 @@ impl PostgresStore {
                 .await;
         };
         let rows = sqlx::query(
-            "SELECT detail->>'accountEvent' AS event, COUNT(*) AS events, COUNT(DISTINCT (object_type, object_id)) AS accounts FROM admin_audit_logs WHERE detail ? 'accountEvent' AND created_at >= $1 AND ($3::timestamptz IS NULL OR created_at < $3) AND ($2::text IS NULL OR detail->>'accountSource' = $2) AND ($4::text IS NULL OR object_id = $4) AND COALESCE(detail->>'platform', 'claude') = $5 GROUP BY detail->>'accountEvent'"
+            "SELECT COALESCE(account_event, detail->>'accountEvent') AS event, COUNT(*) AS events, COUNT(DISTINCT (object_type, object_id)) AS accounts FROM admin_audit_logs WHERE COALESCE(account_event, detail->>'accountEvent') IS NOT NULL AND created_at >= $1 AND ($3::timestamptz IS NULL OR created_at < $3) AND ($2::text IS NULL OR COALESCE(account_source, detail->>'accountSource') = $2) AND ($4::text IS NULL OR object_id = $4) AND COALESCE(platform, detail->>'platform', CASE WHEN object_type IN ('account','credential') OR detail ? 'accountEvent' THEN 'claude' END) = $5 GROUP BY COALESCE(account_event, detail->>'accountEvent')"
         ).bind(since).bind(source).bind(until).bind(account_id.map(|id|id.to_string())).bind(platform.as_str())
             .fetch_all(&self.pool).await?;
         rows.into_iter()
@@ -220,6 +255,72 @@ impl PostgresStore {
         .rows_affected();
         tx.commit().await?;
         Ok(removed)
+    }
+
+    pub async fn backfill_structured_admin_audit_logs(
+        &self,
+        batch_size: usize,
+    ) -> anyhow::Result<u64> {
+        let batch_size = batch_size.clamp(1, 1000);
+        let mut total = 0_u64;
+        loop {
+            let updated = sqlx::query(
+                r#"
+                WITH batch AS (
+                    SELECT id
+                    FROM admin_audit_logs
+                    WHERE structured_version = 0
+                    ORDER BY id
+                    LIMIT $1
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE admin_audit_logs AS logs
+                SET account_event = NULLIF(logs.detail->>'accountEvent', ''),
+                    account_source = NULLIF(logs.detail->>'accountSource', ''),
+                    platform = COALESCE(
+                        NULLIF(logs.detail->>'platform', ''),
+                        CASE
+                            WHEN logs.object_type IN ('account', 'credential')
+                              OR logs.detail ? 'accountEvent'
+                            THEN 'claude'
+                        END
+                    ),
+                    target_label = COALESCE(
+                        NULLIF(logs.detail->>'targetLabel', ''),
+                        NULLIF(logs.detail->>'accountLabel', '')
+                    ),
+                    credential_label = NULLIF(logs.detail->>'credentialLabel', ''),
+                    resource_revision = CASE
+                        WHEN logs.detail->>'revision' ~ '^[0-9]+$'
+                        THEN (logs.detail->>'revision')::bigint
+                    END,
+                    config_generation = CASE
+                        WHEN logs.detail->>'configGeneration' ~ '^[0-9]+$'
+                        THEN (logs.detail->>'configGeneration')::bigint
+                    END,
+                    structured_version = 1
+                FROM batch
+                WHERE logs.id = batch.id
+                "#,
+            )
+            .bind(usize_to_i64(batch_size))
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+            total = total.saturating_add(updated);
+            if updated == 0 {
+                break;
+            }
+        }
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM admin_audit_logs WHERE structured_version = 0)",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if pending {
+            anyhow::bail!("部分审计记录仍被并发事务锁定，请再次运行结构化回填维护任务");
+        }
+        Ok(total)
     }
 
     /// Usage of one request API key from the usage rollups, in the units key limits use.
@@ -472,19 +573,19 @@ pub(super) fn push_admin_audit_log_filter(
             .map(str::to_string)
     }
     if let Some(platform) = filter.platform {
-        builder.push(" AND (CASE WHEN detail ? 'platform' THEN detail->>'platform' WHEN object_type IN ('account', 'credential') OR detail ? 'accountEvent' THEN 'claude' ELSE NULL END) = ").push_bind(platform.as_str());
+        builder.push(" AND COALESCE(platform, detail->>'platform', CASE WHEN object_type IN ('account', 'credential') OR detail ? 'accountEvent' THEN 'claude' END) = ").push_bind(platform.as_str());
     }
     if filter.account_events_only {
-        builder.push(" AND detail ? 'accountEvent'");
+        builder.push(" AND COALESCE(account_event, detail->>'accountEvent') IS NOT NULL");
     }
     if let Some(event) = present(&filter.account_event) {
         builder
-            .push(" AND detail->>'accountEvent' = ")
+            .push(" AND COALESCE(account_event, detail->>'accountEvent') = ")
             .push_bind(event);
     }
     if let Some(source) = present(&filter.account_source) {
         builder
-            .push(" AND detail->>'accountSource' = ")
+            .push(" AND COALESCE(account_source, detail->>'accountSource') = ")
             .push_bind(source);
     }
     if let Some(object_type) = present(&filter.object_type) {
@@ -496,7 +597,7 @@ pub(super) fn push_admin_audit_log_filter(
     if let Some(query) = present(&filter.account_query) {
         let pattern = format!("%{}%", escape_like_pattern(&query));
         builder
-            .push(" AND (COALESCE(detail->>'accountLabel', detail->>'credentialLabel', '') ILIKE ")
+            .push(" AND (COALESCE(target_label, detail->>'accountLabel', credential_label, detail->>'credentialLabel', '') ILIKE ")
             .push_bind(pattern.clone())
             .push(" ESCAPE '\\' OR object_id = ")
             .push_bind(query.trim_start_matches('#').to_string())
@@ -535,7 +636,7 @@ pub(super) fn push_admin_audit_log_filter(
             .push_bind(pattern.clone())
             .push(" ESCAPE '\\' OR COALESCE(error_message, '') ILIKE ")
             .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR COALESCE(detail->>'accountLabel', detail->>'credentialLabel', '') ILIKE ")
+            .push(" ESCAPE '\\' OR COALESCE(target_label, detail->>'accountLabel', credential_label, detail->>'credentialLabel', '') ILIKE ")
             .push_bind(pattern)
             .push(" ESCAPE '\\')");
     }

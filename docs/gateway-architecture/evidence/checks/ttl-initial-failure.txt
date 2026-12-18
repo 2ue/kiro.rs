@@ -1,0 +1,12 @@
+failures:
+
+---- dispatch::tests::selection::account_static_eligibility_ttl_recovers_cross_instance_changes_for_three_rounds stdout ----
+
+thread 'dispatch::tests::selection::account_static_eligibility_ttl_recovers_cross_instance_changes_for_three_rounds' (2273568) panicked at src/dispatch/tests/selection.rs:2348:9:
+round 0: the first expired read returns same-generation stale while refreshing
+
+
+failures:
+    dispatch::tests::selection::account_static_eligibility_ttl_recovers_cross_instance_changes_for_three_rounds
+
+test result: FAILED. 1820 passed; 1 failed; 13 ignored; 0 measured; 0 filtered out; finished in 1078.71s

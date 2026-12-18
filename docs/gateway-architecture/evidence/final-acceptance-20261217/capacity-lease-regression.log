@@ -1,0 +1,1171 @@
+validation-build-admission scope=final-dispatch-regressions admitted=true available_kib=930829460 floor_kib=20971520 active_reserved_kib=0 requested_kib=12582912 incremental=0
+   Compiling proc-macro2 v1.0.103
+   Compiling quote v1.0.42
+   Compiling unicode-ident v1.0.22
+   Compiling cfg-if v1.0.4
+   Compiling libc v0.2.178
+   Compiling serde v1.0.228
+   Compiling serde_core v1.0.228
+   Compiling pin-project-lite v0.2.16
+   Compiling futures-core v0.3.31
+   Compiling shlex v1.3.0
+   Compiling find-msvc-tools v0.1.6
+   Compiling bytes v1.11.0
+   Compiling memchr v2.7.6
+   Compiling parking_lot_core v0.9.12
+   Compiling version_check v0.9.5
+   Compiling scopeguard v1.2.0
+   Compiling once_cell v1.21.3
+   Compiling stable_deref_trait v1.2.1
+   Compiling typenum v1.19.0
+   Compiling itoa v1.0.17
+   Compiling slab v0.4.11
+   Compiling autocfg v1.5.0
+   Compiling pin-utils v0.1.0
+   Compiling log v0.4.29
+   Compiling writeable v0.6.2
+   Compiling futures-task v0.3.31
+   Compiling futures-sink v0.3.31
+   Compiling lock_api v0.4.14
+   Compiling futures-io v0.3.31
+   Compiling litemap v0.8.1
+   Compiling equivalent v1.0.2
+   Compiling icu_normalizer_data v2.1.1
+   Compiling cc v1.2.51
+   Compiling icu_properties_data v2.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling hashbrown v0.16.1
+   Compiling zeroize v1.8.2
+   Compiling tracing-core v0.1.36
+   Compiling futures-channel v0.3.31
+   Compiling subtle v2.6.1
+   Compiling untrusted v0.9.0
+   Compiling utf8_iter v1.0.4
+   Compiling rustls-pki-types v1.13.2
+   Compiling zerocopy v0.8.31
+   Compiling cpufeatures v0.2.17
+   Compiling rustls v0.23.35
+   Compiling bitflags v2.10.0
+   Compiling generic-array v0.14.7
+   Compiling crossbeam-utils v0.8.21
+   Compiling simd-adler32 v0.3.9
+   Compiling zmij v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling crc32fast v1.5.0
+   Compiling thiserror v2.0.17
+   Compiling pkg-config v0.3.32
+   Compiling vcpkg v0.2.15
+   Compiling adler2 v2.0.1
+   Compiling iana-time-zone v0.1.64
+   Compiling allocator-api2 v0.2.21
+   Compiling foldhash v0.1.5
+   Compiling httparse v1.10.1
+   Compiling http v1.4.0
+   Compiling webpki-roots v1.0.4
+   Compiling miniz_oxide v0.8.9
+   Compiling indexmap v2.13.0
+   Compiling form_urlencoded v1.2.2
+   Compiling crc-catalog v2.4.0
+   Compiling tinyvec_macros v0.1.1
+   Compiling base64 v0.22.1
+   Compiling tower-service v0.3.3
+   Compiling parking v2.2.1
+   Compiling crc v3.4.0
+   Compiling tinyvec v1.10.0
+   Compiling webpki-roots v0.26.11
+   Compiling hashbrown v0.15.5
+   Compiling atomic-waker v1.1.2
+   Compiling serde_json v1.0.148
+   Compiling try-lock v0.2.5
+   Compiling fnv v1.0.7
+   Compiling openssl-src v300.5.5+3.5.5
+   Compiling want v0.3.1
+   Compiling syn v2.0.111
+   Compiling concurrent-queue v2.5.0
+   Compiling crossbeam-queue v0.3.12
+   Compiling getrandom v0.3.4
+   Compiling foreign-types-shared v0.1.1
+   Compiling unicode-properties v0.1.4
+   Compiling openssl-probe v0.2.1
+   Compiling openssl v0.10.76
+   Compiling httpdate v1.0.3
+   Compiling unicode-normalization v0.1.25
+   Compiling flate2 v1.1.9
+   Compiling event-listener v5.4.1
+   Compiling unicode-bidi v0.3.18
+   Compiling foreign-types v0.3.2
+   Compiling futures-util v0.3.31
+   Compiling http-body v1.0.1
+   Compiling sync_wrapper v1.0.2
+   Compiling dotenvy v0.15.7
+   Compiling hashlink v0.10.0
+   Compiling http-body-util v0.1.3
+   Compiling native-tls v0.2.18
+   Compiling home v0.5.11
+   Compiling mime v0.3.17
+   Compiling tower-layer v0.3.3
+   Compiling byteorder v1.5.0
+   Compiling same-file v1.0.6
+   Compiling heck v0.5.0
+   Compiling chrono v0.4.42
+   Compiling ipnet v2.11.0
+   Compiling hex v0.4.3
+   Compiling stringprep v0.1.5
+   Compiling ring v0.17.14
+   Compiling openssl-sys v0.9.112
+   Compiling whoami v1.6.1
+   Compiling walkdir v2.5.0
+   Compiling atoi v2.0.0
+   Compiling aho-corasick v1.1.4
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling socket2 v0.6.1
+   Compiling mio v1.1.1
+   Compiling errno v0.3.14
+   Compiling getrandom v0.2.16
+   Compiling ryu v1.0.22
+   Compiling regex-syntax v0.8.8
+   Compiling digest v0.10.7
+   Compiling signal-hook-registry v1.4.8
+   Compiling rand_core v0.6.4
+   Compiling rustversion v1.0.22
+   Compiling utf8parse v0.2.2
+   Compiling compression-core v0.4.32
+   Compiling rand_core v0.9.3
+   Compiling anstyle-parse v0.2.7
+   Compiling libmimalloc-sys v0.1.49
+   Compiling sha2 v0.10.9
+   Compiling hmac v0.12.1
+   Compiling md-5 v0.10.6
+   Compiling tokio v1.48.0
+   Compiling hkdf v0.12.4
+   Compiling compression-codecs v0.4.38
+   Compiling multer v3.1.0
+   Compiling encoding_rs v0.8.35
+   Compiling unicase v2.8.1
+   Compiling anstyle-query v1.1.5
+   Compiling bytemuck v1.24.0
+   Compiling anstyle v1.0.13
+   Compiling colorchoice v1.0.4
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling rust-embed-utils v8.9.0
+   Compiling mime_guess v2.0.5
+   Compiling ppv-lite86 v0.2.21
+   Compiling anstream v0.6.21
+   Compiling num-integer v0.1.46
+   Compiling rustls-native-certs v0.8.3
+   Compiling fdeflate v0.3.7
+   Compiling pxfm v0.1.30
+   Compiling spin v0.9.8
+   Compiling byteorder-lite v0.1.0
+   Compiling bumpalo v3.19.1
+   Compiling fastrand v2.3.0
+   Compiling strsim v0.11.1
+   Compiling rand_chacha v0.3.1
+   Compiling rand_chacha v0.9.0
+   Compiling zip v2.4.2
+   Compiling lazy_static v1.5.0
+   Compiling iri-string v0.7.9
+   Compiling zune-core v0.5.3
+   Compiling clap_lex v0.7.6
+   Compiling anyhow v1.0.100
+   Compiling quick-error v2.0.1
+   Compiling rand v0.9.2
+   Compiling clap_builder v4.5.53
+   Compiling rand v0.8.6
+   Compiling zune-jpeg v0.5.15
+   Compiling arc-swap v1.9.1
+   Compiling image-webp v0.2.4
+   Compiling sharded-slab v0.1.7
+   Compiling serde_path_to_error v0.1.20
+   Compiling png v0.18.1
+   Compiling zopfli v0.8.3
+   Compiling backon v1.6.0
+   Compiling num-bigint v0.4.6
+   Compiling atomic v0.6.1
+   Compiling socket2 v0.5.10
+   Compiling tracing-log v0.2.0
+   Compiling thread_local v1.1.9
+   Compiling sha1_smol v1.0.1
+   Compiling matchit v0.8.4
+   Compiling nu-ansi-term v0.50.3
+   Compiling regex-automata v0.4.13
+   Compiling mimalloc v0.1.52
+   Compiling uuid v1.19.0
+   Compiling urlencoding v2.1.3
+   Compiling moxcms v0.8.1
+   Compiling synstructure v0.13.2
+   Compiling rustls-webpki v0.103.8
+   Compiling serde_derive v1.0.228
+   Compiling zerofrom-derive v0.1.6
+   Compiling yoke-derive v0.8.1
+   Compiling zerovec-derive v0.11.2
+   Compiling displaydoc v0.2.5
+   Compiling tokio-macros v2.6.0
+   Compiling tracing-attributes v0.1.31
+   Compiling futures-macro v0.3.31
+   Compiling thiserror-impl v2.0.17
+   Compiling openssl-macros v0.1.1
+   Compiling clap_derive v4.5.49
+   Compiling async-trait v0.1.89
+   Compiling rust-embed-impl v8.9.0
+   Compiling tokio-stream v0.1.18
+   Compiling rust-embed v8.9.0
+   Compiling zerofrom v0.1.6
+   Compiling matchers v0.2.0
+   Compiling regex v1.12.3
+   Compiling yoke v0.8.1
+   Compiling tracing v0.1.44
+   Compiling zerovec v0.11.5
+   Compiling zerotrie v0.2.3
+   Compiling axum-core v0.5.6
+   Compiling clap v4.5.53
+   Compiling tinystr v0.8.2
+   Compiling potential_utf v0.1.4
+   Compiling icu_collections v2.1.1
+   Compiling icu_locale_core v2.1.1
+   Compiling icu_provider v2.1.1
+   Compiling image v0.25.10
+   Compiling icu_properties v2.1.2
+   Compiling smallvec v1.15.1
+   Compiling either v1.16.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling icu_normalizer v2.1.1
+   Compiling tracing-subscriber v0.3.22
+   Compiling itertools v0.13.0
+   Compiling parking_lot v0.12.5
+   Compiling futures-executor v0.3.31
+   Compiling futures v0.3.31
+   Compiling futures-intrusive v0.5.0
+   Compiling idna_adapter v1.2.1
+   Compiling idna v1.1.0
+   Compiling url v2.5.7
+   Compiling sqlx-core v0.8.6
+   Compiling sqlx-postgres v0.8.6
+   Compiling tokio-util v0.7.17
+   Compiling tower v0.5.2
+   Compiling async-compression v0.4.43
+   Compiling tokio-rustls v0.26.4
+   Compiling h2 v0.4.13
+   Compiling combine v4.6.7
+   Compiling tower-http v0.6.8
+   Compiling sqlx-macros-core v0.8.6
+   Compiling sqlx-macros v0.8.6
+   Compiling hyper v1.8.1
+   Compiling redis v0.27.6
+   Compiling hyper-util v0.1.19
+   Compiling hyper-rustls v0.27.7
+   Compiling axum v0.8.8
+   Compiling sqlx v0.8.6
+   Compiling tokio-native-tls v0.3.1
+   Compiling hyper-tls v0.6.0
+   Compiling reqwest v0.12.28
+   Compiling claude-pool v1.0.22 (/mnt/d/kiro/kiro-rs-gateway-analysis)
+warning: unused import: `crate::common::contracts::facts::*`
+ --> src/platform/facts.rs:1:9
+  |
+1 | pub use crate::common::contracts::facts::*;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src/dispatch/tests/capacity.rs:229:15
+    |
+229 |     let Some((mut manager, postgres)) = test_account_manager().await else {
+    |               ----^^^^^^^
+    |               |
+    |               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src/dispatch/tests/../../platform/claude/tests/upstream.rs:884:9
+    |
+884 |     let mut pool = test_pool("https://example.com/v1", true);
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: method `effective_model_pricing_for_platform` is never used
+   --> src/billing/catalog.rs:291:12
+    |
+123 | impl PricingCatalog {
+    | ------------------- method in this implementation
+...
+291 |     pub fn effective_model_pricing_for_platform(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `normalize_pricing_model_id` is never used
+   --> src/billing/catalog.rs:524:8
+    |
+524 | pub fn normalize_pricing_model_id(model: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `ingress` is never read
+  --> src/common/contracts/facts.rs:17:9
+   |
+16 | pub struct RequestFacts {
+   |            ------------ field in this struct
+17 |     pub ingress: IngressProtocol,
+   |         ^^^^^^^
+   |
+   = note: `RequestFacts` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: method `is_empty` is never used
+   --> src/config/prompt_injection/mod.rs:115:12
+    |
+114 | impl ItemOverride {
+    | ----------------- method in this implementation
+115 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+
+warning: method `item` is never used
+   --> src/config/prompt_injection/mod.rs:335:12
+    |
+285 | impl ResolvedInjections {
+    | ----------------------- method in this implementation
+...
+335 |     pub fn item(&self, id: InjectionId) -> &ResolvedItem {
+    |            ^^^^
+
+warning: associated functions `with_items`, `with_items_and_profile`, `with_items_and_text`, and `all_off` are never used
+   --> src/config/prompt_injection/mod.rs:354:19
+    |
+352 | impl ResolvedInjections {
+    | ----------------------- associated functions in this implementation
+353 |     /// 测试用：新装默认配置下默认路由 `/claude`，再把 `changes` 里的项设成给定值。
+354 |     pub(crate) fn with_items(changes: &[(InjectionId, bool)]) -> Self {
+    |                   ^^^^^^^^^^
+...
+358 |     pub(crate) fn with_items_and_profile(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+...
+372 |     pub(crate) fn with_items_and_text(
+    |                   ^^^^^^^^^^^^^^^^^^^
+...
+386 |     pub(crate) fn all_off() -> Self {
+    |                   ^^^^^^^
+
+warning: function `default_payload_guard_enabled` is never used
+  --> src/config/defaults.rs:74:15
+   |
+74 | pub(crate) fn default_payload_guard_enabled() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_mode` is never used
+  --> src/config/defaults.rs:82:15
+   |
+82 | pub(crate) fn default_payload_guard_mode() -> PayloadGuardMode {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_max_bytes` is never used
+  --> src/config/defaults.rs:86:15
+   |
+86 | pub(crate) fn default_payload_guard_max_bytes() -> usize {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_safety_margin_bytes` is never used
+  --> src/config/defaults.rs:90:15
+   |
+90 | pub(crate) fn default_payload_guard_safety_margin_bytes() -> usize {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_trim_history` is never used
+  --> src/config/defaults.rs:94:15
+   |
+94 | pub(crate) fn default_payload_guard_trim_history() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_external_enabled` is never used
+  --> src/config/defaults.rs:98:15
+   |
+98 | pub(crate) fn default_payload_guard_external_enabled() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `reported_usage_path_matches` is never used
+  --> src/config/legacy.rs:22:15
+   |
+22 | pub(crate) fn reported_usage_path_matches(prefix: &str, path: &str) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX` is never used
+   --> src/config/route_features.rs:116:11
+    |
+116 | pub const DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX: &str = "^[a-zA-Z0-9_.-]{1,64}$";
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `is_debug` and `allows_unsigned_thinking` are never used
+   --> src/config/route_features.rs:474:12
+    |
+469 | impl CompatProfile {
+    | ------------------ methods in this implementation
+...
+474 |     pub fn is_debug(self) -> bool {
+    |            ^^^^^^^^
+...
+478 |     pub fn allows_unsigned_thinking(self) -> bool {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `has_cached_eligible_pool_for_route_and_model`, `has_immediately_available_pool_for_route_and_model`, and `has_cached_immediately_available_pool_for_route_and_model` are never used
+   --> src/dispatch/mod.rs:623:12
+    |
+265 | impl DispatchManager {
+    | -------------------- methods in this implementation
+...
+623 |     pub fn has_cached_eligible_pool_for_route_and_model(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+658 |     pub async fn has_immediately_available_pool_for_route_and_model(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+693 |     pub fn has_cached_immediately_available_pool_for_route_and_model(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `ingress_id` is never read
+  --> src/dispatch/route_request.rs:25:9
+   |
+16 | pub struct RequestContext {
+   |            -------------- field in this struct
+...
+25 |     pub ingress_id: Option<String>,
+   |         ^^^^^^^^^^
+   |
+   = note: `RequestContext` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `process_sse_event_model` is never used
+  --> src/dispatch/response_model_route.rs:11:15
+   |
+11 | pub(crate) fn process_sse_event_model(event: &[u8], client_model: Option<&str>) -> SseModelRewrite {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `body_declared_model` is never used
+  --> src/dispatch/response_model_route.rs:17:15
+   |
+17 | pub(crate) fn body_declared_model(value: &Value) -> Option<String> {
+   |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `rewrite_body_model` is never used
+  --> src/dispatch/response_model_route.rs:23:15
+   |
+23 | pub(crate) fn rewrite_body_model(body: Bytes, client_model: &str) -> Bytes {
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `repair_sse_event` is never used
+   --> src/dispatch/zero_usage_route.rs:109:15
+    |
+109 | pub(super) fn repair_sse_event(
+    |               ^^^^^^^^^^^^^^^^
+
+warning: function `repair_parsed_event` is never used
+   --> src/dispatch/zero_usage_route.rs:162:15
+    |
+162 | pub(super) fn repair_parsed_event(
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: method `is_timeout_like` is never used
+   --> src/dispatch/errors.rs:313:12
+    |
+136 | impl AccountFinalError {
+    | ---------------------- method in this implementation
+...
+313 |     pub fn is_timeout_like(&self) -> bool {
+    |            ^^^^^^^^^^^^^^^
+
+warning: function `estimated_external_usage_from_parts` is never used
+   --> src/dispatch/forward.rs:317:15
+    |
+317 | pub(super) fn estimated_external_usage_from_parts(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `has_cached_eligible_pool_matching` is never used
+   --> src/dispatch/selection.rs:636:19
+    |
+635 | impl DispatchManager {
+    | -------------------- method in this implementation
+636 |     pub(super) fn has_cached_eligible_pool_matching(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `cached_static_pool_snapshot_for_platform` and `cached_static_pool_snapshot_inner` are never used
+    --> src/dispatch/snapshot.rs:1084:19
+     |
+ 348 | impl DispatchManager {
+     | -------------------- methods in this implementation
+...
+1084 |     pub(super) fn cached_static_pool_snapshot_for_platform(
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1091 |     fn cached_static_pool_snapshot_inner(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `drain_sse_events_for_downstream` is never used
+    --> src/dispatch/stream_runtime.rs:1052:4
+     |
+1052 | fn drain_sse_events_for_downstream(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `external_stop_reason_from_value` is never used
+    --> src/dispatch/stream_runtime.rs:1376:4
+     |
+1376 | fn external_stop_reason_from_value(value: &serde_json::Value) -> Option<String> {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `message_start_usage` is never used
+    --> src/gateway/tests/endpoints.rs:1358:4
+     |
+1358 | fn message_start_usage(body: &str) -> serde_json::Value {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `parse_test_sse` is never used
+    --> src/gateway/tests/endpoints.rs:1463:4
+     |
+1463 | fn parse_test_sse(body: &[u8]) -> Vec<(String, Value)> {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `usage_numbers` is never used
+    --> src/gateway/tests/endpoints.rs:1784:4
+     |
+1784 | fn usage_numbers(value: &serde_json::Value) -> Vec<i64> {
+     |    ^^^^^^^^^^^^^
+
+warning: function `status_is_non_retryable_client_error` is never used
+  --> src/gateway/envelope.rs:50:15
+   |
+50 | pub(crate) fn status_is_non_retryable_client_error(status: StatusCode) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `record_pre_usage_rejection` is never used
+ --> src/gateway/rejection.rs:8:15
+  |
+8 | pub(crate) fn record_pre_usage_rejection(
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `image_processing`, `missing_max_tokens`, and `local_request_compat` are never read
+  --> src/gateway/route_context.rs:33:5
+   |
+20 | pub(crate) struct RequestRuntimeConfig {
+   |                   -------------------- fields in this struct
+...
+33 |     image_processing: ImageProcessingConfig,
+   |     ^^^^^^^^^^^^^^^^
+...
+36 |     missing_max_tokens: MissingMaxTokensConfig,
+   |     ^^^^^^^^^^^^^^^^^^
+37 |     local_request_compat: crate::config::LocalRequestCompatConfig,
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `RequestRuntimeConfig` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `multipart_file_body` is never used
+   --> src/gateway/router.rs:911:8
+    |
+911 |     fn multipart_file_body(boundary: &str, file_bytes: usize) -> Bytes {
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `normalize_base64_image_media_types_in_request_value` is never used
+   --> src/platform/claude/features/image_processing.rs:491:15
+    |
+491 | pub(crate) fn normalize_base64_image_media_types_in_request_value(value: &mut Value) -> usize {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sanitize_anthropic_messages_for_external_forwarding` is never used
+    --> src/platform/claude/features/payload_guard.rs:1021:8
+     |
+1021 | pub fn sanitize_anthropic_messages_for_external_forwarding(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedExternalMessagesPayload` is never constructed
+ --> src/platform/claude/features/payload_guard_runtime.rs:9:19
+  |
+9 | pub(crate) struct PreparedExternalMessagesPayload {
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_external_messages_payload` is never used
+  --> src/platform/claude/features/payload_guard_runtime.rs:15:15
+   |
+15 | pub(crate) fn prepare_external_messages_payload(
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `thinking_type`, `original_max_tokens`, `normalized_max_tokens`, `original_budget_tokens`, and `normalized_budget_tokens` are never read
+  --> src/platform/claude/features/reasoning_compat.rs:20:16
+   |
+18 | pub(crate) struct RawReasoningProtocolNormalization {
+   |                   --------------------------------- fields in this struct
+19 |     pub(crate) body: Bytes,
+20 |     pub(crate) thinking_type: String,
+   |                ^^^^^^^^^^^^^
+21 |     pub(crate) original_max_tokens: Option<i64>,
+   |                ^^^^^^^^^^^^^^^^^^^
+22 |     pub(crate) normalized_max_tokens: Option<i32>,
+   |                ^^^^^^^^^^^^^^^^^^^^^
+23 |     pub(crate) original_budget_tokens: Option<i64>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^
+24 |     pub(crate) normalized_budget_tokens: Option<i32>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `RawReasoningProtocolNormalization` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `remote_model_source_url` is never used
+  --> src/platform/claude/pricing_source.rs:16:8
+   |
+16 | pub fn remote_model_source_url() -> &'static str {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `raw_body_probe_invocations_for_current_thread` is never used
+   --> src/platform/claude/probe.rs:153:15
+    |
+153 | pub(crate) fn raw_body_probe_invocations_for_current_thread() -> usize {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_model_hint` is never used
+   --> src/platform/claude/request_cache.rs:428:19
+    |
+428 |     pub(crate) fn set_model_hint(facts: &mut RequestFacts, hint: Option<String>) {
+    |                   ^^^^^^^^^^^^^^
+
+warning: function `set_stream_hint` is never used
+   --> src/platform/claude/request_cache.rs:434:19
+    |
+434 |     pub(crate) fn set_stream_hint(facts: &mut RequestFacts, hint: Option<bool>) {
+    |                   ^^^^^^^^^^^^^^^
+
+warning: field `path` is never read
+  --> src/platform/gemini/ingress.rs:38:16
+   |
+36 | pub(crate) struct GeminiIngressRoute {
+   |                   ------------------ field in this struct
+37 |     pub(crate) method: Method,
+38 |     pub(crate) path: &'static str,
+   |                ^^^^
+
+warning: methods `record_final_creation_adjustment` and `clear_credential` are never used
+   --> src/shaping/creation_control.rs:212:12
+    |
+ 69 | impl PromptCacheCreationController {
+    | ---------------------------------- methods in this implementation
+...
+212 |     pub fn record_final_creation_adjustment(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+339 |     pub fn clear_credential(&self, credential_id: u64) {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: method `clear_credential` is never used
+   --> src/shaping/tracker/mod.rs:896:12
+    |
+298 | impl PromptCacheTracker {
+    | ----------------------- method in this implementation
+...
+896 |     pub fn clear_credential(&self, credential_id: u64) {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: function `account_eligibility_from_row` is never used
+   --> src/storage/postgres/accounts.rs:524:15
+    |
+524 | pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<AccountEligibility> {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `save_model_capabilities_status`, `load_model_capabilities_status`, `promote_account_models`, `save_manual_model`, and `delete_manual_model` are never used
+   --> src/storage/postgres/catalog.rs:301:18
+    |
+  5 | impl PostgresStore {
+    | ------------------ methods in this implementation
+...
+301 |     pub async fn save_model_capabilities_status(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+555 |     pub async fn load_model_capabilities_status(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+631 |     pub async fn promote_account_models(&self, models: &[String]) -> anyhow::Result<Vec<String>> {
+    |                  ^^^^^^^^^^^^^^^^^^^^^^
+...
+660 |     pub async fn save_manual_model(
+    |                  ^^^^^^^^^^^^^^^^^
+...
+777 |     pub async fn delete_manual_model(&self, model: &str) -> anyhow::Result<bool> {
+    |                  ^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `with_postgres_and_redis` is never used
+   --> src/usage/recorder.rs:708:19
+    |
+654 | impl UsageRecorder {
+    | ------------------ associated function in this implementation
+...
+708 |     pub(crate) fn with_postgres_and_redis(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `claude-pool` (bin "claude-pool" test) generated 53 warnings (run `cargo fix --bin "claude-pool" -p claude-pool --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 50s
+     Running unittests src/main.rs (/tmp/kiro-final-dispatch-target/.validation-build-final-dispatch-regressions.pid-822425.xloSmv/debug/deps/claude_pool-5ef9dac500717c08)
+
+running 18 tests
+test dispatch::tests::capacity::account_cancelled_waiter_releases_redis_queue_lease ... ok
+test dispatch::tests::capacity::account_coordinator_failure_fails_closed_in_fail_fast_mode_without_queue_admission ... ok
+test dispatch::tests::capacity::account_coordinator_failure_wait_mode_retries_without_queue_admission ... ok
+test dispatch::tests::capacity::account_dispatch_deadline_is_shared_with_capacity_wait ... ok
+test dispatch::tests::capacity::account_manager_distinguishes_global_capacity_from_no_pool ... ok
+test dispatch::tests::capacity::account_skip_reason_respects_enabled_switches_and_capacity ... ok
+test dispatch::tests::capacity::coordinator_admission_saturation_waits_instead_of_degrading_to_local_lease ... ok
+test dispatch::tests::capacity::coordinator_breaker_truly_open_still_degrades_to_bounded_local_lease ... ok
+test dispatch::tests::capacity::deleting_an_account_drops_its_dispatch_counter ... ok
+test dispatch::tests::capacity::external_capacity_scheduler_error_uses_request_id_and_error_type ... ok
+test dispatch::tests::capacity::external_coordinator_failure_is_not_classified_as_capacity_or_queue_full ... ok
+test dispatch::tests::capacity::finite_external_queue_lease_covers_wait_without_periodic_renewal ... ok
+test dispatch::tests::capacity::g2_capacity_signals_and_degraded_global_permits_are_partitioned ... ok
+test dispatch::tests::capacity::legacy_zero_external_wait_reaches_a_bounded_final_error ... ok
+test dispatch::tests::capacity::local_capacity_rejection_does_not_complete_a_coordinator_recovery_probe ... ok
+test dispatch::tests::capacity::local_concurrency_gate_obeys_limit_changes_and_releases_permits ... ok
+test dispatch::tests::capacity::platform_degraded_capacity_override_releases_permits_and_wakes_waiters ... ok
+test dispatch::tests::capacity::redis_and_degraded_leases_share_local_account_and_global_limits ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 1834 filtered out; finished in 93.51s
+
+warning: unused import: `crate::common::contracts::facts::*`
+ --> src/platform/facts.rs:1:9
+  |
+1 | pub use crate::common::contracts::facts::*;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src/dispatch/tests/capacity.rs:229:15
+    |
+229 |     let Some((mut manager, postgres)) = test_account_manager().await else {
+    |               ----^^^^^^^
+    |               |
+    |               help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> src/dispatch/tests/../../platform/claude/tests/upstream.rs:884:9
+    |
+884 |     let mut pool = test_pool("https://example.com/v1", true);
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: method `effective_model_pricing_for_platform` is never used
+   --> src/billing/catalog.rs:291:12
+    |
+123 | impl PricingCatalog {
+    | ------------------- method in this implementation
+...
+291 |     pub fn effective_model_pricing_for_platform(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `normalize_pricing_model_id` is never used
+   --> src/billing/catalog.rs:524:8
+    |
+524 | pub fn normalize_pricing_model_id(model: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `ingress` is never read
+  --> src/common/contracts/facts.rs:17:9
+   |
+16 | pub struct RequestFacts {
+   |            ------------ field in this struct
+17 |     pub ingress: IngressProtocol,
+   |         ^^^^^^^
+   |
+   = note: `RequestFacts` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: method `is_empty` is never used
+   --> src/config/prompt_injection/mod.rs:115:12
+    |
+114 | impl ItemOverride {
+    | ----------------- method in this implementation
+115 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+
+warning: method `item` is never used
+   --> src/config/prompt_injection/mod.rs:335:12
+    |
+285 | impl ResolvedInjections {
+    | ----------------------- method in this implementation
+...
+335 |     pub fn item(&self, id: InjectionId) -> &ResolvedItem {
+    |            ^^^^
+
+warning: associated functions `with_items`, `with_items_and_profile`, `with_items_and_text`, and `all_off` are never used
+   --> src/config/prompt_injection/mod.rs:354:19
+    |
+352 | impl ResolvedInjections {
+    | ----------------------- associated functions in this implementation
+353 |     /// 测试用：新装默认配置下默认路由 `/claude`，再把 `changes` 里的项设成给定值。
+354 |     pub(crate) fn with_items(changes: &[(InjectionId, bool)]) -> Self {
+    |                   ^^^^^^^^^^
+...
+358 |     pub(crate) fn with_items_and_profile(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+...
+372 |     pub(crate) fn with_items_and_text(
+    |                   ^^^^^^^^^^^^^^^^^^^
+...
+386 |     pub(crate) fn all_off() -> Self {
+    |                   ^^^^^^^
+
+warning: function `default_payload_guard_enabled` is never used
+  --> src/config/defaults.rs:74:15
+   |
+74 | pub(crate) fn default_payload_guard_enabled() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_mode` is never used
+  --> src/config/defaults.rs:82:15
+   |
+82 | pub(crate) fn default_payload_guard_mode() -> PayloadGuardMode {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_max_bytes` is never used
+  --> src/config/defaults.rs:86:15
+   |
+86 | pub(crate) fn default_payload_guard_max_bytes() -> usize {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_safety_margin_bytes` is never used
+  --> src/config/defaults.rs:90:15
+   |
+90 | pub(crate) fn default_payload_guard_safety_margin_bytes() -> usize {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_trim_history` is never used
+  --> src/config/defaults.rs:94:15
+   |
+94 | pub(crate) fn default_payload_guard_trim_history() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `default_payload_guard_external_enabled` is never used
+  --> src/config/defaults.rs:98:15
+   |
+98 | pub(crate) fn default_payload_guard_external_enabled() -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `reported_usage_path_matches` is never used
+  --> src/config/legacy.rs:22:15
+   |
+22 | pub(crate) fn reported_usage_path_matches(prefix: &str, path: &str) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX` is never used
+   --> src/config/route_features.rs:116:11
+    |
+116 | pub const DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX: &str = "^[a-zA-Z0-9_.-]{1,64}$";
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `is_debug` and `allows_unsigned_thinking` are never used
+   --> src/config/route_features.rs:474:12
+    |
+469 | impl CompatProfile {
+    | ------------------ methods in this implementation
+...
+474 |     pub fn is_debug(self) -> bool {
+    |            ^^^^^^^^
+...
+478 |     pub fn allows_unsigned_thinking(self) -> bool {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `has_cached_eligible_pool_for_route_and_model`, `has_immediately_available_pool_for_route_and_model`, and `has_cached_immediately_available_pool_for_route_and_model` are never used
+   --> src/dispatch/mod.rs:623:12
+    |
+265 | impl DispatchManager {
+    | -------------------- methods in this implementation
+...
+623 |     pub fn has_cached_eligible_pool_for_route_and_model(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+658 |     pub async fn has_immediately_available_pool_for_route_and_model(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+693 |     pub fn has_cached_immediately_available_pool_for_route_and_model(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: field `ingress_id` is never read
+  --> src/dispatch/route_request.rs:25:9
+   |
+16 | pub struct RequestContext {
+   |            -------------- field in this struct
+...
+25 |     pub ingress_id: Option<String>,
+   |         ^^^^^^^^^^
+   |
+   = note: `RequestContext` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `process_sse_event_model` is never used
+  --> src/dispatch/response_model_route.rs:11:15
+   |
+11 | pub(crate) fn process_sse_event_model(event: &[u8], client_model: Option<&str>) -> SseModelRewrite {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `body_declared_model` is never used
+  --> src/dispatch/response_model_route.rs:17:15
+   |
+17 | pub(crate) fn body_declared_model(value: &Value) -> Option<String> {
+   |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `rewrite_body_model` is never used
+  --> src/dispatch/response_model_route.rs:23:15
+   |
+23 | pub(crate) fn rewrite_body_model(body: Bytes, client_model: &str) -> Bytes {
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `repair_sse_event` is never used
+   --> src/dispatch/zero_usage_route.rs:109:15
+    |
+109 | pub(super) fn repair_sse_event(
+    |               ^^^^^^^^^^^^^^^^
+
+warning: function `repair_parsed_event` is never used
+   --> src/dispatch/zero_usage_route.rs:162:15
+    |
+162 | pub(super) fn repair_parsed_event(
+    |               ^^^^^^^^^^^^^^^^^^^
+
+warning: method `is_timeout_like` is never used
+   --> src/dispatch/errors.rs:313:12
+    |
+136 | impl AccountFinalError {
+    | ---------------------- method in this implementation
+...
+313 |     pub fn is_timeout_like(&self) -> bool {
+    |            ^^^^^^^^^^^^^^^
+
+warning: function `estimated_external_usage_from_parts` is never used
+   --> src/dispatch/forward.rs:317:15
+    |
+317 | pub(super) fn estimated_external_usage_from_parts(
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `has_cached_eligible_pool_matching` is never used
+   --> src/dispatch/selection.rs:636:19
+    |
+635 | impl DispatchManager {
+    | -------------------- method in this implementation
+636 |     pub(super) fn has_cached_eligible_pool_matching(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `cached_static_pool_snapshot_for_platform` and `cached_static_pool_snapshot_inner` are never used
+    --> src/dispatch/snapshot.rs:1084:19
+     |
+ 348 | impl DispatchManager {
+     | -------------------- methods in this implementation
+...
+1084 |     pub(super) fn cached_static_pool_snapshot_for_platform(
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1091 |     fn cached_static_pool_snapshot_inner(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `drain_sse_events_for_downstream` is never used
+    --> src/dispatch/stream_runtime.rs:1052:4
+     |
+1052 | fn drain_sse_events_for_downstream(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `external_stop_reason_from_value` is never used
+    --> src/dispatch/stream_runtime.rs:1376:4
+     |
+1376 | fn external_stop_reason_from_value(value: &serde_json::Value) -> Option<String> {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `message_start_usage` is never used
+    --> src/gateway/tests/endpoints.rs:1358:4
+     |
+1358 | fn message_start_usage(body: &str) -> serde_json::Value {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `parse_test_sse` is never used
+    --> src/gateway/tests/endpoints.rs:1463:4
+     |
+1463 | fn parse_test_sse(body: &[u8]) -> Vec<(String, Value)> {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `usage_numbers` is never used
+    --> src/gateway/tests/endpoints.rs:1784:4
+     |
+1784 | fn usage_numbers(value: &serde_json::Value) -> Vec<i64> {
+     |    ^^^^^^^^^^^^^
+
+warning: function `status_is_non_retryable_client_error` is never used
+  --> src/gateway/envelope.rs:50:15
+   |
+50 | pub(crate) fn status_is_non_retryable_client_error(status: StatusCode) -> bool {
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `record_pre_usage_rejection` is never used
+ --> src/gateway/rejection.rs:8:15
+  |
+8 | pub(crate) fn record_pre_usage_rejection(
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `image_processing`, `missing_max_tokens`, and `local_request_compat` are never read
+  --> src/gateway/route_context.rs:33:5
+   |
+20 | pub(crate) struct RequestRuntimeConfig {
+   |                   -------------------- fields in this struct
+...
+33 |     image_processing: ImageProcessingConfig,
+   |     ^^^^^^^^^^^^^^^^
+...
+36 |     missing_max_tokens: MissingMaxTokensConfig,
+   |     ^^^^^^^^^^^^^^^^^^
+37 |     local_request_compat: crate::config::LocalRequestCompatConfig,
+   |     ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `RequestRuntimeConfig` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `multipart_file_body` is never used
+   --> src/gateway/router.rs:911:8
+    |
+911 |     fn multipart_file_body(boundary: &str, file_bytes: usize) -> Bytes {
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `normalize_base64_image_media_types_in_request_value` is never used
+   --> src/platform/claude/features/image_processing.rs:491:15
+    |
+491 | pub(crate) fn normalize_base64_image_media_types_in_request_value(value: &mut Value) -> usize {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `sanitize_anthropic_messages_for_external_forwarding` is never used
+    --> src/platform/claude/features/payload_guard.rs:1021:8
+     |
+1021 | pub fn sanitize_anthropic_messages_for_external_forwarding(
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedExternalMessagesPayload` is never constructed
+ --> src/platform/claude/features/payload_guard_runtime.rs:9:19
+  |
+9 | pub(crate) struct PreparedExternalMessagesPayload {
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `prepare_external_messages_payload` is never used
+  --> src/platform/claude/features/payload_guard_runtime.rs:15:15
+   |
+15 | pub(crate) fn prepare_external_messages_payload(
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: fields `thinking_type`, `original_max_tokens`, `normalized_max_tokens`, `original_budget_tokens`, and `normalized_budget_tokens` are never read
+  --> src/platform/claude/features/reasoning_compat.rs:20:16
+   |
+18 | pub(crate) struct RawReasoningProtocolNormalization {
+   |                   --------------------------------- fields in this struct
+19 |     pub(crate) body: Bytes,
+20 |     pub(crate) thinking_type: String,
+   |                ^^^^^^^^^^^^^
+21 |     pub(crate) original_max_tokens: Option<i64>,
+   |                ^^^^^^^^^^^^^^^^^^^
+22 |     pub(crate) normalized_max_tokens: Option<i32>,
+   |                ^^^^^^^^^^^^^^^^^^^^^
+23 |     pub(crate) original_budget_tokens: Option<i64>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^
+24 |     pub(crate) normalized_budget_tokens: Option<i32>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `RawReasoningProtocolNormalization` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: function `remote_model_source_url` is never used
+  --> src/platform/claude/pricing_source.rs:16:8
+   |
+16 | pub fn remote_model_source_url() -> &'static str {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `raw_body_probe_invocations_for_current_thread` is never used
+   --> src/platform/claude/probe.rs:153:15
+    |
+153 | pub(crate) fn raw_body_probe_invocations_for_current_thread() -> usize {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `set_model_hint` is never used
+   --> src/platform/claude/request_cache.rs:428:19
+    |
+428 |     pub(crate) fn set_model_hint(facts: &mut RequestFacts, hint: Option<String>) {
+    |                   ^^^^^^^^^^^^^^
+
+warning: function `set_stream_hint` is never used
+   --> src/platform/claude/request_cache.rs:434:19
+    |
+434 |     pub(crate) fn set_stream_hint(facts: &mut RequestFacts, hint: Option<bool>) {
+    |                   ^^^^^^^^^^^^^^^
+
+warning: field `path` is never read
+  --> src/platform/gemini/ingress.rs:38:16
+   |
+36 | pub(crate) struct GeminiIngressRoute {
+   |                   ------------------ field in this struct
+37 |     pub(crate) method: Method,
+38 |     pub(crate) path: &'static str,
+   |                ^^^^
+
+warning: methods `record_final_creation_adjustment` and `clear_credential` are never used
+   --> src/shaping/creation_control.rs:212:12
+    |
+ 69 | impl PromptCacheCreationController {
+    | ---------------------------------- methods in this implementation
+...
+212 |     pub fn record_final_creation_adjustment(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+339 |     pub fn clear_credential(&self, credential_id: u64) {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: method `clear_credential` is never used
+   --> src/shaping/tracker/mod.rs:896:12
+    |
+298 | impl PromptCacheTracker {
+    | ----------------------- method in this implementation
+...
+896 |     pub fn clear_credential(&self, credential_id: u64) {
+    |            ^^^^^^^^^^^^^^^^
+
+warning: function `account_eligibility_from_row` is never used
+   --> src/storage/postgres/accounts.rs:524:15
+    |
+524 | pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<AccountEligibility> {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `save_model_capabilities_status`, `load_model_capabilities_status`, `promote_account_models`, `save_manual_model`, and `delete_manual_model` are never used
+   --> src/storage/postgres/catalog.rs:301:18
+    |
+  5 | impl PostgresStore {
+    | ------------------ methods in this implementation
+...
+301 |     pub async fn save_model_capabilities_status(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+555 |     pub async fn load_model_capabilities_status(
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+631 |     pub async fn promote_account_models(&self, models: &[String]) -> anyhow::Result<Vec<String>> {
+    |                  ^^^^^^^^^^^^^^^^^^^^^^
+...
+660 |     pub async fn save_manual_model(
+    |                  ^^^^^^^^^^^^^^^^^
+...
+777 |     pub async fn delete_manual_model(&self, model: &str) -> anyhow::Result<bool> {
+    |                  ^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `with_postgres_and_redis` is never used
+   --> src/usage/recorder.rs:708:19
+    |
+654 | impl UsageRecorder {
+    | ------------------ associated function in this implementation
+...
+708 |     pub(crate) fn with_postgres_and_redis(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `claude-pool` (bin "claude-pool" test) generated 53 warnings (run `cargo fix --bin "claude-pool" -p claude-pool --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.41s
+     Running unittests src/main.rs (/tmp/kiro-final-dispatch-target/.validation-build-final-dispatch-regressions.pid-822425.xloSmv/debug/deps/claude_pool-5ef9dac500717c08)
+
+running 1 test
+test dispatch::tests::lease::local_capacity_permit_stays_held_until_redis_release_recovers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1851 filtered out; finished in 0.17s
+
+validation-build-cleanup scope=final-dispatch-regressions size_kib=1970236 available_kib=930801420 removed=true reservation_released=true

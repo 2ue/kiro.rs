@@ -382,8 +382,7 @@ impl PostgresUsageStore {
 
     /// 按账号的总耗时与首字延迟 p50/p95/p99。直接扫 `usage_records` 明细
     /// （`percentile_cont`），所以调用方把范围限制在 `USAGE_OVERVIEW_HOURLY_MAX_DAYS` 内。
-    /// 账号取 `data->>'accountId'`（明细表的 `account_id` 列沿用 main 存的是凭据 id），
-    /// 与风控页同一口径，走 `idx_usage_records_account_json_created`。
+    /// 账号维度使用迁移后的 `target_id`，凭据维度仍由 `credential_id` 承载。
     pub async fn account_latency(
         &self,
         spec: &UsageOverviewSpec,
@@ -392,24 +391,27 @@ impl PostgresUsageStore {
         self.validate_scoped_coverage(Some(spec.from), true).await?;
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        super::usage_storage::require_structured_usage_backfill(
+            &mut tx,
+            self.platform,
+            spec.from,
+            spec.to,
+        )
+        .await?;
         let rows = sqlx::query(&self.scoped_sql(r#"
             WITH scoped AS (
                 SELECT
-                    (data->>'accountId')::bigint AS account_id,
-                    NULLIF(BTRIM(data->>'accountName'), '') AS account_label,
+                    target_id AS account_id,
+                    NULLIF(BTRIM(target_name), '') AS account_label,
                     duration_ms::double precision AS duration_ms,
-                    CASE
-                        WHEN data->>'firstTokenLatencyMs' ~ '^[0-9]+$'
-                        THEN (data->>'firstTokenLatencyMs')::double precision
-                        ELSE NULL
-                    END AS first_token_latency_ms,
+                    first_token_latency_ms::double precision AS first_token_latency_ms,
                     created_at
                 FROM usage_records
                 WHERE deleted_at IS NULL
-                  AND data->>'accountId' ~ '^[0-9]+$'
+                  AND target_id IS NOT NULL
                   AND created_at >= $1
                   AND created_at < $2
-                  AND ($3::text IS NULL OR data->>'accountId' = $3)
+                  AND ($3::bigint IS NULL OR target_id = $3)
             )
             SELECT
                 account_id,
@@ -429,7 +431,7 @@ impl PostgresUsageStore {
             "#))
         .bind(spec.from)
         .bind(spec.to)
-        .bind(account_id.map(|id| id.to_string()))
+        .bind(account_id.map(|id| id as i64))
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -480,16 +482,20 @@ impl PostgresUsageStore {
         self.validate_scoped_coverage(Some(spec.from), true).await?;
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        super::usage_storage::require_structured_usage_backfill(
+            &mut tx,
+            self.platform,
+            spec.from,
+            spec.to,
+        )
+        .await?;
         let rows = sqlx::query(&self.scoped_sql(r#"
             WITH scoped AS (
                 SELECT
-                    COALESCE(NULLIF(BTRIM(endpoint), ''), 'unknown') AS endpoint,
+                    NULLIF(BTRIM(route_prefix), '') AS route_prefix,
+                    NULLIF(BTRIM(endpoint), '') AS endpoint,
                     duration_ms::double precision AS duration_ms,
-                    CASE
-                        WHEN data->>'firstTokenLatencyMs' ~ '^[0-9]+$'
-                        THEN (data->>'firstTokenLatencyMs')::double precision
-                        ELSE NULL
-                    END AS first_token_latency_ms
+                    first_token_latency_ms::double precision AS first_token_latency_ms
                 FROM usage_records
                 WHERE deleted_at IS NULL
                   AND created_at >= $1
@@ -497,11 +503,15 @@ impl PostgresUsageStore {
             ),
             routed AS (
                 SELECT
-                    CASE
-                        WHEN endpoint ~ '/v1(beta)?(/|$)'
-                        THEN regexp_replace(endpoint, '^(.*)/v1(beta)?(/.*)?$', '\1')
-                        ELSE endpoint
-                    END AS route,
+                    COALESCE(
+                        route_prefix,
+                        CASE
+                            WHEN endpoint ~ '/v1(beta)?(/|$)'
+                            THEN regexp_replace(endpoint, '^(.*)/v1(beta)?(/.*)?$', '\1')
+                            ELSE endpoint
+                        END,
+                        'unknown'
+                    ) AS route,
                     duration_ms,
                     first_token_latency_ms
                 FROM scoped
@@ -609,6 +619,7 @@ impl PostgresUsageStore {
             .collect::<Vec<_>>();
         let mut tx = self.store.pool().begin().await?;
         acquire_usage_cleanup_commit_guard(&mut tx).await?;
+        super::usage_storage::require_structured_rollup_records(&mut tx, None).await?;
         if let Some((summarized, live)) = usage_rollups_exceed_live_records(&mut tx).await? {
             return Err(rebuild_refused_after_retention(
                 "usage-route-dimension-backfill",
@@ -638,32 +649,14 @@ impl PostgresUsageStore {
         let mut scanned = 0_u64;
         let mut last_id: Option<String> = None;
         loop {
-            let rows = sqlx::query(
-                r#"
-                SELECT id, platform, data
-                FROM usage_records
-                WHERE deleted_at IS NULL
-                  AND rollup_active
-                  AND ($1::text IS NULL OR id > $1)
-                ORDER BY id ASC
-                LIMIT 1000
-                "#,
-            )
-            .bind(last_id.as_deref())
-            .fetch_all(&mut *tx)
-            .await?;
+            let rows = super::usage_storage::load_rollup_records(&mut tx, None, last_id.as_deref())
+                .await?;
             if rows.is_empty() {
                 break;
             }
             let mut rollups = UsageRollupBatchDelta::default();
-            for row in rows {
-                last_id = Some(row.try_get("id")?);
-                let value: serde_json::Value = row.try_get("data")?;
-                let include_platform = value.get("platform").is_some();
-                let mut record: UsageRecord = serde_json::from_value(value)?;
-                record.platform =
-                    serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-                apply_usage_record_legacy_cost_compatibility(&mut record);
+            for (id, record, include_platform, _) in rows {
+                last_id = Some(id);
                 rollups.add_record_dimensions(&record, &USAGE_LATE_ADDED_ROLLUP_DIMENSIONS);
                 compat_input.add_record(&record, include_platform);
                 scanned += 1;
@@ -680,6 +673,7 @@ impl PostgresUsageStore {
         let mut tx = self.store.pool().begin().await?;
         configure_usage_cleanup_transaction(&mut tx).await?;
         acquire_usage_cleanup_commit_guard(&mut tx).await?;
+        super::usage_storage::require_structured_rollup_records(&mut tx, None).await?;
         for statement in [
             "TRUNCATE TABLE usage_duration_rollup_time_buckets",
             "TRUNCATE TABLE usage_cache_read_rollup_time_buckets",
@@ -691,33 +685,15 @@ impl PostgresUsageStore {
         }
         let mut last_id: Option<String> = None;
         loop {
-            let rows = sqlx::query(
-                r#"
-                SELECT id, platform, data
-                FROM usage_records
-                WHERE deleted_at IS NULL
-                  AND rollup_active
-                  AND ($1::text IS NULL OR id > $1)
-                ORDER BY id ASC
-                LIMIT 500
-                "#,
-            )
-            .bind(last_id.as_deref())
-            .fetch_all(&mut *tx)
-            .await?;
+            let rows = super::usage_storage::load_rollup_records(&mut tx, None, last_id.as_deref())
+                .await?;
             if rows.is_empty() {
                 break;
             }
 
             let mut rollups = UsageRollupBatchDelta::default();
-            for row in rows {
-                last_id = Some(row.try_get("id")?);
-                let value: serde_json::Value = row.try_get("data")?;
-                let include_platform = value.get("platform").is_some();
-                let mut record: UsageRecord = serde_json::from_value(value)?;
-                record.platform =
-                    serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-                apply_usage_record_legacy_cost_compatibility(&mut record);
+            for (id, record, include_platform, _) in rows {
+                last_id = Some(id);
                 rollups.add_record_with_platform(&record, 1, include_platform);
             }
             rollups.apply(&mut tx).await?;
@@ -1102,6 +1078,13 @@ impl PostgresUsageStore {
 
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        super::usage_storage::require_structured_usage_backfill(
+            &mut tx,
+            self.platform,
+            query.from,
+            query.to,
+        )
+        .await?;
 
         let mut builder = account_usage_risk_summary_query(&query, cost_target_multiplier);
         let scoped_sql = self.scoped_sql(builder.sql());
@@ -1198,6 +1181,22 @@ impl PostgresUsageStore {
             by_model,
             samples,
         })
+    }
+
+    async fn require_structured_dashboard_records(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        specs: &[UsageDashboardWindowSpec],
+    ) -> anyhow::Result<()> {
+        let Some(from) = specs.iter().map(|spec| spec.from.clone()).min() else {
+            return Ok(());
+        };
+        let to = specs
+            .iter()
+            .map(|spec| spec.to.clone())
+            .max()
+            .unwrap_or_else(|| from.clone());
+        super::usage_storage::require_structured_usage_backfill(tx, self.platform, from, to).await
     }
 
     pub(super) async fn dashboard_windows(
@@ -1410,6 +1409,8 @@ impl PostgresUsageStore {
 
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        self.require_structured_dashboard_records(&mut tx, specs)
+            .await?;
         let scoped_sql = self.scoped_sql(builder.sql());
         let arguments = sqlx::Execute::take_arguments(&mut builder.build())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?
@@ -1623,6 +1624,8 @@ impl PostgresUsageStore {
         );
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        self.require_structured_dashboard_records(&mut tx, specs)
+            .await?;
         let scoped_sql = self.scoped_sql(builder.sql());
         let arguments = sqlx::Execute::take_arguments(&mut builder.build())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?
@@ -1696,6 +1699,8 @@ impl PostgresUsageStore {
 
         let mut tx = self.store.pool().begin().await?;
         self.configure_statistics_read(&mut tx).await?;
+        self.require_structured_dashboard_records(&mut tx, specs)
+            .await?;
         let scoped_sql = self.scoped_sql(builder.sql());
         let arguments = sqlx::Execute::take_arguments(&mut builder.build())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?
@@ -1989,8 +1994,12 @@ impl PostgresUsageStore {
         offset: usize,
         limit: usize,
     ) -> anyhow::Result<Vec<UsageRecord>> {
-        let mut builder = QueryBuilder::<Postgres>::new("SELECT platform, data FROM usage_records");
+        self.require_matching_usage_records_structured(&query)
+            .await?;
+        let mut builder =
+            QueryBuilder::<Postgres>::new(super::usage_storage::structured_usage_select());
         push_usage_filters(&mut builder, &query);
+        builder.push(" AND structured_version > 0");
         builder.push(" ORDER BY created_at DESC, id DESC OFFSET ");
         builder.push_bind(usize_to_i64(offset));
         builder.push(" LIMIT ");
@@ -1999,16 +2008,36 @@ impl PostgresUsageStore {
         let rows = builder.build().fetch_all(self.store.pool()).await?;
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
-            let value: serde_json::Value = row.try_get("data")?;
-            let mut record: UsageRecord = serde_json::from_value(value)?;
-            record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-            apply_usage_record_legacy_cost_compatibility(&mut record);
-            records.push(record);
+            records.push(super::usage_storage::usage_record_from_structured_row(
+                &row,
+            )?);
         }
         Ok(records)
     }
 
+    async fn require_matching_usage_records_structured(
+        &self,
+        query: &UsageRecordQuery,
+    ) -> anyhow::Result<()> {
+        let mut builder =
+            QueryBuilder::<Postgres>::new("SELECT EXISTS(SELECT 1 FROM usage_records");
+        push_usage_filters(&mut builder, query);
+        builder.push(" AND structured_version = 0)");
+        if builder
+            .build_query_scalar::<bool>()
+            .fetch_one(self.store.pool())
+            .await?
+        {
+            anyhow::bail!(
+                "查询范围内仍有未结构化的用量记录，请先运行 PostgreSQL 用量结构化回填维护任务"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) async fn count_matching(&self, query: UsageRecordQuery) -> anyhow::Result<usize> {
+        self.require_matching_usage_records_structured(&query)
+            .await?;
         let mut builder =
             QueryBuilder::<Postgres>::new("SELECT COUNT(*)::bigint AS count FROM usage_records");
         push_usage_filters(&mut builder, &query);
@@ -2408,131 +2437,47 @@ pub(super) fn push_account_usage_risk_scored_cte<'a>(
                 records.model,
                 records.status,
                 records.pricing_available,
-                NULLIF(records.data->>'accountId', '') AS account_id_text,
-                NULLIF(BTRIM(records.data->>'accountName'), '') AS account_name,
-                COALESCE(
-                    NULLIF(BTRIM(records.data #>> '{accountBilling,pricingModel}'), ''),
-                    NULLIF(BTRIM(records.pricing_model), '')
-                ) AS pricing_model,
-                NULLIF(BTRIM(records.data #>> '{accountBilling,usageProjectionMode}'), '')
-                    AS usage_projection_mode,
-                COALESCE(jsonb_typeof(records.data->'accountBilling') = 'object', false)
-                    AS account_billing_present,
-                COALESCE(
-                    jsonb_typeof(records.data #> '{accountBilling,rawUsage}') = 'object',
-                    false
-                )
-                    AS raw_usage_present,
-                COALESCE(
-                    jsonb_typeof(records.data #> '{accountBilling,reportedUsage}') = 'object',
-                    false
-                )
-                    AS reported_usage_present,
-                COALESCE(records.data #> '{accountBilling,costFloorApplied}' = 'true'::jsonb, false)
-                    AS cost_floor_applied,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,rawUsage,inputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,rawUsage,inputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE 0::bigint
-                END AS raw_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,rawUsage,outputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,rawUsage,outputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE 0::bigint
-                END AS raw_output_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,rawUsage,cacheReadInputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,rawUsage,cacheReadInputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE 0::bigint
-                END AS raw_cache_read_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,rawUsage,cacheCreationInputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,rawUsage,cacheCreationInputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE 0::bigint
-                END AS raw_cache_creation_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,reportedUsage,inputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,reportedUsage,inputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE GREATEST(records.compat_input_tokens, 0)::bigint
-                END AS reported_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,reportedUsage,outputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,reportedUsage,outputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE GREATEST(records.output_tokens, 0)::bigint
-                END AS reported_output_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,reportedUsage,cacheReadInputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,reportedUsage,cacheReadInputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE GREATEST(records.cache_read_input_tokens, 0)::bigint
-                END AS reported_cache_read_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,reportedUsage,cacheCreationInputTokens}') = 'number'
-                    THEN GREATEST(
-                        LEAST(
-                            (records.data #>> '{accountBilling,reportedUsage,cacheCreationInputTokens}')::numeric,
-                            9223372036854775807::numeric
-                        ),
-                        0::numeric
-                    )::bigint
-                    ELSE GREATEST(records.cache_creation_input_tokens, 0)::bigint
-                END AS reported_cache_creation_input_tokens,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,rawCostUsd}') = 'number'
-                    THEN (records.data #>> '{accountBilling,rawCostUsd}')::double precision
-                    WHEN COALESCE(records.original_cost_usd, 0) <> 0
-                    THEN records.original_cost_usd
-                    ELSE 0::double precision
+                records.target_id::text AS account_id_text,
+                NULLIF(BTRIM(records.target_name), '') AS account_name,
+                COALESCE(NULLIF(BTRIM(billing.pricing_model), ''),
+                    NULLIF(BTRIM(records.pricing_model), '')) AS pricing_model,
+                NULLIF(BTRIM(billing.usage_projection_mode), '') AS usage_projection_mode,
+                billing.request_id IS NOT NULL AS account_billing_present,
+                raw_usage.request_id IS NOT NULL AS raw_usage_present,
+                reported_usage.request_id IS NOT NULL AS reported_usage_present,
+                COALESCE(billing.cost_floor_applied, false) AS cost_floor_applied,
+                GREATEST(COALESCE(raw_usage.input_tokens, 0), 0)::bigint
+                    AS raw_input_tokens,
+                GREATEST(COALESCE(raw_usage.output_tokens, 0), 0)::bigint
+                    AS raw_output_tokens,
+                GREATEST(COALESCE(raw_usage.cache_read_input_tokens, 0), 0)::bigint
+                    AS raw_cache_read_input_tokens,
+                GREATEST(COALESCE(raw_usage.cache_creation_input_tokens, 0), 0)::bigint
+                    AS raw_cache_creation_input_tokens,
+                GREATEST(COALESCE(reported_usage.input_tokens,
+                    records.compat_input_tokens, 0), 0)::bigint AS reported_input_tokens,
+                GREATEST(COALESCE(reported_usage.output_tokens,
+                    records.output_tokens, 0), 0)::bigint AS reported_output_tokens,
+                GREATEST(COALESCE(reported_usage.cache_read_input_tokens,
+                    records.cache_read_input_tokens, 0), 0)::bigint
+                    AS reported_cache_read_input_tokens,
+                GREATEST(COALESCE(reported_usage.cache_creation_input_tokens,
+                    records.cache_creation_input_tokens, 0), 0)::bigint
+                    AS reported_cache_creation_input_tokens,
+                CASE WHEN billing.request_id IS NOT NULL THEN billing.raw_cost_usd
+                    ELSE COALESCE(records.original_cost_usd, 0)
                 END AS raw_cost_usd,
-                CASE
-                    WHEN jsonb_typeof(records.data #> '{accountBilling,reportedCostUsd}') = 'number'
-                    THEN (records.data #>> '{accountBilling,reportedCostUsd}')::double precision
-                    WHEN COALESCE(records.estimated_cost_usd, 0) <> 0
-                    THEN records.estimated_cost_usd
-                    ELSE 0::double precision
+                CASE WHEN billing.request_id IS NOT NULL THEN billing.reported_cost_usd
+                    ELSE COALESCE(records.estimated_cost_usd, 0)
                 END AS reported_cost_usd
             FROM usage_records records
+            LEFT JOIN usage_billing billing ON billing.request_id = records.id
+            LEFT JOIN usage_token_snapshots raw_usage
+              ON raw_usage.request_id = records.id
+             AND raw_usage.basis = 'accountBilling.rawUsage'
+            LEFT JOIN usage_token_snapshots reported_usage
+              ON reported_usage.request_id = records.id
+             AND reported_usage.basis = 'accountBilling.reportedUsage'
             WHERE records.deleted_at IS NULL
               AND records.rollup_active
               AND records.created_at >= "#,
@@ -2543,15 +2488,15 @@ pub(super) fn push_account_usage_risk_scored_cte<'a>(
     builder.push(
         r#"
               AND (
-                  records.data->>'routeKind' = 'account'
-                  OR jsonb_typeof(records.data->'accountBilling') = 'object'
+                  records.route_kind = 'account'
+                  OR billing.request_id IS NOT NULL
               )
         "#,
     );
 
     if let Some(pool_id) = query.pool_id {
-        builder.push(" AND records.data->>'accountId' = ");
-        builder.push_bind(pool_id.to_string());
+        builder.push(" AND records.target_id = ");
+        builder.push_bind(pool_id as i64);
     }
     if let Some(endpoint) = query.endpoint.as_deref() {
         builder.push(" AND records.endpoint = ");
@@ -2564,9 +2509,9 @@ pub(super) fn push_account_usage_risk_scored_cte<'a>(
                   records.model = "#,
         );
         builder.push_bind(model);
-        builder.push(" OR records.data->>'externalOutboundModel' = ");
+        builder.push(" OR records.external_outbound_model = ");
         builder.push_bind(model);
-        builder.push(" OR records.data #>> '{accountBilling,pricingModel}' = ");
+        builder.push(" OR billing.pricing_model = ");
         builder.push_bind(model);
         builder.push(")");
     }
@@ -2912,8 +2857,9 @@ pub(super) fn push_usage_filters(
             "endpoint",
             "model",
             "conversation_id",
-            "data->>'requestApiKeyId'",
+            "request_api_key_id",
             "account_label",
+            "target_name",
             "status",
             "usage_source",
             "error_type",
@@ -2921,13 +2867,12 @@ pub(super) fn push_usage_filters(
             "error_detail",
             "pricing_model",
             "account_id::text",
-            "data->>'upstreamModel'",
-            "data->>'externalOutboundModel'",
-            "data->>'accountId'",
-            "data->>'accountName'",
-            "data->>'routeKind'",
-            "data->>'routeSubtype'",
-            "data->>'modelResolutionSource'",
+            "upstream_model",
+            "external_outbound_model",
+            "target_id::text",
+            "route_kind",
+            "route_subtype",
+            "model_resolution_source",
             "estimated_cost_usd::text",
         ];
         for (index, field) in fields.iter().enumerate() {
@@ -2985,7 +2930,7 @@ pub(super) fn push_usage_filters(
         .map(str::trim)
         .filter(|request_api_key_id| !request_api_key_id.is_empty())
     {
-        builder.push(" AND data->>'requestApiKeyId' = ");
+        builder.push(" AND request_api_key_id = ");
         builder.push_bind(request_api_key_id.to_string());
     }
     if let Some(credential_id) = query.credential_id {
@@ -2993,19 +2938,19 @@ pub(super) fn push_usage_filters(
         builder.push_bind(credential_id as i64);
     }
     if let Some(account_id) = query.account_id {
-        builder.push(" AND data->>'accountId' = ");
-        builder.push_bind(account_id.to_string());
+        builder.push(" AND target_id = ");
+        builder.push_bind(account_id as i64);
     }
     if let Some(route_kind) = query.route_kind {
-        builder.push(" AND data->>'routeKind' = ");
+        builder.push(" AND route_kind = ");
         builder.push_bind(usage_route_kind_value(route_kind));
     }
     if let Some(model) = &query.model {
         builder.push(" AND (model = ");
         builder.push_bind(model.clone());
-        builder.push(" OR data->>'upstreamModel' = ");
+        builder.push(" OR upstream_model = ");
         builder.push_bind(model.clone());
-        builder.push(" OR data->>'externalOutboundModel' = ");
+        builder.push(" OR external_outbound_model = ");
         builder.push_bind(model.clone());
         builder.push(")");
     }
@@ -3029,9 +2974,7 @@ pub(super) fn push_usage_filters(
         let min_first_token_latency_ms = min_first_token_latency_ms.min(i64::MAX as u64) as i64;
         builder.push(" AND duration_ms >= ");
         builder.push_bind(min_first_token_latency_ms);
-        builder.push(" AND data ? 'firstTokenLatencyMs'");
-        builder.push(" AND data->>'firstTokenLatencyMs' ~ '^[0-9]+$'");
-        builder.push(" AND (data->>'firstTokenLatencyMs')::bigint >= ");
+        builder.push(" AND first_token_latency_ms >= ");
         builder.push_bind(min_first_token_latency_ms);
     }
     if let Some(since) = query.since {
@@ -3131,65 +3074,34 @@ pub(super) fn push_dashboard_windows_cte(
             records.simulated,
 
 
-            records.data->>'accountId' AS dashboard_account_id,
-            NULLIF(BTRIM(records.data->>'accountName'), '')
-                AS dashboard_account_name,
-            CASE
-                WHEN jsonb_typeof(records.data->'durationMs') = 'number'
-                 AND records.data->>'durationMs' ~ '^[0-9]+$'
-                THEN LEAST(
-                    (records.data->>'durationMs')::numeric,
-                    9223372036854775807::numeric
-                )::bigint
-                ELSE GREATEST(records.duration_ms, 0)
-            END AS dashboard_duration_ms,
-            records.data->>'routeKind' = 'account' AS dashboard_account,
-            jsonb_typeof(records.data->'accountBilling') = 'object'
-                AS dashboard_external_billing_present,
-            COALESCE(
-                records.data #> '{accountBilling,pricingAvailable}' = 'true'::jsonb,
-                false
-            ) AS dashboard_external_pricing_available,
-            COALESCE(
-                records.data #> '{accountBilling,costFloorApplied}' = 'true'::jsonb,
-                false
-            ) AS dashboard_external_cost_floor_applied,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,rawCostUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,rawCostUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_raw_cost_usd,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,shapedCostUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,shapedCostUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_shaped_cost_usd,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,upliftedCostUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,upliftedCostUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_uplifted_cost_usd,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,reportedCostUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,reportedCostUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_reported_cost_usd,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,billableCostUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,billableCostUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_billable_cost_usd,
-            CASE
-                WHEN jsonb_typeof(records.data #> '{accountBilling,costFloorDeltaUsd}') = 'number'
-                THEN (records.data #>> '{accountBilling,costFloorDeltaUsd}')::double precision
-                ELSE 0::double precision
-            END AS dashboard_external_cost_floor_delta_usd
+            records.target_id::text AS dashboard_account_id,
+            NULLIF(BTRIM(records.target_name), '') AS dashboard_account_name,
+            GREATEST(records.duration_ms, 0) AS dashboard_duration_ms,
+            records.route_kind = 'account' AS dashboard_account,
+            billing.request_id IS NOT NULL AS dashboard_external_billing_present,
+            COALESCE(billing.pricing_available, false)
+                AS dashboard_external_pricing_available,
+            COALESCE(billing.cost_floor_applied, false)
+                AS dashboard_external_cost_floor_applied,
+            COALESCE(billing.raw_cost_usd, 0::double precision)
+                AS dashboard_external_raw_cost_usd,
+            COALESCE(billing.shaped_cost_usd, 0::double precision)
+                AS dashboard_external_shaped_cost_usd,
+            COALESCE(billing.uplifted_cost_usd, 0::double precision)
+                AS dashboard_external_uplifted_cost_usd,
+            COALESCE(billing.reported_cost_usd, 0::double precision)
+                AS dashboard_external_reported_cost_usd,
+            COALESCE(billing.billable_cost_usd, 0::double precision)
+                AS dashboard_external_billable_cost_usd,
+            COALESCE(billing.cost_floor_delta_usd, 0::double precision)
+                AS dashboard_external_cost_floor_delta_usd
         FROM window_boundary_ranges ranges
         JOIN usage_records records
           ON records.created_at >= ranges.boundary_from_at
          AND records.created_at < ranges.boundary_to_at
          AND records.deleted_at IS NULL
          AND records.rollup_active
+        LEFT JOIN usage_billing billing ON billing.request_id = records.id
         ), window_boundary_records AS (
         SELECT
             detail_values.*,

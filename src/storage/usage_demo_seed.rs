@@ -168,6 +168,9 @@ pub async fn seed_usage_demo(
                     billable_cost_usd,
                     raw_cost_usd,
                     Some(AccountBilling {
+                        raw_cost_present: true,
+                        reported_cost_present: true,
+                        raw_cost_usage_present: true,
                         request_input_tokens: Some(total_input_tokens),
                         upstream_response_model: None,
                         raw_upstream_usage: None,
@@ -217,6 +220,8 @@ pub async fn seed_usage_demo(
             };
             let duration_ms = 450 + rng.u64(0..4_500);
             let record = UsageRecord {
+                route_id: None,
+                config_generation: None,
                 platform: crate::common::contracts::platform::Platform::Claude,
                 account_cost_usd: 0.0,
                 id,

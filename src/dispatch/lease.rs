@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::common::contracts::platform::Platform;
+use std::sync::atomic::AtomicUsize;
 
 const ACCOUNT_LEASE_TOUCH_INTERVAL_SECS: u64 = 30;
 
@@ -21,6 +22,92 @@ const ACCOUNT_DISPATCH_FENCE_TIMEOUT: Duration = Duration::from_millis(500);
 
 const ACCOUNT_DISPATCH_FENCE_SHARED_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
 
+pub(super) const LOCAL_ACCOUNT_GATE_SHARDS: usize = 32;
+pub(super) type LocalAccountConcurrencyGates =
+    [SyncMutex<HashMap<u64, Arc<LocalConcurrencyGate>>>; LOCAL_ACCOUNT_GATE_SHARDS];
+
+#[derive(Default)]
+pub(super) struct LocalConcurrencyGate {
+    in_flight: AtomicUsize,
+}
+
+impl LocalConcurrencyGate {
+    pub(super) fn try_acquire(self: &Arc<Self>, limit: usize) -> Option<LocalConcurrencyPermit> {
+        try_acquire_local_concurrency(self, limit, None, None)
+    }
+
+    pub(super) fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::Acquire)
+    }
+}
+
+pub(super) struct LocalConcurrencyPermit {
+    gate: Arc<LocalConcurrencyGate>,
+    account_gates: Option<Arc<LocalAccountConcurrencyGates>>,
+    pool_id: Option<u64>,
+}
+
+impl Drop for LocalConcurrencyPermit {
+    fn drop(&mut self) {
+        self.gate.in_flight.fetch_sub(1, Ordering::AcqRel);
+        if self.gate.in_flight() != 0 {
+            return;
+        }
+        let (Some(gates), Some(pool_id)) = (&self.account_gates, self.pool_id) else {
+            return;
+        };
+        let mut shard = gates[local_account_gate_shard(pool_id)].lock();
+        if shard
+            .get(&pool_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.gate) && self.gate.in_flight() == 0)
+        {
+            shard.remove(&pool_id);
+        }
+    }
+}
+
+fn new_local_concurrency_permit(
+    gate: &Arc<LocalConcurrencyGate>,
+    account_gates: Option<Arc<LocalAccountConcurrencyGates>>,
+    pool_id: Option<u64>,
+) -> LocalConcurrencyPermit {
+    LocalConcurrencyPermit {
+        gate: gate.clone(),
+        account_gates,
+        pool_id,
+    }
+}
+
+pub(super) fn try_acquire_local_concurrency(
+    gate: &Arc<LocalConcurrencyGate>,
+    limit: usize,
+    account_gates: Option<Arc<LocalAccountConcurrencyGates>>,
+    pool_id: Option<u64>,
+) -> Option<LocalConcurrencyPermit> {
+    let limit = limit.max(1);
+    let mut in_flight = gate.in_flight.load(Ordering::Acquire);
+    loop {
+        if in_flight >= limit {
+            return None;
+        }
+        match gate.in_flight.compare_exchange_weak(
+            in_flight,
+            in_flight + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                return Some(new_local_concurrency_permit(gate, account_gates, pool_id));
+            }
+            Err(current) => in_flight = current,
+        }
+    }
+}
+
+pub(super) fn local_account_gate_shard(pool_id: u64) -> usize {
+    (pool_id as usize) % LOCAL_ACCOUNT_GATE_SHARDS
+}
+
 pub(super) struct AccountLease {
     pub(super) platform: Platform,
     pub(super) manager: DispatchManager,
@@ -30,8 +117,9 @@ pub(super) struct AccountLease {
     pub(super) state: AccountLeaseState,
     pub(super) max_age: Duration,
     pub(super) heartbeat: Option<AccountLeaseHeartbeat>,
-    pub(super) release_permit: Option<OwnedSemaphorePermit>,
-    pub(super) global_permit: Option<OwnedSemaphorePermit>,
+    pub(super) release_dispatcher_permit: Option<OwnedSemaphorePermit>,
+    pub(super) _local_account_permit: Option<LocalConcurrencyPermit>,
+    pub(super) _local_global_permit: Option<LocalConcurrencyPermit>,
     pub(super) _in_flight_observation: InFlightObservation,
 }
 
@@ -152,6 +240,8 @@ pub(super) struct AccountReleaseDispatcherState {
 
 pub(super) struct AccountPendingRelease {
     pub(super) _permit: OwnedSemaphorePermit,
+    pub(super) _local_account_permit: Option<LocalConcurrencyPermit>,
+    pub(super) _local_global_permit: Option<LocalConcurrencyPermit>,
     pub(super) failures: u32,
     pub(super) next_attempt_at: Instant,
 }
@@ -257,6 +347,8 @@ impl AccountReleaseDispatcher {
         self: &Arc<Self>,
         intent: AccountReleaseIntent,
         permit: OwnedSemaphorePermit,
+        local_account_permit: Option<LocalConcurrencyPermit>,
+        local_global_permit: Option<LocalConcurrencyPermit>,
     ) {
         let should_start = {
             let mut state = self.state.lock();
@@ -268,6 +360,8 @@ impl AccountReleaseDispatcher {
                     intent,
                     AccountPendingRelease {
                         _permit: permit,
+                        _local_account_permit: local_account_permit,
+                        _local_global_permit: local_global_permit,
                         failures: 0,
                         next_attempt_at: Instant::now(),
                     },
@@ -351,9 +445,11 @@ impl AccountReleaseDispatcher {
                 Ok(Ok(results)) if results.len() == batch.len() => {
                     let mut state = self.state.lock();
                     for (intent, result) in batch.iter().zip(results) {
-                        if result.completed && state.pending.remove(intent).is_some() {
+                        if result.completed
+                            && let Some(pending) = state.pending.remove(intent)
+                        {
                             completed += 1;
-                            if result.removed {
+                            if result.removed || pending._local_account_permit.is_some() {
                                 *released_capacity.entry(intent.platform).or_default() += 1;
                             }
                         }
@@ -458,7 +554,9 @@ impl AccountLease {
         lease_id: String,
         coordination_epoch: String,
         max_age: Duration,
-        release_permit: OwnedSemaphorePermit,
+        release_dispatcher_permit: OwnedSemaphorePermit,
+        local_account_permit: LocalConcurrencyPermit,
+        local_global_permit: Option<LocalConcurrencyPermit>,
     ) -> Self {
         Self {
             _in_flight_observation: InFlightObservation::new(manager.dispatch_counters.clone()),
@@ -470,8 +568,9 @@ impl AccountLease {
             state: AccountLeaseState::Pending,
             max_age,
             heartbeat: None,
-            release_permit: Some(release_permit),
-            global_permit: None,
+            release_dispatcher_permit: Some(release_dispatcher_permit),
+            _local_account_permit: Some(local_account_permit),
+            _local_global_permit: local_global_permit,
         }
     }
 
@@ -480,8 +579,8 @@ impl AccountLease {
         platform: Platform,
         pool_id: u64,
         lease_id: String,
-        release_permit: OwnedSemaphorePermit,
-        global_permit: Option<OwnedSemaphorePermit>,
+        local_account_permit: LocalConcurrencyPermit,
+        local_global_permit: Option<LocalConcurrencyPermit>,
     ) -> Self {
         Self {
             _in_flight_observation: InFlightObservation::new(manager.dispatch_counters.clone()),
@@ -493,8 +592,9 @@ impl AccountLease {
             state: AccountLeaseState::DegradedFallbackLocal,
             max_age: Duration::from_secs(ACCOUNT_LEASE_MAX_AGE_SECS),
             heartbeat: None,
-            release_permit: Some(release_permit),
-            global_permit,
+            release_dispatcher_permit: None,
+            _local_account_permit: Some(local_account_permit),
+            _local_global_permit: local_global_permit,
         }
     }
 
@@ -533,19 +633,26 @@ impl Drop for AccountLease {
             AccountLeaseState::Pending => AccountLeaseReleaseKind::Pending,
             AccountLeaseState::Confirmed => AccountLeaseReleaseKind::Confirmed,
             AccountLeaseState::DegradedFallbackLocal => {
-                let _ = self.release_permit.take();
-                let _ = self.global_permit.take();
+                self.release_local_capacity_permits();
                 self.manager.invalidate_account_runtime_capacity_state();
                 self.manager
                     .capacity_signal(self.platform)
                     .capacity_released(1);
                 return;
             }
-            AccountLeaseState::Disarmed => return,
+            AccountLeaseState::Disarmed => {
+                if self.release_local_capacity_permits() {
+                    self.manager.invalidate_account_runtime_capacity_state();
+                    self.manager
+                        .capacity_signal(self.platform)
+                        .capacity_released(1);
+                }
+                return;
+            }
         };
         self.manager.invalidate_account_runtime_capacity_state();
         let release_permit = self
-            .release_permit
+            .release_dispatcher_permit
             .take()
             .expect("armed account lease must retain release capacity");
         release_account_lease_reliably(
@@ -555,7 +662,22 @@ impl Drop for AccountLease {
             self.lease_id.clone(),
             release_kind,
             release_permit,
+            self._local_account_permit.take(),
+            self._local_global_permit.take(),
         );
+    }
+}
+
+impl AccountLease {
+    fn release_local_capacity_permits(&mut self) -> bool {
+        let local_account_permit = self._local_account_permit.take();
+        let Some(permit) = local_account_permit else {
+            drop(self._local_global_permit.take());
+            return false;
+        };
+        drop(permit);
+        drop(self._local_global_permit.take());
+        true
     }
 }
 
@@ -670,6 +792,8 @@ fn release_account_lease_reliably(
     lease_id: String,
     release_kind: AccountLeaseReleaseKind,
     release_permit: OwnedSemaphorePermit,
+    local_account_permit: Option<LocalConcurrencyPermit>,
+    local_global_permit: Option<LocalConcurrencyPermit>,
 ) {
     manager.release_dispatcher.enqueue(
         AccountReleaseIntent {
@@ -679,6 +803,8 @@ fn release_account_lease_reliably(
             release_kind,
         },
         release_permit,
+        local_account_permit,
+        local_global_permit,
     );
 }
 
@@ -926,63 +1052,77 @@ impl DispatchManager {
         pool: &Account,
         config: &AccountsConfig,
     ) -> PoolAcquireResult {
-        let platform = pool.platform;
-        let global_max = config.effective_global_max_concurrent_requests(platform);
-        let global_permit = if global_max > 0 {
-            let limiter = {
-                let mut limiters = self.degraded_global_leases.lock();
-                // 全局上限改过之后旧值的信号量同样只会积累，不会再被取到。
-                limiters.retain(|(existing_platform, existing_max), _| {
-                    *existing_platform != platform || *existing_max == global_max
-                });
-                limiters
-                    .entry((platform, global_max))
-                    .or_insert_with(|| Arc::new(Semaphore::new(global_max as usize)))
-                    .clone()
-            };
-            match limiter.try_acquire_owned() {
-                Ok(permit) => Some(permit),
-                Err(_) => {
-                    return PoolAcquireResult::Unavailable(PoolAcquireUnavailable {
+        match self.try_acquire_local_capacity_permits(pool, config) {
+            Ok((local_account_permit, local_global_permit)) => {
+                PoolAcquireResult::Acquired(AccountLease::degraded_fallback_local(
+                    self.clone(),
+                    pool.platform,
+                    pool.id,
+                    uuid::Uuid::new_v4().to_string(),
+                    local_account_permit,
+                    local_global_permit,
+                ))
+            }
+            Err(unavailable) => PoolAcquireResult::Unavailable(unavailable),
+        }
+    }
+
+    fn try_acquire_local_capacity_permits(
+        &self,
+        pool: &Account,
+        config: &AccountsConfig,
+    ) -> Result<(LocalConcurrencyPermit, Option<LocalConcurrencyPermit>), PoolAcquireUnavailable>
+    {
+        let global_limit = config.effective_global_max_concurrent_requests(pool.platform);
+        let gate = self
+            .local_global_concurrency_gates
+            .get(&pool.platform)
+            .expect("every supported platform has a local concurrency gate");
+        let local_global_permit = Some(
+            try_acquire_local_concurrency(
+                gate,
+                if global_limit == 0 {
+                    usize::MAX
+                } else {
+                    global_limit as usize
+                },
+                None,
+                None,
+            )
+            .ok_or(PoolAcquireUnavailable {
+                reason: PoolCapacityWaitReason::Full,
+                wait_for: None,
+                exclude_pool_for_reselect: false,
+                detail: "local_global_capacity_full",
+            })?,
+        );
+
+        let local_account_permit = {
+            let mut gates =
+                self.local_account_concurrency_gates[local_account_gate_shard(pool.id)].lock();
+            let gate = gates
+                .entry(pool.id)
+                .or_insert_with(|| Arc::new(LocalConcurrencyGate::default()));
+            match try_acquire_local_concurrency(
+                gate,
+                pool.max_concurrent_requests.max(1) as usize,
+                Some(self.local_account_concurrency_gates.clone()),
+                Some(pool.id),
+            ) {
+                Some(permit) => permit,
+                None => {
+                    drop(local_global_permit);
+                    return Err(PoolAcquireUnavailable {
                         reason: PoolCapacityWaitReason::Full,
                         wait_for: None,
-                        exclude_pool_for_reselect: false,
-                        detail: "degraded_global_capacity_full",
+                        exclude_pool_for_reselect: true,
+                        detail: "local_account_capacity_full",
                     });
                 }
             }
-        } else {
-            None
         };
-        let max_concurrent = pool.max_concurrent_requests.max(1);
-        let limiter = {
-            let mut limiters = self.degraded_fallback_local_leases.lock();
-            // 账号改过并发上限后旧上限的信号量不再使用：同一账号只保留当前上限的一份，
-            // 否则每次改配置都会在这个 map 里多留一个永不回收的 Semaphore。
-            limiters.retain(|(existing_pool_id, existing_max), _| {
-                *existing_pool_id != pool.id || *existing_max == max_concurrent
-            });
-            limiters
-                .entry((pool.id, max_concurrent))
-                .or_insert_with(|| Arc::new(Semaphore::new(max_concurrent as usize)))
-                .clone()
-        };
-        match limiter.try_acquire_owned() {
-            Ok(permit) => PoolAcquireResult::Acquired(AccountLease::degraded_fallback_local(
-                self.clone(),
-                platform,
-                pool.id,
-                uuid::Uuid::new_v4().to_string(),
-                permit,
-                global_permit,
-            )),
-            Err(_) => PoolAcquireResult::Unavailable(PoolAcquireUnavailable {
-                reason: PoolCapacityWaitReason::Full,
-                wait_for: None,
-                exclude_pool_for_reselect: true,
-                detail: "degraded_fallback_local_capacity_full",
-            }),
-        }
+
+        Ok((local_account_permit, local_global_permit))
     }
 
     pub(super) fn validate_pool_dispatch_fence(
@@ -1183,6 +1323,14 @@ impl DispatchManager {
                 });
             }
         };
+        let (local_account_permit, local_global_permit) =
+            match self.try_acquire_local_capacity_permits(pool, config) {
+                Ok(permits) => permits,
+                Err(unavailable) => {
+                    drop(coordinator_permit);
+                    return PoolAcquireResult::Unavailable(unavailable);
+                }
+            };
         let lease_id = uuid::Uuid::new_v4().to_string();
         let mut pending_lease = Some(AccountLease::pending(
             self.clone(),
@@ -1192,6 +1340,8 @@ impl DispatchManager {
             coordination_epoch.clone(),
             max_age,
             release_permit,
+            local_account_permit,
+            local_global_permit,
         ));
         let acquire_result = match timeout(
             ACCOUNT_COORDINATOR_REDIS_OPERATION_TIMEOUT,

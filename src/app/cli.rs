@@ -36,6 +36,20 @@ pub(crate) async fn handle_maintenance_command(
             store.create_usage_indexes_concurrently().await?;
             println!("usage indexes maintenance completed");
         }
+        MaintenanceCommand::UsageStructuredBackfill { batch_size } => {
+            store.migrate_with_options(false).await?;
+            let usage = PostgresUsageStore::new(std::sync::Arc::new(store.clone()));
+            let scanned = usage.backfill_structured_usage(batch_size).await?;
+            usage.create_structured_usage_indexes_concurrently().await?;
+            println!("usage structured backfill completed: records={scanned}");
+        }
+        MaintenanceCommand::AuditStructuredBackfill { batch_size } => {
+            store.migrate_with_options(false).await?;
+            let updated = store
+                .backfill_structured_admin_audit_logs(batch_size)
+                .await?;
+            println!("audit structured backfill completed: records={updated}");
+        }
         MaintenanceCommand::UsageLegacyCostBackfill => {
             store.backfill_usage_legacy_cost_fields().await?;
             println!("usage legacy cost field backfill completed");

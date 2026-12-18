@@ -1,0 +1,5 @@
+running 1 test
+test shaping::tracker::tests::prompt_cache_hot_path_benchmark ... prompt cache: 10k compute+update with 20000 entries took 19.989277602s
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1834 filtered out; finished in 50.73s

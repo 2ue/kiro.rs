@@ -26,6 +26,7 @@ use crate::usage::{
 };
 
 mod coordination;
+mod quality;
 mod usage;
 
 #[allow(unused_imports)]
@@ -36,8 +37,6 @@ pub use usage::*;
 const REDIS_PATTERN_DELETE_SCAN_COUNT: usize = 128;
 const REDIS_PATTERN_DELETE_COMMAND_KEY_LIMIT: usize = 64;
 const REDIS_PATTERN_DELETE_MAX_PASSES: usize = 8;
-/// Lua 侧在遇到非预期 Redis 类型时回填的哨兵值。
-const INVALID_REDIS_TYPE_SENTINEL: &str = "__claude_pool_invalid_redis_type__";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RedisPatternDeleteStats {
@@ -138,6 +137,13 @@ impl RedisStore {
             ),
             RedisStoreRole::Observability => (manager.clone(), manager.clone()),
         };
+        if role == RedisStoreRole::Business {
+            // 热路径的首次调度也只需一次往返。Redis 重启后由 Script 自动重载。
+            quality::SNAPSHOT
+                .prepare_invoke()
+                .load_async(&mut scheduler_capacity_manager.clone())
+                .await?;
+        }
         #[cfg(test)]
         let usage_summary_write_permits =
             std::env::var("CLAUDE_POOL_TEST_USAGE_SUMMARY_WRITE_PERMITS")
@@ -210,11 +216,8 @@ impl RedisStore {
         key: impl AsRef<str>,
     ) -> anyhow::Result<Option<T>> {
         let mut manager = self.manager.clone();
-        let value: Option<String> = manager.get(self.key(key)).await?;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        Ok(Some(serde_json::from_str(&value)?))
+        let raw: Option<String> = manager.get(self.key(key)).await?;
+        Ok(raw.map(|value| serde_json::from_str(&value)).transpose()?)
     }
 
     pub fn runtime_config_changed_channel(&self) -> String {
@@ -286,6 +289,22 @@ impl RedisStore {
         let mut manager = self.manager.clone();
         let _: () = manager
             .set_ex(self.key(key), encoded, ttl_secs as u64)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set(
+        &self,
+        key: impl AsRef<str>,
+        value: impl ToRedisArgs,
+        ttl_secs: usize,
+    ) -> anyhow::Result<()> {
+        let mut manager = self.manager.clone();
+        redis::cmd("SETEX")
+            .arg(self.key(key))
+            .arg(ttl_secs.max(1))
+            .arg(value)
+            .query_async::<()>(&mut manager)
             .await?;
         Ok(())
     }
@@ -400,38 +419,39 @@ impl RedisStore {
         Ok(value.and_then(|value| value.parse::<f64>().ok()))
     }
 
-    /// Adds to float fields of a hash and marks it with `marker`, atomically; sets the expiry on
-    /// first write.
-    pub async fn hash_incr_by_float(
+    pub(crate) async fn apply_key_usage(
         &self,
-        key: impl AsRef<str>,
-        marker: &str,
-        fields: &[(&str, f64)],
-        ttl_secs: Option<u64>,
+        update: crate::usage::ports::KeyUsageUpdate,
     ) -> anyhow::Result<()> {
-        let script = r#"
-            for i = 1, #ARGV - 1, 2 do
-                redis.call('HINCRBYFLOAT', KEYS[1], ARGV[i], ARGV[i + 1])
-            end
-            redis.call('HSETNX', KEYS[1], KEYS[2], 1)
-            local ttl = tonumber(KEYS[3])
-            if ttl > 0 and redis.call('TTL', KEYS[1]) < 0 then
-                redis.call('EXPIRE', KEYS[1], ttl)
-            end
-            return 1
-        "#;
-        let mut command = redis::cmd("EVAL");
+        static SCRIPT: std::sync::LazyLock<redis::Script> =
+            std::sync::LazyLock::new(|| redis::Script::new(include_str!("lua/key_usage.lua")));
+        // Only limited keys use this short replay window. Lifetime totals have no TTL.
+        const REPLAY_TTL_SECS: u64 = 3600;
+        let mut command = SCRIPT.prepare_invoke();
         command
-            .arg(script)
-            .arg(3)
-            .arg(self.key(key))
-            .arg(marker)
-            .arg(ttl_secs.unwrap_or(0));
-        for (field, value) in fields {
-            command.arg(*field).arg(value.to_string());
+            .key(self.key(format!("request_key_usage:{}", update.request_id)))
+            .arg(update.sequence)
+            .arg(update.created_micros)
+            .arg(REPLAY_TTL_SECS)
+            .arg(self.key("request_key_limits:"));
+        for value in [
+            update.usage.cost_usd,
+            update.usage.credits,
+            update.usage.tokens,
+        ] {
+            command.arg(
+                if value.is_finite() && value > 0.0 {
+                    value
+                } else {
+                    0.0
+                }
+                .to_string(),
+            );
         }
-        let mut manager = self.manager.clone();
-        let _: i64 = command.query_async(&mut manager).await?;
+        for (window, ttl) in update.windows {
+            command.key(self.key(window)).arg(ttl.unwrap_or(0));
+        }
+        let _: i64 = command.invoke_async(&mut self.manager.clone()).await?;
         Ok(())
     }
 
@@ -578,6 +598,7 @@ mod tests {
 
     use redis::AsyncCommands;
 
+    use super::quality::decode_account_quality_state;
     use super::*;
     use crate::config::Config;
 
@@ -589,13 +610,13 @@ mod tests {
                 .find("if cache_read_bucket_limit > 0")
                 .expect("cache-read cardinality guard");
             let snapshot = script
-                .find("if not call_succeeded('SETEX'")
+                .find("if not call_succeeded('HSET', {KEYS[6], unpack(snapshot_fields)})")
                 .expect("snapshot commit");
             let aggregate = script
-                .find("local command_count = tonumber(ARGV[15])")
+                .find("local command_count = tonumber(ARGV[16])")
                 .expect("aggregate command loop");
             let seen = script
-                .find("if not call_succeeded('SET', {KEYS[3], '1', 'EX', seen_ttl})")
+                .find("if not call_succeeded('SET', {KEYS[3], ARGV[14], 'EX', seen_ttl})")
                 .expect("seen commit marker");
 
             assert!(cap < snapshot, "round {round}: cap precedes all writes");
@@ -612,7 +633,9 @@ mod tests {
                 "round {round}: pre-marker failures invalidate derived cache"
             );
             assert_eq!(
-                script.matches("{KEYS[3], '1', 'EX', seen_ttl}").count(),
+                script
+                    .matches("{KEYS[3], ARGV[14], 'EX', seen_ttl}")
+                    .count(),
                 1,
                 "round {round}: no early or duplicate seen write"
             );
@@ -878,6 +901,106 @@ mod tests {
     }
 
     // ---- 账号被动质量采样：Redis Lua 往返测试 ----
+
+    #[tokio::test]
+    async fn redis_quality_state_migrates_to_fields_and_preserves_longer_ttl() {
+        let Some(config) = test_config() else {
+            eprintln!("跳过 Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
+            return;
+        };
+
+        let store = RedisStore::connect(&config).await.unwrap();
+        let pool_id = 7;
+        let key = store.key(account_quality_key(pool_id));
+        let mut manager = store.quality_sample_manager();
+        let legacy = serde_json::json!({
+            "recent_error_rate": 0.4,
+            "ttft_ewma_ms": 100.0,
+            "latency_ewma_ms": 400.0,
+            "sample_count": 8,
+            "probation_until_ms": 1_000_000,
+            "probation_level": 3,
+            "probation_cleared_at_ms": 1_000_000,
+            "degrade_window_sample_count": 5,
+            "degrade_window_failure_count": 2,
+            "degrade_window_started_at_ms": 1000
+        });
+        let _: () = manager.set_ex(&key, legacy.to_string(), 600).await.unwrap();
+
+        let sampled = store
+            .record_account_quality_sample(
+                pool_id,
+                true,
+                Some(200),
+                Some(500),
+                0.5,
+                StdDuration::from_secs(30),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sampled.recent_error_rate, 0.2);
+        assert_eq!(sampled.ttft_ewma_ms, Some(150.0));
+        assert_eq!(sampled.latency_ewma_ms, Some(450.0));
+        assert_eq!(sampled.sample_count, 9);
+        assert_eq!(sampled.probation_until_ms, Some(1_000_000));
+        assert_eq!(sampled.probation_level, 3);
+        assert_eq!(sampled.degrade_window_sample_count, 6);
+        assert_eq!(sampled.degrade_window_failure_count, 2);
+
+        let kind: String = redis::cmd("TYPE")
+            .arg(&key)
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert_eq!(kind, "hash");
+        let fields: HashMap<String, String> = redis::cmd("HGETALL")
+            .arg(&key)
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert_eq!(fields.get("sample_count").map(String::as_str), Some("9"));
+        assert_eq!(fields.get("probation_level").map(String::as_str), Some("3"));
+        let ttl_ms: i64 = redis::cmd("PTTL")
+            .arg(&key)
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert!(ttl_ms > 30_000, "legacy longer TTL must survive migration");
+
+        store
+            .mark_account_probation_with_reset(
+                pool_id,
+                2_000_000,
+                4,
+                StdDuration::from_secs(10),
+                false,
+            )
+            .await
+            .unwrap();
+        let updated: HashMap<String, String> = redis::cmd("HGETALL")
+            .arg(&key)
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert_eq!(
+            updated.get("probation_until_ms").map(String::as_str),
+            Some("2000000")
+        );
+        assert_eq!(updated.get("sample_count").map(String::as_str), Some("9"));
+        let ttl_ms: i64 = redis::cmd("PTTL")
+            .arg(&key)
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert!(
+            ttl_ms > 30_000,
+            "probation update must not shorten the longer state TTL"
+        );
+        let _: usize = store
+            .del_many(&[account_quality_key(pool_id)])
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn redis_account_queue_admission_and_renewal_only_update_their_own_lease() {

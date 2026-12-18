@@ -259,6 +259,7 @@ pub(crate) trait StreamObserver {
 pub(crate) struct StreamBatch {
     pub(crate) events: Vec<ParsedSseEvent>,
     pub(crate) bytes: Vec<u8>,
+    pub(crate) terminate_after_error: bool,
 }
 
 pub(crate) fn process(
@@ -273,30 +274,34 @@ pub(crate) fn process(
     observer.observe_raw(&event);
     observer.repair_zero_usage(&mut event);
     prepare_joined(&mut event, adapter);
-    if let Some(masked) = observer.mask_error(&mut event) {
+    let terminate_after_error = if let Some(masked) = observer.mask_error(&mut event) {
         event = masked;
-    } else if joined {
-        if let Some(value) = event
-            .joined_value()
-            .and_then(|value| observer.process_usage(value))
-        {
-            sse::write_joined_json_deferred(&mut event, value);
-        }
+        true
     } else {
-        for index in 0..event.lines.len() {
-            let Some(value) = event.line_value(index) else {
-                continue;
-            };
-            if let Some(value) = observer.process_usage(value) {
-                sse::write_line_json_deferred(
-                    &mut event,
-                    index,
-                    value,
-                    SseRewriteStyle::PreserveWhitespace,
-                );
+        if joined {
+            if let Some(value) = event
+                .joined_value()
+                .and_then(|value| observer.process_usage(value))
+            {
+                sse::write_joined_json_deferred(&mut event, value);
+            }
+        } else {
+            for index in 0..event.lines.len() {
+                let Some(value) = event.line_value(index) else {
+                    continue;
+                };
+                if let Some(value) = observer.process_usage(value) {
+                    sse::write_line_json_deferred(
+                        &mut event,
+                        index,
+                        value,
+                        SseRewriteStyle::PreserveWhitespace,
+                    );
+                }
             }
         }
-    }
+        false
+    };
     // History's buffer limit counts bytes after usage projection.
     sse::render(&mut event);
     let mut events = if let Some(transform) = transform {
@@ -391,6 +396,7 @@ pub(crate) fn process(
     StreamBatch {
         events,
         bytes: output,
+        terminate_after_error,
     }
 }
 

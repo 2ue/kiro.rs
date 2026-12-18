@@ -809,7 +809,8 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
         let mask = self.stream_error_mask?;
         let adapter = self.plan.adapter();
         let bytes = crate::dispatch::sse::render(event);
-        if !adapter.error_classifier().event_may_be_error(&bytes) {
+        let malformed_json = event_has_malformed_json_data(event, adapter);
+        if !malformed_json && !adapter.error_classifier().event_may_be_error(&bytes) {
             return None;
         }
         let explicit_error = event.valid_utf8
@@ -829,7 +830,8 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
                             .is_error
                     })
             });
-        if !(explicit_error
+        if !(malformed_json
+            || explicit_error
             || event.data_values().any(|(_, value)| {
                 adapter
                     .error_classifier()
@@ -846,9 +848,13 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
         }
         if let Some(capture) = self.capture {
             let mut capture = capture.lock();
-            capture
-                .stream_error_message
-                .get_or_insert_with(|| SAFE_EXTERNAL_STREAM_ERROR_EVENT.to_string());
+            capture.stream_error_message.get_or_insert_with(|| {
+                if malformed_json {
+                    "external upstream emitted malformed JSON stream data".to_string()
+                } else {
+                    SAFE_EXTERNAL_STREAM_ERROR_EVENT.to_string()
+                }
+            });
             capture.raw_upstream_error.get_or_insert_with(|| {
                 RawUpstreamError::from_bytes(
                     "account_stream",
@@ -860,7 +866,11 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
         }
         tracing::warn!(request_id = %mask.request_id, error_id = %mask.error_id,
             pool_id = mask.pool_id, pool_name = %mask.pool_name,
-            error_class = "external_stream_error_event", "account stream error event masked");
+            error_class = if malformed_json {
+                "external_stream_malformed_json"
+            } else {
+                "external_stream_error_event"
+            }, "account stream error event masked");
         let renderer = adapter.error_renderer();
         let public = renderer.prepare_public_error(
             PublicError {
@@ -942,6 +952,43 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
     }
     fn observe_output_estimate(&mut self, tokens: i32) {
         update_external_usage_capture_output_estimate(self.capture, tokens);
+    }
+}
+
+fn event_has_malformed_json_data(
+    event: &crate::common::contracts::sse::ParsedSseEvent,
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+) -> bool {
+    if !event.valid_utf8 {
+        return false;
+    }
+    let semantics = adapter.stream_semantics();
+    let data_lines = event
+        .lines
+        .iter()
+        .filter(|line| !line.dropped)
+        .filter_map(|line| {
+            let data = line.data.as_ref()?;
+            let text = std::str::from_utf8(&event.original[data.data_range.clone()]).ok()?;
+            Some((text, text.trim(), data.value.as_ref()))
+        })
+        .collect::<Vec<_>>();
+    if data_lines.is_empty() {
+        return false;
+    }
+    if semantics.uses_joined_data() {
+        let joined = data_lines
+            .iter()
+            .map(|(raw, _, _)| raw.strip_prefix(' ').unwrap_or(raw))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let joined = joined.trim();
+        !joined.is_empty() && !semantics.is_done_data(joined) && event.joined_value().is_none()
+    } else {
+        let has_invalid_line = data_lines.iter().any(|(_, text, value)| {
+            !text.is_empty() && !semantics.is_done_data(text) && value.is_none()
+        });
+        has_invalid_line && event.joined_value().is_none()
     }
 }
 
@@ -1066,6 +1113,7 @@ pub(super) fn drain_sse_batch_with_scanner(
 ) -> crate::dispatch::stream::StreamBatch {
     let mut events = Vec::new();
     let mut out = Vec::new();
+    let mut terminate_after_error = false;
     while let Some((idx, delimiter_len)) = scanner.next_delimiter(buffer) {
         let end = idx + delimiter_len;
         let event =
@@ -1092,7 +1140,9 @@ pub(super) fn drain_sse_batch_with_scanner(
                 &start,
             );
         }
-        let stop = stream_batch_ends_after_error(plan.adapter(), &processed);
+        let stop = processed.terminate_after_error
+            || stream_batch_ends_after_error(plan.adapter(), &processed);
+        terminate_after_error |= stop;
         out.extend(processed.bytes);
         events.extend(processed.events);
         if stop {
@@ -1100,18 +1150,23 @@ pub(super) fn drain_sse_batch_with_scanner(
             break;
         }
     }
-    crate::dispatch::stream::StreamBatch { events, bytes: out }
+    crate::dispatch::stream::StreamBatch {
+        events,
+        bytes: out,
+        terminate_after_error,
+    }
 }
 
 pub(super) fn stream_batch_ends_after_error(
     adapter: &'static dyn crate::platform::PlatformAdapter,
     batch: &crate::dispatch::stream::StreamBatch,
 ) -> bool {
-    adapter.stream_semantics().stop_after_error_event()
-        && batch
-            .events
-            .iter()
-            .any(|event| crate::dispatch::stream::inspect_parsed(event, adapter).is_error)
+    batch.terminate_after_error
+        || (adapter.stream_semantics().stop_after_error_event()
+            && batch
+                .events
+                .iter()
+                .any(|event| crate::dispatch::stream::inspect_parsed(event, adapter).is_error))
 }
 
 pub(super) fn stream_eof_requires_error(
@@ -1271,7 +1326,11 @@ impl ExternalAnthropicTranscriptState {
             .iter_mut()
             .flat_map(|event| crate::dispatch::sse::render(event).to_vec())
             .collect();
-        crate::dispatch::stream::StreamBatch { events, bytes }
+        crate::dispatch::stream::StreamBatch {
+            events,
+            bytes,
+            terminate_after_error: false,
+        }
     }
     pub(super) fn take_pending_fatal_error(&mut self) -> Option<String> {
         self.transform.take_pending_fatal_error()
@@ -1679,5 +1738,77 @@ mod stream_error_termination_tests {
             claude,
             &ExternalUsageCapture::default()
         ));
+    }
+
+    #[test]
+    fn malformed_claude_json_becomes_a_masked_terminal_event_and_drops_the_tail() {
+        let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+            platform: Platform::Claude,
+            ..Default::default()
+        }));
+        let mask = ExternalStreamErrorMask {
+            request_id: "p1-request".into(),
+            error_id: "p1-error".into(),
+            pool_id: 1,
+            pool_name: "p1-pool".into(),
+        };
+        let plan = ExternalStreamProcessingPlan::from_mode_for_platform(
+            StreamResponseMode::EventPassthrough,
+            Platform::Claude,
+        );
+        let mut buffer = b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"mock\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"prefix\"}}\n\nevent: content_block_delta\ndata: {broken\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".to_vec();
+        let batch = drain_sse_batch_for_downstream(
+            None,
+            &mut buffer,
+            None,
+            Some(&capture),
+            Some(&mask),
+            plan,
+            None,
+            Some("client-model"),
+        );
+
+        assert!(buffer.is_empty());
+        assert!(batch.terminate_after_error);
+        assert!(stream_batch_ends_after_error(
+            adapter(Platform::Claude),
+            &batch
+        ));
+        assert_eq!(batch.events.len(), 3);
+        let wire = String::from_utf8(batch.bytes).unwrap();
+        assert!(!wire.contains("{broken"));
+        assert!(!wire.contains("message_stop"));
+        let error = batch.events.last().unwrap().joined_value().unwrap();
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["error"]["type"], "api_error");
+        let capture = capture.lock();
+        assert_eq!(
+            capture.stream_error_message.as_deref(),
+            Some("external upstream emitted malformed JSON stream data")
+        );
+        assert_eq!(
+            capture.raw_upstream_error.as_ref().unwrap().status_code,
+            Some(StatusCode::OK.as_u16())
+        );
+    }
+
+    #[test]
+    fn malformed_json_detection_preserves_valid_sentinels_and_joined_fragments() {
+        let claude = adapter(Platform::Claude);
+        let done = crate::dispatch::sse::parse(Bytes::from_static(b"data: [DONE]\n\n"));
+        assert!(!event_has_malformed_json_data(&done, claude));
+        let claude_fragments = crate::dispatch::sse::parse(Bytes::from_static(
+            b"event: message_start\ndata: {\"type\":\"message_start\",\ndata:\t\"message\":{\"model\":\"x\"}}\n\n",
+        ));
+        assert!(claude_fragments.joined_value().is_some());
+        assert!(!event_has_malformed_json_data(&claude_fragments, claude));
+
+        let gemini = adapter(Platform::Gemini);
+        let fragments =
+            crate::dispatch::sse::parse(Bytes::from_static(b"data: {\"n\":\ndata: 1}\n\n"));
+        assert!(fragments.joined_value().is_some());
+        assert!(!event_has_malformed_json_data(&fragments, gemini));
+        let invalid = crate::dispatch::sse::parse(Bytes::from_static(b"data: {broken}\n\n"));
+        assert!(event_has_malformed_json_data(&invalid, gemini));
     }
 }

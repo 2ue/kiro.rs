@@ -1,0 +1,18 @@
+running 4 tests
+test admin::service::account_platform_g5_tests::configuration_lifecycle_tests::configuration_lifecycle_counts_only_committed_resource_changes ... WRITES bootstrap total=79 {"access_settings":1,"account_feature_defaults":1,"admin_audit_logs":6,"admission_settings":1,"cache_creation_defaults":1,"cache_limits":1,"config_changes":6,"configuration_storage_state":1,"default_cache_policies":6,"default_feature_policies":1,"default_usage_fields":4,"default_usage_policies":1,"diagnostic_settings":1,"dispatch_limits":1,"health_defaults":1,"injection_defaults":4,"injection_settings":1,"model_mapping_defaults":1,"observability_redis_settings":1,"postgres_settings":1,"projection_defaults":1,"request_api_key_secrets":1,"request_api_keys":1,"retention_settings":1,"retry_defaults":1,"route_cache_policies":5,"route_feature_policies":5,"route_retry_policies":1,"route_sets":1,"route_target_rules":1,"route_usage_fields":8,"route_usage_policies":2,"routes":5,"runtime_config":1,"scheduler_defaults":1,"scheduler_redis_settings":1,"server_settings":1,"transport_defaults":1}
+WRITES bootstrap_repeat total=0 {}
+WRITES new_target total=13 {"accounts":2,"target_credentials":1,"target_health_state":1,"target_identity_defaults":1,"target_model_rules":2,"target_model_settings":1,"target_retry_settings":1,"target_route_policies":1,"target_transport_settings":1,"target_usage_defaults":1,"upstream_targets":1}
+WRITES freeze total=30 {"route_cache_policies":5,"route_feature_policies":5,"route_retry_policies":1,"route_scenario_versions":1,"route_scenarios":1,"route_sets":1,"route_target_rules":1,"route_usage_fields":8,"route_usage_policies":2,"routes":5}
+WRITES edit total=7 {"admin_audit_logs":1,"config_changes":1,"configuration_storage_state":1,"route_retry_policies":1,"route_sets":1,"routes":1,"runtime_config":1}
+WRITES edit_repeat total=0 {}
+WRITES apply total=12 {"admin_audit_logs":2,"config_changes":2,"configuration_storage_state":2,"route_retry_policies":1,"route_sets":1,"routes":1,"runtime_config":2,"server_settings":1}
+WRITES apply_repeat total=0 {}
+WRITES background_health total=3 {"accounts":1,"target_health_state":1,"upstream_targets":1}
+WRITES export total=0 {}
+WRITES import total=50 {"accounts":3,"admin_audit_logs":1,"config_changes":1,"configuration_storage_state":1,"route_cache_policies":5,"route_feature_policies":5,"route_retry_policies":1,"route_scenario_versions":1,"route_scenarios":1,"route_sets":1,"route_target_rules":1,"route_usage_fields":8,"route_usage_policies":2,"routes":5,"runtime_config":1,"target_credentials":1,"target_health_state":1,"target_identity_defaults":1,"target_model_rules":4,"target_model_settings":1,"target_retry_settings":1,"target_route_policies":1,"target_transport_settings":1,"target_usage_defaults":1,"upstream_targets":1}
+ok
+test storage::postgres::audit_structured_tests::audit_dimensions_are_structured_and_legacy_backfill_is_repeatable ... ok
+test storage::postgres::tests::postgres_overview_totals_come_from_rollups_and_backfill_matches ... ok
+test storage::postgres::usage_platform_tests::usage_backfill_validates_identity_resumes_locked_history_and_never_recounts ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1830 filtered out; finished in 45.03s

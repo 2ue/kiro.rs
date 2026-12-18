@@ -21,6 +21,8 @@ pub struct UsageRecorderStats {
     pub writer_queue_available: usize,
     pub writer_accepted: u64,
     pub writer_finished: u64,
+    pub pending_persist_records: u64,
+    pub abandoned_persist_records: u64,
     pub backpressured_persist_records: u64,
     pub dropped_persist_records: u64,
     pub rejected_after_shutdown: u64,
@@ -32,6 +34,7 @@ pub enum UsageRecordOutcome {
     Accepted,
     RejectedShuttingDown,
     RejectedCleanupWatermark,
+    RejectedPersistenceUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,6 +102,9 @@ pub(super) struct UsageWriterControl {
     pub(super) sender: Mutex<Option<mpsc::Sender<UsageRecord>>>,
     pub(super) task: Mutex<Option<JoinHandle<()>>>,
     pub(super) progress: Arc<UsageWriterProgress>,
+    cancellation: Option<tokio::sync::watch::Sender<bool>>,
+    #[cfg(test)]
+    pub(super) waiting_admissions: AtomicU64,
 }
 
 pub(super) enum UsageWriterEnqueueError {
@@ -111,11 +117,15 @@ impl UsageWriterControl {
         sender: mpsc::Sender<UsageRecord>,
         task: JoinHandle<()>,
         progress: Arc<UsageWriterProgress>,
+        cancellation: Option<tokio::sync::watch::Sender<bool>>,
     ) -> Self {
         Self {
             sender: Mutex::new(Some(sender)),
             task: Mutex::new(Some(task)),
             progress,
+            cancellation,
+            #[cfg(test)]
+            waiting_admissions: AtomicU64::new(0),
         }
     }
 
@@ -137,12 +147,53 @@ impl UsageWriterControl {
         }
     }
 
+    pub(super) async fn enqueue_with_backpressure(
+        &self,
+        record: UsageRecord,
+    ) -> Result<(), UsageRecord> {
+        let Some(sender) = self.sender.lock().as_ref().cloned() else {
+            return Err(record);
+        };
+        let send = sender.send(record);
+        tokio::pin!(send);
+        #[cfg(test)]
+        {
+            let ready = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(send.as_mut(), cx))
+            })
+            .await;
+            if let std::task::Poll::Ready(result) = ready {
+                return match result {
+                    Ok(()) => {
+                        self.progress.mark_accepted();
+                        Ok(())
+                    }
+                    Err(error) => Err(error.0),
+                };
+            }
+            self.waiting_admissions.fetch_add(1, Ordering::Release);
+        }
+        match send.await {
+            Ok(()) => {
+                self.progress.mark_accepted();
+                Ok(())
+            }
+            Err(error) => Err(error.0),
+        }
+    }
+
     pub(super) fn close(&self) {
         self.sender.lock().take();
     }
 
     pub(super) fn take_task(&self) -> Option<JoinHandle<()>> {
         self.task.lock().take()
+    }
+
+    pub(super) fn cancel(&self) {
+        if let Some(cancellation) = &self.cancellation {
+            cancellation.send_replace(true);
+        }
     }
 
     pub(super) fn queue_more_than_half_full(&self) -> bool {
@@ -161,12 +212,87 @@ impl UsageWriterControl {
     }
 }
 
-#[derive(Default)]
 pub(super) struct UsageShutdownState {
     pub(super) started: AtomicBool,
     pub(super) complete: AtomicBool,
     pub(super) timed_out: AtomicBool,
     pub(super) changed: Notify,
+    cancellation: tokio::sync::watch::Sender<bool>,
+    admissions: Mutex<UsageAdmissionCounts>,
+}
+
+impl Default for UsageShutdownState {
+    fn default() -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            complete: AtomicBool::new(false),
+            timed_out: AtomicBool::new(false),
+            changed: Notify::new(),
+            cancellation: tokio::sync::watch::channel(false).0,
+            admissions: Mutex::new(UsageAdmissionCounts::default()),
+        }
+    }
+}
+
+impl UsageShutdownState {
+    async fn wait_for_admissions(&self) {
+        loop {
+            let changed = self.changed.notified();
+            if self.admissions.lock().pending == 0 {
+                return;
+            }
+            changed.await;
+        }
+    }
+}
+
+#[derive(Default)]
+struct UsageAdmissionCounts {
+    pending: u64,
+    abandoned: u64,
+}
+
+struct UsageAdmission {
+    shutdown: Arc<UsageShutdownState>,
+    completed: bool,
+}
+
+impl UsageAdmission {
+    fn new(shutdown: Arc<UsageShutdownState>) -> Self {
+        shutdown.admissions.lock().pending += 1;
+        Self {
+            shutdown,
+            completed: false,
+        }
+    }
+
+    fn complete(&mut self) {
+        self.completed = true;
+    }
+}
+
+impl Drop for UsageAdmission {
+    fn drop(&mut self) {
+        {
+            let mut counts = self.shutdown.admissions.lock();
+            if !self.completed {
+                counts.abandoned += 1;
+            }
+            counts.pending -= 1;
+        }
+        self.shutdown.changed.notify_waiters();
+    }
+}
+
+async fn usage_admission_cancelled(mut cancellation: tokio::sync::watch::Receiver<bool>) {
+    loop {
+        if *cancellation.borrow_and_update() {
+            return;
+        }
+        if cancellation.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -279,7 +405,7 @@ pub struct UsageRecorder {
     pub(super) dashboard_query_gate: Arc<Semaphore>,
     pub(super) postgres_summary_cache: Mutex<Option<CachedUsageSummary>>,
     pub(super) postgres_dashboard_cache: Mutex<Option<CachedUsageDashboard>>,
-    pub(super) lifecycle: Arc<RwLock<()>>,
+    pub(super) lifecycle: Arc<tokio::sync::RwLock<()>>,
     pub(super) accepting: Arc<AtomicBool>,
     pub(super) shutdown: Arc<UsageShutdownState>,
     pub(super) rejected_after_shutdown: AtomicU64,
@@ -545,7 +671,7 @@ impl UsageRecorder {
             dashboard_query_gate: Arc::new(Semaphore::new(USAGE_DASHBOARD_MAX_CONCURRENT_QUERIES)),
             postgres_summary_cache: Mutex::new(None),
             postgres_dashboard_cache: Mutex::new(None),
-            lifecycle: Arc::new(RwLock::new(())),
+            lifecycle: Arc::new(tokio::sync::RwLock::new(())),
             accepting: Arc::new(AtomicBool::new(true)),
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
@@ -633,13 +759,23 @@ impl UsageRecorder {
         let writer = if runtime_available {
             let (tx, rx) = mpsc::channel(USAGE_WRITER_QUEUE_CAPACITY);
             let progress = Arc::new(UsageWriterProgress::default());
-            let task = tokio::spawn(usage_writer_loop(
-                postgres_store.clone(),
+            let (cancellation, cancellation_rx) = tokio::sync::watch::channel(false);
+            let store = postgres_store.clone();
+            let dropped = dropped_persist_records.clone();
+            let worker_progress = progress.clone();
+            let task = usage_fallback_runtime().spawn(usage_writer_loop(
+                store,
                 rx,
-                dropped_persist_records.clone(),
-                progress.clone(),
+                dropped,
+                worker_progress,
+                cancellation_rx,
             ));
-            Some(Arc::new(UsageWriterControl::new(tx, task, progress)))
+            Some(Arc::new(UsageWriterControl::new(
+                tx,
+                task,
+                progress,
+                Some(cancellation),
+            )))
         } else {
             tracing::warn!(
                 "创建 UsageRecorder 时没有运行中的 Tokio runtime，将同步写入 PgSQL usage"
@@ -650,13 +786,13 @@ impl UsageRecorder {
             if runtime_available {
                 let (tx, rx) = mpsc::channel(USAGE_REDIS_WRITER_QUEUE_CAPACITY);
                 let progress = Arc::new(UsageWriterProgress::default());
-                let task = tokio::spawn(usage_redis_writer_loop(
+                let task = usage_fallback_runtime().spawn(usage_redis_writer_loop(
                     redis.clone(),
                     rx,
                     dropped_redis_records.clone(),
                     progress.clone(),
                 ));
-                Some(Arc::new(UsageWriterControl::new(tx, task, progress)))
+                Some(Arc::new(UsageWriterControl::new(tx, task, progress, None)))
             } else {
                 tracing::warn!(
                     "创建 UsageRecorder 时没有运行中的 Tokio runtime，将同步写入 Redis usage summary"
@@ -675,7 +811,7 @@ impl UsageRecorder {
             dashboard_query_gate: Arc::new(Semaphore::new(USAGE_DASHBOARD_MAX_CONCURRENT_QUERIES)),
             postgres_summary_cache: Mutex::new(None),
             postgres_dashboard_cache: Mutex::new(None),
-            lifecycle: Arc::new(RwLock::new(())),
+            lifecycle: Arc::new(tokio::sync::RwLock::new(())),
             accepting: Arc::new(AtomicBool::new(true)),
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
@@ -727,30 +863,84 @@ impl UsageRecorder {
         let _ = self.key_limits.set(limiter);
     }
 
-    pub(super) fn add_key_usage(&self, record: &UsageRecord) {
+    fn add_key_usage(&self, record: &UsageRecord, created_at: DateTime<Utc>) {
         let (Some(limiter), Some(key_id)) =
             (self.key_limits.get(), record.request_api_key_id.as_deref())
         else {
             return;
         };
-        limiter.spawn_record(key_id.to_string(), key_usage_delta_for_record(record));
+        limiter.spawn_record(
+            &record.id,
+            key_id,
+            created_at,
+            key_usage_delta_for_record(record),
+        );
     }
 
     pub fn record(&self, record: UsageRecord) -> UsageRecordOutcome {
-        let _lifecycle = self.lifecycle.read();
+        if !self.accepting.load(Ordering::Acquire) {
+            self.rejected_after_shutdown.fetch_add(1, Ordering::Relaxed);
+            return UsageRecordOutcome::RejectedShuttingDown;
+        }
+        let lifecycle = match self.lifecycle.try_read() {
+            Ok(lifecycle) => lifecycle,
+            Err(_) => {
+                return match block_on_usage_runtime(self.record_async(record)) {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        let dropped =
+                            self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
+                        tracing::error!(dropped, error = %error, "无法运行 usage 持久化任务");
+                        UsageRecordOutcome::RejectedPersistenceUnavailable
+                    }
+                };
+            }
+        };
+        let record = match self.prepare_record(record) {
+            Ok(record) => record,
+            Err(outcome) => return outcome,
+        };
+        self.finish_record(record.clone());
+        self.schedule_usage_postgres_sync(record);
+        drop(lifecycle);
+        UsageRecordOutcome::Accepted
+    }
+
+    pub async fn record_async(&self, record: UsageRecord) -> UsageRecordOutcome {
+        let cancellation = self.shutdown.cancellation.subscribe();
+        let lifecycle = tokio::select! {
+            biased;
+            _ = usage_admission_cancelled(cancellation) => {
+                self.rejected_after_shutdown.fetch_add(1, Ordering::Relaxed);
+                return UsageRecordOutcome::RejectedShuttingDown;
+            }
+            lifecycle = self.lifecycle.clone().read_owned() => lifecycle,
+        };
+        let record = match self.prepare_record(record) {
+            Ok(record) => record,
+            Err(outcome) => return outcome,
+        };
+        self.finish_record(record.clone());
+        if let Some(task) = self.schedule_usage_postgres(record, lifecycle) {
+            if let Err(error) = task.await {
+                tracing::error!(error = %error, "usage 持久化入队任务异常退出");
+            }
+        }
+        UsageRecordOutcome::Accepted
+    }
+
+    fn prepare_record(&self, record: UsageRecord) -> Result<UsageRecord, UsageRecordOutcome> {
         if !self.accepting.load(Ordering::Acquire) {
             let rejected = self.rejected_after_shutdown.fetch_add(1, Ordering::Relaxed) + 1;
             if should_log_usage_counter(rejected) {
                 tracing::warn!(rejected, "UsageRecorder 已停止接收，拒绝新的 usage record");
             }
-            return UsageRecordOutcome::RejectedShuttingDown;
+            return Err(UsageRecordOutcome::RejectedShuttingDown);
         }
         let record = normalize_error_diagnostics(record);
         (self.observer)(&record);
-        let record_micros = parse_record_time(&record.created_at)
-            .unwrap_or_else(Utc::now)
-            .timestamp_micros()
-            .max(0);
+        let created_at = parse_record_time(&record.created_at).unwrap_or_else(Utc::now);
+        let record_micros = created_at.timestamp_micros().max(0);
         let cleanup_watermark = self.cleanup_watermark_micros.load(Ordering::Acquire).max(
             self.platform_cleanup_watermarks
                 .lock()
@@ -772,12 +962,14 @@ impl UsageRecorder {
                     "usage record 早于清理 watermark，拒绝晚到重放"
                 );
             }
-            return UsageRecordOutcome::RejectedCleanupWatermark;
+            return Err(UsageRecordOutcome::RejectedCleanupWatermark);
         }
 
-        self.add_key_usage(&record);
-        self.record_usage_postgres(record.clone());
+        self.add_key_usage(&record, created_at);
+        Ok(record)
+    }
 
+    fn finish_record(&self, record: UsageRecord) {
         // Clone and drop outside the lock: every request records here, and a record carries
         // several strings and diagnostics.
         let in_memory = record.clone();
@@ -786,34 +978,129 @@ impl UsageRecorder {
         drop(evicted);
 
         self.record_usage_redis(record);
-        UsageRecordOutcome::Accepted
     }
 
-    pub(super) fn record_usage_postgres(&self, mut record: UsageRecord) {
+    fn admit_persist_record(&self, record: &mut UsageRecord, writer: &UsageWriterControl) -> bool {
+        if !is_local_scheduler_rejection_record(record) || !writer.queue_more_than_half_full() {
+            return true;
+        }
+        match self.rejection_persist_sampler.admit() {
+            Some(skipped) => {
+                if skipped > 0 {
+                    let note =
+                        format!(" (persist sampled: {skipped} similar rejections not stored)");
+                    match record.error_detail.as_mut() {
+                        Some(detail) => detail.push_str(&note),
+                        None => record.error_detail = Some(note.trim_start().to_string()),
+                    }
+                }
+                true
+            }
+            None => {
+                self.sampled_out_rejection_records
+                    .fetch_add(1, Ordering::Relaxed);
+                false
+            }
+        }
+    }
+
+    fn schedule_usage_postgres(
+        &self,
+        mut record: UsageRecord,
+        lifecycle: tokio::sync::OwnedRwLockReadGuard<()>,
+    ) -> Option<JoinHandle<()>> {
         if let Some(writer) = &self.writer {
             // Under an overload most records are local scheduler rejections (queue full),
             // multiplied by gateway retries. Once the persist queue is half full they would
             // crowd out the records that matter (successes, billing) and keep the writer behind
             // for minutes. Keep one rejection a second then, carrying how many it stands for.
-            if is_local_scheduler_rejection_record(&record) && writer.queue_more_than_half_full() {
-                match self.rejection_persist_sampler.admit() {
-                    Some(skipped) => {
-                        if skipped > 0 {
-                            let note = format!(
-                                " (persist sampled: {skipped} similar rejections not stored)"
-                            );
-                            match record.error_detail.as_mut() {
-                                Some(detail) => detail.push_str(&note),
-                                None => record.error_detail = Some(note.trim_start().to_string()),
-                            }
-                        }
-                    }
-                    None => {
-                        self.sampled_out_rejection_records
-                            .fetch_add(1, Ordering::Relaxed);
-                        return;
-                    }
+            if !self.admit_persist_record(&mut record, writer) {
+                drop(lifecycle);
+                return None;
+            }
+            match writer.enqueue(record) {
+                Ok(false) => {
+                    drop(lifecycle);
+                    None
                 }
+                Ok(true) => {
+                    self.backpressured_persist_records
+                        .fetch_add(1, Ordering::Relaxed);
+                    drop(lifecycle);
+                    None
+                }
+                Err(UsageWriterEnqueueError::Full(record)) => {
+                    let count = self
+                        .backpressured_persist_records
+                        .fetch_add(1, Ordering::Relaxed)
+                        + 1;
+                    if should_log_usage_counter(count) {
+                        tracing::warn!(count, "PgSQL usage 队列已满，等待写入队列释放容量");
+                    }
+                    let writer = writer.clone();
+                    let store = self.postgres_store.clone();
+                    let dropped = self.dropped_persist_records.clone();
+                    let admission = UsageAdmission::new(self.shutdown.clone());
+                    Some(usage_fallback_runtime().spawn(async move {
+                        persist_usage_admission(
+                            record,
+                            store,
+                            Some(writer),
+                            dropped,
+                            admission,
+                            true,
+                        )
+                        .await;
+                        drop(lifecycle);
+                    }))
+                }
+                Err(UsageWriterEnqueueError::Closed(record)) => {
+                    let count = self
+                        .backpressured_persist_records
+                        .fetch_add(1, Ordering::Relaxed)
+                        + 1;
+                    if should_log_usage_counter(count) {
+                        tracing::warn!(
+                            count,
+                            "PgSQL usage writer 已关闭，对当前记录执行异步持久化回退"
+                        );
+                    }
+                    let writer = writer.clone();
+                    let store = self.postgres_store.clone();
+                    let dropped = self.dropped_persist_records.clone();
+                    let admission = UsageAdmission::new(self.shutdown.clone());
+                    Some(usage_fallback_runtime().spawn(async move {
+                        persist_usage_admission(
+                            record,
+                            store,
+                            Some(writer),
+                            dropped,
+                            admission,
+                            false,
+                        )
+                        .await;
+                        drop(lifecycle);
+                    }))
+                }
+            }
+        } else if self.postgres_store.is_some() {
+            let store = self.postgres_store.clone();
+            let dropped = self.dropped_persist_records.clone();
+            let admission = UsageAdmission::new(self.shutdown.clone());
+            Some(usage_fallback_runtime().spawn(async move {
+                persist_usage_admission(record, store, None, dropped, admission, false).await;
+                drop(lifecycle);
+            }))
+        } else {
+            drop(lifecycle);
+            None
+        }
+    }
+
+    fn schedule_usage_postgres_sync(&self, mut record: UsageRecord) {
+        if let Some(writer) = &self.writer {
+            if !self.admit_persist_record(&mut record, writer) {
+                return;
             }
             match writer.enqueue(record) {
                 Ok(false) => {}
@@ -821,38 +1108,78 @@ impl UsageRecorder {
                     self.backpressured_persist_records
                         .fetch_add(1, Ordering::Relaxed);
                 }
-                Err(UsageWriterEnqueueError::Full(_record)) => {
+                Err(UsageWriterEnqueueError::Full(record)) => {
                     let count = self
                         .backpressured_persist_records
                         .fetch_add(1, Ordering::Relaxed)
                         + 1;
-                    let dropped = self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
+                    if should_log_usage_counter(count) {
+                        tracing::warn!(count, "PgSQL usage 队列已满，同步调用将等待异步入队完成");
+                    }
+                    if self.postgres_store.is_none() {
+                        let dropped =
+                            self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
+                        if should_log_usage_counter(dropped) {
+                            tracing::warn!(
+                                dropped,
+                                "PgSQL usage writer 已满且没有持久层回退，丢弃当前记录"
+                            );
+                        }
+                        return;
+                    }
+                    let writer = writer.clone();
+                    let store = self.postgres_store.clone();
+                    let dropped_records = self.dropped_persist_records.clone();
+                    let admission = UsageAdmission::new(self.shutdown.clone());
+                    if let Err(error) = block_on_usage_runtime(async move {
+                        persist_usage_admission(
+                            record,
+                            store,
+                            Some(writer),
+                            dropped_records,
+                            admission,
+                            true,
+                        )
+                        .await;
+                    }) {
+                        let dropped =
+                            self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
+                        tracing::error!(dropped, error = %error, "等待 PgSQL usage 写入队列失败");
+                    }
+                }
+                Err(UsageWriterEnqueueError::Closed(record)) => {
+                    let count = self
+                        .backpressured_persist_records
+                        .fetch_add(1, Ordering::Relaxed)
+                        + 1;
                     if should_log_usage_counter(count) {
                         tracing::warn!(
                             count,
-                            dropped,
-                            "PgSQL usage 队列已满，已丢弃本条持久化记录以避免阻塞主请求"
+                            "PgSQL usage writer 已关闭，对当前记录执行持久化回退"
                         );
                     }
-                }
-                Err(UsageWriterEnqueueError::Closed(_record)) => {
-                    let dropped = self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
-                    if should_log_usage_counter(dropped) {
-                        tracing::warn!(
-                            dropped,
-                            "PgSQL usage writer 已关闭，已丢弃本条持久化记录以避免阻塞主请求"
-                        );
-                    }
+                    self.persist_usage_postgres_fallback_sync(record, Some(writer));
                 }
             }
-        } else {
+        } else if self.postgres_store.is_some() {
+            self.persist_usage_postgres_fallback_sync(record, None);
+        }
+    }
+
+    fn persist_usage_postgres_fallback_sync(
+        &self,
+        record: UsageRecord,
+        writer: Option<&Arc<UsageWriterControl>>,
+    ) {
+        let store = self.postgres_store.clone();
+        let writer = writer.cloned();
+        let dropped_records = self.dropped_persist_records.clone();
+        let admission = UsageAdmission::new(self.shutdown.clone());
+        if let Err(error) = block_on_usage_runtime(async move {
+            persist_usage_admission(record, store, writer, dropped_records, admission, false).await;
+        }) {
             let dropped = self.dropped_persist_records.fetch_add(1, Ordering::Relaxed) + 1;
-            if should_log_usage_counter(dropped) {
-                tracing::warn!(
-                    dropped,
-                    "PgSQL usage writer 不可用，已丢弃本条持久化记录以避免阻塞主请求"
-                );
-            }
+            tracing::error!(dropped, error = %error, "无法运行 PgSQL usage 持久化回退");
         }
     }
 
@@ -915,6 +1242,7 @@ impl UsageRecorder {
             .as_ref()
             .map(|writer| writer.queue_stats())
             .unwrap_or((false, 0, 0));
+        let admissions = self.shutdown.admissions.lock();
         UsageRecorderStats {
             accepting: self.accepting.load(Ordering::Acquire),
             in_memory_limit: self.limit.load(Ordering::Relaxed),
@@ -949,6 +1277,8 @@ impl UsageRecorder {
                 .as_ref()
                 .map(|writer| writer.progress.finished())
                 .unwrap_or(0),
+            pending_persist_records: admissions.pending,
+            abandoned_persist_records: admissions.abandoned,
             backpressured_persist_records: self
                 .backpressured_persist_records
                 .load(Ordering::Relaxed),
@@ -962,6 +1292,23 @@ impl UsageRecorder {
 
     pub async fn drain(&self, timeout: StdDuration) -> UsageRecorderDrainReport {
         let deadline = tokio::time::Instant::now() + timeout;
+        let lifecycle = self.lifecycle.clone();
+        let _lifecycle = match tokio::time::timeout_at(deadline, lifecycle.write_owned()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                let (mut postgres, _) = drain_usage_writer(self.writer.as_deref(), deadline).await;
+                let (mut redis, _) =
+                    drain_usage_writer(self.redis_writer.as_deref(), deadline).await;
+                postgres.drained = false;
+                redis.drained = false;
+                return UsageRecorderDrainReport {
+                    postgres,
+                    redis,
+                    timed_out: true,
+                };
+            }
+        };
+        drop(_lifecycle);
         let (postgres, postgres_timed_out) =
             drain_usage_writer(self.writer.as_deref(), deadline).await;
         let (redis, redis_timed_out) =
@@ -974,41 +1321,63 @@ impl UsageRecorder {
     }
 
     pub async fn shutdown(&self, timeout: StdDuration) -> UsageRecorderShutdownReport {
+        let deadline = tokio::time::Instant::now() + timeout;
         let already_started = self
             .shutdown
             .started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err();
         if !already_started {
-            {
-                let _lifecycle = self.lifecycle.write();
-                self.accepting.store(false, Ordering::Release);
-                if let Some(writer) = &self.writer {
-                    writer.close();
-                }
-                if let Some(writer) = &self.redis_writer {
-                    writer.close();
-                }
-            }
-
+            self.accepting.store(false, Ordering::Release);
+            let lifecycle = self.lifecycle.clone();
             let writer = self.writer.clone();
             let redis_writer = self.redis_writer.clone();
             let shutdown = self.shutdown.clone();
-            tokio::spawn(async move {
-                let deadline = tokio::time::Instant::now() + timeout;
+            usage_fallback_runtime().spawn(async move {
+                let mut timed_out = false;
+                let _lifecycle = match tokio::time::timeout_at(deadline, lifecycle.write()).await {
+                    Ok(guard) => Some(guard),
+                    Err(_) => {
+                        timed_out = true;
+                        shutdown.cancellation.send_replace(true);
+                        if let Some(writer) = &writer {
+                            writer.close();
+                            writer.cancel();
+                        }
+                        if let Some(writer) = &redis_writer {
+                            writer.close();
+                        }
+                        None
+                    }
+                };
+                if let Some(writer) = &writer {
+                    writer.close();
+                }
+                if let Some(writer) = &redis_writer {
+                    writer.close();
+                }
+                drop(_lifecycle);
                 let postgres_timed_out =
                     wait_usage_writer_task("PgSQL", writer.as_deref(), deadline).await;
                 let redis_timed_out =
                     wait_usage_writer_task("Redis", redis_writer.as_deref(), deadline).await;
-                shutdown
-                    .timed_out
-                    .store(postgres_timed_out || redis_timed_out, Ordering::Release);
+                shutdown.cancellation.send_replace(true);
+                let admissions_timed_out = tokio::time::timeout(
+                    USAGE_WRITER_ABORT_JOIN_TIMEOUT,
+                    shutdown.wait_for_admissions(),
+                )
+                .await
+                .is_err();
+                shutdown.timed_out.store(
+                    timed_out || postgres_timed_out || redis_timed_out || admissions_timed_out,
+                    Ordering::Release,
+                );
                 shutdown.complete.store(true, Ordering::Release);
                 shutdown.changed.notify_waiters();
             });
         }
 
-        let wait_timed_out = tokio::time::timeout(timeout, self.wait_for_shutdown())
+        let wait_timed_out = tokio::time::timeout_at(deadline, self.wait_for_shutdown())
             .await
             .is_err();
         self.shutdown_report(already_started, wait_timed_out)
@@ -1030,7 +1399,9 @@ impl UsageRecorder {
         wait_timed_out: bool,
     ) -> UsageRecorderShutdownReport {
         let stats = self.writer_stats();
-        let postgres_abandoned = stats.writer_accepted.saturating_sub(stats.writer_finished);
+        let postgres_abandoned = stats.writer_accepted.saturating_sub(stats.writer_finished)
+            + stats.pending_persist_records
+            + stats.abandoned_persist_records;
         let redis_abandoned = stats
             .redis_writer_accepted
             .saturating_sub(stats.redis_writer_finished);
@@ -1837,7 +2208,7 @@ impl UsageRecorder {
         cutoff: DateTime<Utc>,
     ) -> anyhow::Result<usize> {
         let (cutoff, removed) = {
-            let _lifecycle = self.lifecycle.write();
+            let _lifecycle = self.lifecycle.write().await;
             let candidate = cutoff.timestamp_micros().max(0);
             let platform_cutoff = {
                 let mut watermarks = self.platform_cleanup_watermarks.lock();
@@ -1960,6 +2331,50 @@ pub(super) async fn drain_usage_writer(
     }
 }
 
+async fn persist_usage_admission(
+    record: UsageRecord,
+    store: Option<Arc<dyn UsagePersistence>>,
+    writer: Option<Arc<UsageWriterControl>>,
+    dropped_records: Arc<AtomicU64>,
+    mut admission: UsageAdmission,
+    enqueue: bool,
+) {
+    let cancellation = admission.shutdown.cancellation.subscribe();
+    let persist = async {
+        let record = if enqueue {
+            if let Some(writer) = &writer {
+                match writer.enqueue_with_backpressure(record).await {
+                    Ok(()) => return,
+                    Err(record) => record,
+                }
+            } else {
+                record
+            }
+        } else {
+            record
+        };
+        let Some(store) = store else {
+            let dropped = dropped_records.fetch_add(1, Ordering::Relaxed) + 1;
+            if should_log_usage_counter(dropped) {
+                tracing::error!(dropped, request_id = %record.id, "PgSQL usage store 不可用，记录无法持久化");
+            }
+            return;
+        };
+        // Admission owns an unqueued fallback until persistence completes.
+        // Publish writer progress together so cancellation is counted only once.
+        persist_usage_batch_with_retry(&store, vec![record], &dropped_records).await;
+        if let Some(writer) = &writer {
+            writer.progress.mark_accepted();
+            writer.progress.mark_finished(1);
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = usage_admission_cancelled(cancellation) => {}
+        _ = persist => admission.complete(),
+    }
+}
+
 pub(super) async fn wait_usage_writer_task(
     writer_name: &'static str,
     writer: Option<&UsageWriterControl>,
@@ -1982,32 +2397,72 @@ pub(super) async fn wait_usage_writer_task(
             Err(_) => {}
         }
     }
+    writer.cancel();
     task.abort();
-    if tokio::time::timeout(USAGE_WRITER_ABORT_JOIN_TIMEOUT, &mut task)
+    let stopped = tokio::time::timeout(USAGE_WRITER_ABORT_JOIN_TIMEOUT, &mut task)
         .await
-        .is_err()
-    {
+        .is_ok();
+    if !stopped {
         tracing::warn!(
             writer_name,
             timeout_ms = USAGE_WRITER_ABORT_JOIN_TIMEOUT.as_millis() as u64,
             "等待已取消的 usage writer 退出再次超时"
         );
     }
-    tracing::warn!(writer_name, "等待 usage writer 排空超时，已停止 writer");
+    tracing::warn!(
+        writer_name,
+        stopped,
+        "等待 usage writer 排空超时，已请求停止 writer"
+    );
     true
 }
 
-/// A request the local scheduler turned away before any upstream call (queue full, queue
-/// timeout, capacity unavailable). Nothing was billed; see `record_usage_postgres`.
+/// A request rejected before an upstream attempt. These records have no usage or billing data,
+/// so overload persistence can retain a rate-limited sample without affecting billed usage.
 pub(super) fn is_local_scheduler_rejection_record(record: &UsageRecord) -> bool {
-    if record.status != UsageRecordStatus::Error || record.credential_id.is_some() {
+    if record.status != UsageRecordStatus::Error
+        || record.credential_id.is_some()
+        || !matches!(
+            record.usage_source,
+            UsageSource::None | UsageSource::RequestEstimate
+        )
+        || record.raw_usage.is_some()
+        || record.raw_upstream_usage.is_some()
+        || !record.external_attempts.is_empty()
+        || record.account_billing.is_some()
+        || (record.usage_source == UsageSource::None && record.total_input_tokens != 0)
+        || record.compat_input_tokens != 0
+        || record.billable_input_tokens != 0
+        || record.output_tokens != 0
+        || record.cache_read_input_tokens != 0
+        || record.cache_creation_input_tokens != 0
+        || record.cache_creation_5m_input_tokens != 0
+        || record.cache_creation_1h_input_tokens != 0
+        || record.estimated_cost_usd != 0.0
+        || record.original_cost_usd != 0.0
+        || record.account_cost_usd != 0.0
+    {
         return false;
     }
-    record.error_detail.as_deref().is_some_and(|detail| {
+    let known_capacity_error = matches!(
+        record.error_type.as_deref(),
+        Some(
+            "account_capacity_full"
+                | "account_queue_full"
+                | "account_wait_timeout"
+                | "account_coordinator_unavailable"
+        )
+    );
+    let known_local_detail = record.error_detail.as_deref().is_some_and(|detail| {
         detail.contains("账号调度等待队列已满")
             || detail.contains("账号调度排队等待超时")
             || detail.contains("本地账号调度容量暂不可用")
-    })
+            || detail.starts_with("account_capacity_full:")
+            || detail.starts_with("account_queue_full:")
+            || detail.starts_with("account_wait_timeout:")
+            || detail.starts_with("account_coordinator_unavailable:")
+    });
+    known_capacity_error || known_local_detail
 }
 
 pub(super) fn should_log_usage_counter(value: u64) -> bool {
@@ -2019,22 +2474,70 @@ pub(super) async fn usage_writer_loop(
     mut rx: mpsc::Receiver<UsageRecord>,
     dropped_records: Arc<AtomicU64>,
     progress: Arc<UsageWriterProgress>,
+    mut cancellation: tokio::sync::watch::Receiver<bool>,
 ) {
-    while let Some(first) = rx.recv().await {
+    let mut cancellation_open = true;
+    'writer: loop {
+        if *cancellation.borrow_and_update() {
+            break 'writer;
+        }
+        let first = tokio::select! {
+            biased;
+            changed = cancellation.changed(), if cancellation_open => {
+                if changed.is_err() {
+                    cancellation_open = false;
+                } else if *cancellation.borrow() {
+                    break 'writer;
+                }
+                continue 'writer;
+            }
+            record = rx.recv() => record,
+        };
+        let Some(first) = first else {
+            break 'writer;
+        };
         let mut records = Vec::with_capacity(USAGE_WRITER_BATCH_MAX);
         records.push(first);
         drain_usage_writer_queue(&mut rx, &mut records);
         if records.len() < USAGE_WRITER_BATCH_MAX {
-            match tokio::time::timeout(USAGE_WRITER_BATCH_COALESCE_DELAY, rx.recv()).await {
-                Ok(Some(record)) => {
-                    records.push(record);
-                    drain_usage_writer_queue(&mut rx, &mut records);
+            let next_record = tokio::select! {
+                biased;
+                changed = cancellation.changed(), if cancellation_open => {
+                    if changed.is_err() {
+                        cancellation_open = false;
+                    } else if *cancellation.borrow() {
+                        break 'writer;
+                    }
+                    None
                 }
-                Ok(None) | Err(_) => {}
+                result = tokio::time::timeout(USAGE_WRITER_BATCH_COALESCE_DELAY, rx.recv()) => {
+                    match result {
+                        Ok(Some(record)) => Some(record),
+                        Ok(None) | Err(_) => None,
+                    }
+                }
+            };
+            if let Some(record) = next_record {
+                records.push(record);
+                drain_usage_writer_queue(&mut rx, &mut records);
             }
         }
         let record_count = records.len();
-        persist_usage_batch_with_retry(&store, records, &dropped_records).await;
+        let persist = persist_usage_batch_with_retry(&store, records, &dropped_records);
+        tokio::pin!(persist);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut persist => break,
+                changed = cancellation.changed(), if cancellation_open => {
+                    if changed.is_err() {
+                        cancellation_open = false;
+                    } else if *cancellation.borrow() {
+                        break 'writer;
+                    }
+                }
+            }
+        }
         progress.mark_finished(record_count);
     }
 }

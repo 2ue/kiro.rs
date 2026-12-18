@@ -49,7 +49,6 @@ fn migration_report_and_config_cover_all_mappings() {
         "skip_non_stream_usage_projection",
         "auto_disabled_last_error",
         "revision",
-        ".id = 101",
         "processed_mapping → passthrough_mapping",
         "该模式已删除",
         "[保留旧值]",
@@ -124,6 +123,8 @@ fn migration_report_and_config_cover_all_mappings() {
     assert_eq!(config.accounts.retry_max_attempts, 3);
     assert_eq!(config.api_key.as_deref(), Some("fixture-request-key"));
     assert!(config.postgres.url.is_none());
+    assert_eq!(plan.accounts[0]["id"], 101);
+    assert_eq!(plan.accounts[1]["id"], 102);
     assert_eq!(
         plan.accounts[0]["model_mapping_mode"],
         "passthrough_mapping"
@@ -300,7 +301,11 @@ async fn migration_postgres_roundtrip_overwrite_idempotence_and_rollback() {
     let result = async {
         sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&source).await?;
         sqlx::query(&format!("SET search_path TO {schema}")).execute(&source).await?;
-        let sample = sample();
+        let mut sample = sample();
+        sample.route_scenarios[0]["content"]["externalAccounts"] = json!([
+            {"id":101,"routeMode":"allow_list","routeRules":["/cc"]},
+            {"id":102,"routeMode":"deny_list","routeRules":["/na"]}
+        ]);
         // 手工旧 schema 包含新模型里已删除的列，用于证明导出完全不依赖新 Rust 类型。
         sqlx::raw_sql(r#"
             CREATE TABLE external_upstream_pools (
@@ -379,6 +384,14 @@ async fn migration_postgres_roundtrip_overwrite_idempotence_and_rollback() {
         let scenarios=target.list_route_scenarios().await?;
         assert_eq!(scenarios.len(),1);
         assert_eq!(scenarios[0].id,old_scenario.id);
+        let first_id=rows.iter().find(|row|row.name=="旧账号甲").unwrap().id;
+        let second_id=rows.iter().find(|row|row.name=="旧账号乙").unwrap().id;
+        assert_ne!(first_id,101);
+        assert_ne!(second_id,102);
+        assert_eq!(scenarios[0].content["externalAccounts"],json!([
+            {"id":first_id,"routeMode":"allow_list","routeRules":["/claude/cc"]},
+            {"id":second_id,"routeMode":"deny_list","routeRules":["/claude/na"]}
+        ]));
         let persisted=target.load_runtime_config().await?.unwrap();
         validate_config(&persisted)?;
         assert_eq!(persisted.routes.routes.len(),imported.routes.routes.len());

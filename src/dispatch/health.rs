@@ -273,12 +273,11 @@ impl DispatchManager {
         duration: Duration,
         reason: String,
     ) {
-        let until = Utc::now() + chrono::Duration::from_std(duration).unwrap_or_default();
         match timeout(
             ACCOUNT_COOLDOWN_REDIS_TIMEOUT,
-            self.redis.set_json(
+            self.redis.set(
                 format!("account:{}:cooldown", pool_id),
-                &json!({ "until": until.to_rfc3339(), "reason": reason }),
+                format!("cooldown:{reason}"),
                 duration.as_secs().max(1) as usize,
             ),
         )
@@ -373,7 +372,6 @@ impl DispatchManager {
         if models.is_empty() {
             return;
         }
-        let until = Utc::now() + chrono::Duration::from_std(duration).unwrap_or_default();
         let ttl = duration.as_secs().max(1) as usize;
         // One deadline for the whole list: a request may name several models, and a slow Redis
         // must cost the failover at most one timeout, not one per model.
@@ -383,15 +381,7 @@ impl DispatchManager {
             let key = account_model_cooldown_key(pool_id, model);
             match tokio::time::timeout_at(
                 deadline,
-                self.redis.set_json(
-                    key,
-                    &json!({
-                        "until": until.to_rfc3339(),
-                        "reason": reason,
-                        "model": model,
-                    }),
-                    ttl,
-                ),
+                self.redis.set(key, format!("cooldown:{reason}"), ttl),
             )
             .await
             {

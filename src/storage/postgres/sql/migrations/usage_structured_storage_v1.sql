@@ -1,0 +1,111 @@
+ALTER TABLE usage_records
+    ADD COLUMN IF NOT EXISTS request_api_key_id TEXT,
+    ADD COLUMN IF NOT EXISTS credential_id BIGINT,
+    ADD COLUMN IF NOT EXISTS credential_label TEXT,
+    ADD COLUMN IF NOT EXISTS target_id BIGINT,
+    ADD COLUMN IF NOT EXISTS target_name TEXT,
+    ADD COLUMN IF NOT EXISTS route_kind TEXT,
+    ADD COLUMN IF NOT EXISTS route_subtype TEXT,
+    ADD COLUMN IF NOT EXISTS route_prefix TEXT,
+    ADD COLUMN IF NOT EXISTS config_generation BIGINT,
+    ADD COLUMN IF NOT EXISTS upstream_model TEXT,
+    ADD COLUMN IF NOT EXISTS external_outbound_model TEXT,
+    ADD COLUMN IF NOT EXISTS upstream_response_model TEXT,
+    ADD COLUMN IF NOT EXISTS model_resolution_source TEXT,
+    ADD COLUMN IF NOT EXISTS model_resolution_note TEXT,
+    ADD COLUMN IF NOT EXISTS first_token_latency_ms BIGINT,
+    ADD COLUMN IF NOT EXISTS response_latency_ms BIGINT,
+    ADD COLUMN IF NOT EXISTS usage_projection_applied BOOLEAN,
+    ADD COLUMN IF NOT EXISTS error_status_code INTEGER,
+    ADD COLUMN IF NOT EXISTS error_source TEXT,
+    ADD COLUMN IF NOT EXISTS error_id TEXT,
+    ADD COLUMN IF NOT EXISTS raw_usage_source TEXT,
+    ADD COLUMN IF NOT EXISTS legacy_platform_present BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS structured_version SMALLINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS usage_attempts (
+    request_id TEXT NOT NULL REFERENCES usage_records(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    target_id BIGINT,
+    target_name TEXT,
+    outbound_model TEXT,
+    status INTEGER,
+    action TEXT NOT NULL,
+    duration_ms BIGINT NOT NULL DEFAULT 0,
+    error_type TEXT,
+    error_message TEXT,
+    raw_upstream_error JSONB,
+    PRIMARY KEY (request_id, ordinal)
+);
+CREATE TABLE IF NOT EXISTS usage_billing (
+    request_id TEXT PRIMARY KEY REFERENCES usage_records(id) ON DELETE CASCADE,
+    raw_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    shaped_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    uplifted_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    profit_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    reported_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    billable_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    cost_floor_delta_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    cost_floor_applied BOOLEAN NOT NULL DEFAULT false,
+    pricing_available BOOLEAN NOT NULL DEFAULT false,
+    pricing_model TEXT,
+    raw_usage_source TEXT NOT NULL DEFAULT 'legacy_max',
+    usage_projection_mode TEXT NOT NULL DEFAULT 'off',
+    usage_projection_applied BOOLEAN NOT NULL DEFAULT false,
+    usage_estimated BOOLEAN NOT NULL DEFAULT false,
+    usage_estimate_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS usage_token_snapshots (
+    request_id TEXT NOT NULL REFERENCES usage_records(id) ON DELETE CASCADE,
+    basis TEXT NOT NULL,
+    total_input_tokens INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    billable_input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_5m_input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_1h_input_tokens INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (request_id, basis)
+);
+CREATE TABLE IF NOT EXISTS usage_latency_details (
+    request_id TEXT PRIMARY KEY REFERENCES usage_records(id) ON DELETE CASCADE,
+    upstream_header_ms BIGINT,
+    downstream_first_byte_ms BIGINT,
+    first_upstream_chunk_ms BIGINT,
+    first_output_delta_ms BIGINT,
+    first_thinking_delta_ms BIGINT,
+    first_visible_text_delta_ms BIGINT,
+    stream_retry_attempts BIGINT,
+    terminal_reason TEXT,
+    upstream_message_status TEXT,
+    trace JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE TABLE IF NOT EXISTS usage_error_details (
+    request_id TEXT PRIMARY KEY REFERENCES usage_records(id) ON DELETE CASCADE,
+    upstream_error_type TEXT,
+    upstream_error_message TEXT,
+    upstream_error_detail TEXT,
+    upstream_error_id TEXT,
+    upstream_error_source TEXT,
+    upstream_error_status_code INTEGER,
+    public_error_type TEXT,
+    public_error_message TEXT,
+    public_error_status_code INTEGER,
+    raw_upstream_error JSONB,
+    metadata JSONB
+);
+CREATE TABLE IF NOT EXISTS usage_artifacts (
+    request_id TEXT NOT NULL REFERENCES usage_records(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    source TEXT,
+    format_version TEXT,
+    payload BYTEA,
+    payload_json JSONB,
+    size_bytes BIGINT,
+    truncated BOOLEAN NOT NULL DEFAULT false,
+    missing BOOLEAN NOT NULL DEFAULT false,
+    expires_at TIMESTAMPTZ,
+    PRIMARY KEY (request_id, kind, ordinal)
+);

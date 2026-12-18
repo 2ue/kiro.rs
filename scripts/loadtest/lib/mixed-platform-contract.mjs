@@ -18,10 +18,11 @@ export function phaseMetrics(requests) {
     byStatus: requests.reduce((out, r) => { out[r.status] = (out[r.status] || 0) + 1; return out; }, {}),
     arrivalMs: summary('arrivalMs'), ttfbMs: summary('ttfbMs'), totalMs: summary('totalMs') };
 }
-export function partitionSnapshot(body, platform, accountId) {
+export function partitionSnapshot(body, platform, accountId, { scoped = false } = {}) {
   const summary = body.byPlatform?.[platform];
   if (!summary || !Array.isArray(body.accounts)) throw new Error(`missing byPlatform.${platform} status contract`);
-  const rows = body.accounts.filter((r) => r.account.platform === platform && r.account.enabled);
+  const rows = body.accounts.filter((r) => r.account.platform === platform && r.account.enabled
+    && (!scoped || r.account.id === accountId));
   if (rows.length !== 1 || rows[0].account.id !== accountId) throw new Error(`${platform}: unexpected enabled account population`);
   for (const field of ['globalInFlight', 'queuedRequests', 'inFlightTotal']) {
     if (!Number.isFinite(summary[field])) throw new Error(`${platform}: missing numeric ${field}`);

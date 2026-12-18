@@ -1,0 +1,18 @@
+pnpm check | exit=0
+node --experimental-strip-types --test tests/*.test.ts | exit=0
+pnpm build | exit=0
+$ tsc -b --pretty false
+ℹ tests 296
+ℹ suites 0
+ℹ pass 296
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1356.3606
+$ tsc -b && vite build
+dist/assets/index-3XnxEb4G.css                     105.69 kB │ gzip:  17.73 kB
+dist/assets/index-13aYGRmJ.js                        4.19 kB │ gzip:   1.61 kB
+dist/assets/index-COW24Tbt.js                      788.94 kB │ gzip: 252.60 kB
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 17.93s

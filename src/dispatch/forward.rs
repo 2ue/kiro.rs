@@ -1028,7 +1028,7 @@ impl DispatchManager {
                                             let mut tail = if buffer.is_empty()
                                                 || !stream_plan.adapter().stream_semantics().allows_incomplete_eof_event()
                                             {
-                                                crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new() }
+                                                crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new(), terminate_after_error: false }
                                             } else {
                                                 process_parsed_sse_event_with_plan_and_transcript(
                                                     crate::dispatch::sse::parse(Bytes::from(buffer)),
@@ -1040,7 +1040,7 @@ impl DispatchManager {
                                             {
                                                 let mut transcript_state = transcript_state.lock();
                                                 let finished = transcript_state.as_mut().map(|state| state.finish_batch())
-                                                    .unwrap_or_else(|| crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new() });
+                                                    .unwrap_or_else(|| crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new(), terminate_after_error: false });
                                                 if let Some(state) = transcript_state.as_mut() {
                                                     capture_external_transcript_fatal_error(state, Some(&usage_capture));
                                                 }

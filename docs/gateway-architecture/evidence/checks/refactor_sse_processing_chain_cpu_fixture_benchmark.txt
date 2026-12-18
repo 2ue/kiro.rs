@@ -1,0 +1,9 @@
+running 1 test
+test dispatch::tests::stream::refactor_sse_processing_chain_cpu_fixture_benchmark ... processing_chain=current projection=false history=false events=4224 output_bytes=520320 capture_output_tokens=9728 wall_ms=63
+processing_chain=current projection=false history=true events=4224 output_bytes=520320 capture_output_tokens=9728 wall_ms=79
+processing_chain=current projection=true history=false events=4224 output_bytes=632192 capture_output_tokens=9728 wall_ms=82
+processing_chain=current projection=true history=true events=4224 output_bytes=632192 capture_output_tokens=9728 wall_ms=91
+processing_chain=current input_sha256=494ce3ca12f40b7c6f52db4a4b7a520a39d2944bd3f8a6b9314a6886c6b252a3 batches=128 events=16896 output_bytes=2305024 capture_output_tokens=38912 wall_ms=318 scope=processing_chain_without_final_yield_guard
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1834 filtered out; finished in 0.32s

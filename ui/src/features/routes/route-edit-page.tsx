@@ -41,7 +41,7 @@ import { PLATFORM_LABELS, platformIgnoredParameters, strategyBindingError } from
 import {
   useCacheStrategyCatalog,
   useRouteEffective,
-  useRoutes,
+  useRouteSnapshot,
   useUpdateRoutes,
 } from "@/hooks/use-routes";
 import {
@@ -52,7 +52,9 @@ import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { extractErrorMessage } from "@/lib/utils";
 import type { RouteConfig, RouteRule } from "@/types/routes";
 import { ArrowLeft, Copy, Eye, Link2, Route as RouteIcon, Save } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { isAxiosError } from "axios";
+import type { RouteSnapshot } from "@/api/routes";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { EffectiveSheet } from "./effective-sheet";
@@ -83,14 +85,14 @@ export function RouteEditPage() {
   const params = useParams(),
     routeId = Number(params.id ?? 0),
     navigate = useNavigate();
-  const routes = useRoutes(),
+  const routes = useRouteSnapshot(),
     runtime = useRuntimeConfig(),
     catalog = usePromptInjectionCatalog(),
     accounts = useAccounts(),
     update = useUpdateRoutes(),
     strategyCatalog = useCacheStrategyCatalog(),
     capabilities = useModelCapabilities("all");
-  const [draft, setDraft] = useState<RouteConfig | null>(null),
+  const [edit, setEdit] = useState<{ base: RouteSnapshot; draft: RouteConfig } | null>(null),
     [showEffective, setShowEffective] = useState(false),
     [accountSearch, setAccountSearch] = useState(""),
     [modelSearch, setModelSearch] = useState("");
@@ -100,17 +102,21 @@ export function RouteEditPage() {
   const tab = resolveRouteEditTab(searchParams.get("tab"));
   const setTab = (next: string) => {const params=new URLSearchParams(searchParams);if(next==="cache")params.delete("tab");else params.set("tab",next);setSearchParams(params,{replace:true});};
   const effective = useRouteEffective(routeId, showEffective);
-  useEffect(() => {
-    const route = routes.data?.find((r) => r.id === routeId);
-    if (route) setDraft(structuredClone(route));
-  }, [routes.data, routeId]);
-  const saved = routes.data?.find((r) => r.id === routeId);
-  const dirty = draft !== null && saved !== undefined && !sameRouteConfig(draft, saved);
+  // Keep the version and the route list together while background queries refresh.
+  const current = edit?.draft.id === routeId ? edit : null;
+  const base = current?.base ?? routes.data;
+  const saved = base?.routes.find((r) => r.id === routeId);
+  const draft = current?.draft ?? saved;
+  const dirty = !!draft && !!saved && !sameRouteConfig(draft, saved);
+  const stale = current && (
+    (base?.etag && routes.data?.etag && base.etag !== routes.data.etag) ||
+    (isAxiosError(update.error) && update.error.response?.status === 412)
+  );
   useUnsavedChangesGuard(dirty && !update.isPending);
   const prefix = draft?.prefix ?? "";
   if (routes.isLoading || runtime.isLoading || catalog.isLoading)
     return <LoadingState />;
-  if (!routes.isLoading && routes.data && !routes.data.some((r) => r.id === routeId))
+  if (!routes.isLoading && base && !base.routes.some((r) => r.id === routeId))
     return (
       <ErrorState
         title={`路由 #${routeId} 不存在`}
@@ -118,7 +124,7 @@ export function RouteEditPage() {
         action={<Button variant="outline" onClick={() => navigate(withNavigationPlatform("/routes", searchParams))}><ArrowLeft />返回路由</Button>}
       />
     );
-  if (routes.error || runtime.error || catalog.error || !draft || !runtime.data)
+  if (runtime.error || catalog.error || !base || !draft || !runtime.data)
     return (
       <ErrorState
         title="路由或模板读取失败"
@@ -136,7 +142,7 @@ export function RouteEditPage() {
       />
     );
   const set = <K extends keyof RouteConfig>(key: K, value: RouteConfig[K]) =>
-    setDraft({ ...draft, [key]: value });
+    setEdit({ base, draft: { ...draft, [key]: value } });
   // 路由 → 平台 → 策略：路由的平台由地址前缀决定、不能改，策略必须绑定了这个平台，否则后端也会拒绝保存。
   const platform = routePlatform(draft);
   const platformLabel = PLATFORM_LABELS[platform];
@@ -192,10 +198,32 @@ export function RouteEditPage() {
       confirmText: "保存",
     });
   };
+  const reloadRoute = async () => {
+    if (dirty && !(await confirm({
+      title: "重新加载路由",
+      message: "将放弃当前草稿，读取服务器上的最新配置。",
+      confirmText: "放弃草稿并重新加载",
+    }))) return;
+    const result = await routes.refetch();
+    if (result.error) {
+      toast.error(extractErrorMessage(result.error));
+      return;
+    }
+    setEdit((latest) => latest === current ? null : latest);
+    update.reset();
+  };
   const saveRoute = async () => {
     if (!(await confirmInjectionChange())) return;
     try {
-      await update.mutateAsync((routes.data ?? []).map((r) => (r.id === routeId ? draft : r)));
+      const persisted = await update.mutateAsync({
+        etag: base.etag,
+        routes: base.routes.map((r) => (r.id === routeId ? draft : r)),
+      });
+      setEdit((latest) => {
+        if (latest === current) return null;
+        if (!latest || latest.base !== base) return latest;
+        return { ...latest, base: persisted };
+      });
       toast.success("路由已保存");
     } catch (error) {
       toast.error(extractErrorMessage(error));
@@ -222,7 +250,7 @@ export function RouteEditPage() {
               查看生效配置
             </Button>
             <Button
-              disabled={update.isPending || !dirty || bindingError !== null}
+              disabled={update.isPending || !!stale || !dirty || bindingError !== null}
               title={bindingError ?? (dirty ? undefined : "没有未保存的修改")}
               onClick={() => void saveRoute()}
             >
@@ -232,6 +260,15 @@ export function RouteEditPage() {
           </>
         }
       />
+      {stale && (
+        <Callout tone="warning">
+          服务器上的配置已更新。请先复制要保留的修改，再重新加载。
+          <Button variant="outline" size="sm" className="ml-3" onClick={() => void reloadRoute()}
+            disabled={routes.isFetching || update.isPending}>
+            重新加载
+          </Button>
+        </Callout>
+      )}
       <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4 px-5 py-4">
           <div className="min-w-0 flex-1 space-y-3">
@@ -275,6 +312,20 @@ export function RouteEditPage() {
           <div className="flex w-full flex-wrap items-center gap-5 border-t border-border/60 pt-4 sm:w-auto sm:border-t-0 sm:pt-0">
             <Field label="名称" htmlFor="route-name" description="显示在列表与用量统计里" className="w-full sm:w-64">
               <Input id="route-name" value={draft.name} placeholder={displayRoutePrefix(prefix)} onChange={(e) => set("name", e.target.value)} />
+            </Field>
+            <Field label="总尝试次数" htmlFor="route-attempts" description="含首次发送，受全局上限约束" className="w-full sm:w-48">
+              <Select
+                value={String(draft.retryMaxAttempts ?? "inherit")}
+                onValueChange={(value) => set("retryMaxAttempts", value === "inherit" ? undefined : Number(value))}
+              >
+                <SelectTrigger id="route-attempts"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="inherit">继承全局（{runtime.data.inferenceUpstreamMaxAttempts}）</SelectItem>
+                  {Array.from({ length: 10 }, (_, index) => index + 1).map((limit) => (
+                    <SelectItem key={limit} value={String(limit)}>{limit} 次</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <Field label="启用" htmlFor="route-enabled" description={draft.enabled ? "入口可用" : "入口返回 404"} className="shrink-0">
               <Switch id="route-enabled" checked={draft.enabled} onCheckedChange={(v) => set("enabled", v)} />
@@ -322,7 +373,7 @@ export function RouteEditPage() {
             desc="按已保存的配置（全局注入模板、各路由已保存的注入开关和路由功能）模拟一次请求，看最终会注入哪些提示词；本页未保存的改动保存后才会体现。预览不改配置，也不发到上游。"
           >
             <InjectionPreviewPanel
-              routes={(routes.data ?? []).map((r) => normalizeRoutePrefix(r.prefix))}
+              routes={base.routes.map((r) => normalizeRoutePrefix(r.prefix))}
               initialRoute={normalizeRoutePrefix(prefix)}
               catalog={catalog.data?.items ?? []}
               draft={{ promptInjection: runtime.data.promptInjection, routeFeatures: runtime.data.routeFeatures }}

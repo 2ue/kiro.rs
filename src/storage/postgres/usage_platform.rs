@@ -228,6 +228,7 @@ impl PostgresUsageStore {
         let mut tx = self.store.pool().begin().await?;
         configure_usage_cleanup_transaction(&mut tx).await?;
         acquire_usage_cleanup_commit_guard(&mut tx).await?;
+        super::usage_storage::require_structured_rollup_records(&mut tx, None).await?;
         let has_gemini: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM usage_records WHERE platform='gemini') OR EXISTS(SELECT 1 FROM usage_rollup_totals WHERE dimension='platform' AND dimension_key='gemini' AND requests>0)")
             .fetch_one(&mut *tx).await?;
         if has_gemini {
@@ -299,6 +300,7 @@ pub(super) async fn rebuild_platform_rollups_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     only: Option<Platform>,
 ) -> anyhow::Result<()> {
+    super::usage_storage::require_structured_rollup_records(tx, only).await?;
     for platform in Platform::ALL
         .into_iter()
         .filter(|platform| only.is_none_or(|only| *platform == only))
@@ -311,19 +313,15 @@ pub(super) async fn rebuild_platform_rollups_in_tx(
         }
         let mut last_id: Option<String> = None;
         loop {
-            let rows=sqlx::query("SELECT id, platform, data FROM usage_records WHERE platform=$1 AND deleted_at IS NULL AND rollup_active AND ($2::text IS NULL OR id>$2) ORDER BY id LIMIT 500")
-                .bind(platform.as_str()).bind(last_id.as_deref()).fetch_all(&mut **tx).await?;
+            let rows =
+                super::usage_storage::load_rollup_records(tx, Some(platform), last_id.as_deref())
+                    .await?;
             if rows.is_empty() {
                 break;
             }
             let mut delta = UsageRollupBatchDelta::default();
-            for row in rows {
-                last_id = Some(row.try_get("id")?);
-                let value: serde_json::Value = row.try_get("data")?;
-                let include_platform = value.get("platform").is_some();
-                let mut record: UsageRecord = serde_json::from_value(value)?;
-                record.platform = platform;
-                apply_usage_record_legacy_cost_compatibility(&mut record);
+            for (id, record, include_platform, _) in rows {
+                last_id = Some(id);
                 delta.add_record_with_platform(&record, 1, include_platform);
             }
             delta.apply_target(tx, target).await?;
@@ -525,6 +523,7 @@ impl PostgresUsageStore {
         let mut tx = self.store.pool().begin().await?;
         configure_usage_cleanup_transaction(&mut tx).await?;
         acquire_usage_cleanup_commit_guard(&mut tx).await?;
+        super::usage_storage::require_structured_rollup_records(&mut tx, None).await?;
         for platform in Platform::ALL {
             for name in USAGE_PLATFORM_TABLES {
                 sqlx::query(&format!(
@@ -537,20 +536,14 @@ impl PostgresUsageStore {
         }
         let mut last_id: Option<String> = None;
         loop {
-            let rows=sqlx::query("SELECT id,platform,data FROM usage_records WHERE rollup_active AND ($1::text IS NULL OR id>$1) ORDER BY id LIMIT 500")
-                .bind(last_id.as_deref()).fetch_all(&mut *tx).await?;
+            let rows = super::usage_storage::load_rollup_records(&mut tx, None, last_id.as_deref())
+                .await?;
             if rows.is_empty() {
                 break;
             }
             let mut deltas = std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
-            for row in rows {
-                last_id = Some(row.try_get("id")?);
-                let value: serde_json::Value = row.try_get("data")?;
-                let include_platform = value.get("platform").is_some();
-                let mut record: UsageRecord = serde_json::from_value(value)?;
-                record.platform =
-                    serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-                apply_usage_record_legacy_cost_compatibility(&mut record);
+            for (id, record, include_platform, _) in rows {
+                last_id = Some(id);
                 deltas
                     .entry(record.platform)
                     .or_default()

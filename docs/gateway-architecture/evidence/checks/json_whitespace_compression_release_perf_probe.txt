@@ -1,0 +1,5 @@
+running 1 test
+test http_client::tests::json_whitespace_compression_release_perf_probe ... BODY_PERF mode=valid input_bytes=1048576 rounds=5 latency_us_p50=4402 latency_us_p95=5465 latency_us_p99=5465 allocation_ops=[0, 0, 0, 0, 0] allocated_bytes=[0, 0, 0, 0, 0] peak_live_bytes=[0, 0, 0, 0, 0]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1834 filtered out; finished in 0.03s

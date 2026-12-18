@@ -1,0 +1,34 @@
+running 31 tests
+test storage::postgres::tests::postgres_physical_cleanup_preserves_rollups_for_active_rows_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_cleanup_advisory_guards_are_test_schema_scoped ... ok
+test storage::postgres::tests::postgres_usage_cleanup_batches_are_bounded_idempotent_and_skip_locked ... ok
+test storage::postgres::tests::postgres_usage_cleanup_batches_return_contention_signal_while_writer_guard_is_held_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_cleanup_cancel_resume_and_expired_recovery_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_cleanup_job_is_persistent_exclusive_and_recoverable ... ok
+test storage::postgres::tests::postgres_usage_cleanup_locked_rows_remain_visible_until_release_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_cleanup_supervisor_only_sees_claimable_jobs_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_concurrent_writers_keep_rollup_lock_order_stable ... ok
+test storage::postgres::tests::postgres_usage_lifecycle_fence_requires_offline_maintenance ... ok
+test storage::postgres::tests::postgres_usage_pool_isolated_from_exhausted_main_pool_for_three_rounds ... ok
+test storage::postgres::tests::postgres_usage_retention_deletes_detail_but_keeps_rollups ... ok
+test storage::postgres::tests::postgres_usage_rollup_writes_hour_buckets ... ok
+test storage::postgres::tests::usage_rollup_bucket_start_truncates_to_hour ... ok
+test storage::postgres::tests::usage_rollup_hour_compression_v2_only_adds_the_compat_input_column ... ok
+test storage::postgres::tests::usage_rollup_hour_compression_v3_carries_every_time_bucket_column ... ok
+test storage::postgres::tests::usage_rollup_metrics_track_uncached_input_in_both_directions ... ok
+test storage::postgres::usage_platform_tests::claude_baseline_seed_preserves_legacy_r6_platform_provenance_and_checks_proof ... ok
+test storage::postgres::usage_platform_tests::g5_platform_dashboard_small_pools_return_nonempty_isolated_counts_with_bounded_coverage_reads ... ok
+test storage::postgres::usage_platform_tests::g5_platform_snapshot_coverage_reuses_one_read_across_clones_without_caching_live_scope ... ok
+test storage::postgres::usage_platform_tests::platform_conversation_retention_prunes_same_keys_from_both_leaves ... ok
+test storage::postgres::usage_platform_tests::platform_history_incomplete_returns_error_without_mutating_other_authorities ... ok
+test storage::postgres::usage_platform_tests::platform_legacy_update_future_record_preserves_suffix_boundary_and_generation ... ok
+test storage::postgres::usage_platform_tests::platform_maintenance_invalidates_reads_until_explicit_reconciliation ... ok
+test storage::postgres::usage_platform_tests::platform_schema_compatibility_rejects_missing_leaf_view_and_coverage_constraint ... ok
+test storage::postgres::usage_platform_tests::platform_sql_rewrites_table_identifiers_without_changing_usage_metric_aliases ... ok
+test storage::postgres::usage_platform_tests::platform_sql_targets_are_fixed_isolated_and_preserve_global_bytes ... ok
+test storage::postgres::usage_platform_tests::platform_statistics_dual_write_update_retention_and_summary_reset_are_isolated ... ok
+test storage::postgres::usage_platform_tests::platform_statistics_small_pool_concurrency_leaves_writer_progress ... ok
+test storage::postgres::usage_platform_tests::retained_history_reconcile_includes_soft_tombstones_and_rejects_missing_history ... ok
+test storage::postgres::usage_platform_tests::structured_usage_write_keeps_fields_and_details_without_a_duplicate_record_blob ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 1799 filtered out; finished in 287.65s

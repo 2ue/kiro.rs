@@ -1,0 +1,7 @@
+running 4 tests
+test storage::postgres::usage_platform_tests::structured_usage_write_keeps_fields_and_details_without_a_duplicate_record_blob ... ok
+test storage::postgres::usage_platform_tests::usage_backfill_validates_identity_resumes_locked_history_and_never_recounts ... ok
+test storage::redis::usage_cleanup_platform_tests::redis_observability_replay_counts_once_and_correction_invalidates_reads ... ok
+test usage::key_limits::tests::recorded_limits_replace_duplicates_across_windows_keys_and_resets ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1829 filtered out; finished in 17.99s

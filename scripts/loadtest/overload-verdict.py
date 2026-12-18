@@ -60,6 +60,8 @@ for path in sorted(glob.glob(os.path.join(result_dir, "*.json"))):
         problems.append(f"{report['accountsOverRpm']} accounts over their RPM {report.get('accountsOverRpmDetail')}")
     if report.get("unfinishedArrivals"):
         problems.append(f"{report['unfinishedArrivals']} requests still open after the drain")
+    if report.get("resourceProblems"):
+        problems.extend(f"resource: {problem}" for problem in report["resourceProblems"])
     phases = report["phases"]
     capacity = report.get("capacity") or report["accounts"] * report["perConcurrency"]
     # Older reports have no rpmLimited field; their RPM case was the only one with a per-account RPM.

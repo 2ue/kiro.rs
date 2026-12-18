@@ -24,7 +24,7 @@ case "$MODE" in
     OVERLOAD_CASES='steady_ok'
     export PROFILE_OVERRIDE=steady:5:20 ;;
   quick|full)
-    SCHEDULER_CASES='normal sudden_burst sustained_overload burst_with_errors_recovering burst_with_short_outage burst_with_long_outage single_account_failing connection_resets long_stream_burst mid_stream_resets client_timeouts burst_errors_then_recover burst_errors_never_recover sudden_burst_sustained heterogeneous_accounts accounts_suspended_then_restored'
+    SCHEDULER_CASES='normal sudden_burst sustained_overload burst_with_errors_recovering burst_with_short_outage burst_with_long_outage single_account_failing connection_resets long_stream_burst mid_stream_resets client_timeouts burst_errors_then_recover burst_errors_never_recover sudden_burst_sustained heterogeneous_accounts accounts_suspended_then_restored thinking_stream tool_stream error_event_200 malformed_upstream_sse'
     OVERLOAD_CASES='steady_ok spike_sub2api storm_5xx storm_429 queue_overflow'
     if [ "$MODE" = full ]; then
       SCHEDULER_CASES="$SCHEDULER_CASES long_streams_hold_slots long_stream_sessions mixed_chaos_soak everything_at_once mixed_platform_isolation"
@@ -37,31 +37,45 @@ case "$MODE" in
   *) echo "Usage: $0 [smoke|quick|full|defaults|scenarios CASE...|overload CASE...]" >&2; exit 2 ;;
 esac
 mkdir -p "$OUT_DIR"
-trap 'cleanup_instance' EXIT
+finish_matrix() {
+  local result=$?
+  trap - EXIT
+  cleanup_instance || result=1
+  exit "$result"
+}
+trap finish_matrix EXIT
 trap 'exit 130' INT TERM
 FAILED=0
 start_instance matrix > "$OUT_DIR/instance.log" 2>&1 || { cat "$OUT_DIR/instance.log"; exit 1; }
-SERVER_LOG=$D/server-matrix.log
+SERVER_LOG=${SERVER_LOG:-$D/server-matrix.log}
 # Assert the idle observation contract on the real endpoint before applying load.
 curl -fsS "http://127.0.0.1:$PORT/readyz" > "$D/idle-ready.json" || exit 1
-python3 - "$D/idle-ready.json" <<'PY'
+python3 - "$D/idle-ready.json" "$INSTANCE_MODE" <<'PY'
 import json,sys
 d = json.load(open(sys.argv[1]))['dispatch']
 assert d['queuedRequests'] == 0 and d['progressing'] is True, d
-assert d['dispatchedTotal'] == 0 and d['secsSinceLastDispatch'] is None, d
+assert d['globalInFlight'] == 0 and d['pendingRedisReleases'] == 0, d
+if sys.argv[2] == 'disposable':
+    assert d['dispatchedTotal'] == 0 and d['secsSinceLastDispatch'] is None, d
 PY
 [ "$?" = 0 ] || exit 1
+check_drain() {
+  python3 "$REPO/scripts/loadtest/check-drain.py" "$PORT" "$MOCK_PORT" "$OUT_DIR/$1.drain" 3<<<"$ADMIN_KEY" || FAILED=1
+}
+
 for name in $SCHEDULER_CASES; do
   echo "== scheduler $name"
   $NODE "$REPO/scripts/loadtest/scheduler-scenarios.mjs" --base-url "http://127.0.0.1:$PORT" \
     --api-key "$API_KEY" --admin-key "$ADMIN_KEY" --pool-mock "http://127.0.0.1:$MOCK_PORT" --scenario "$name" \
     --target-pid "$SERVER_PID" --dispatch-max-wait-secs "$WAIT_SECS" --accounts "$ACCOUNTS" \
+    --path "$REQUEST_PATH" --instance-mode "$INSTANCE_MODE" \
     --upstream-socket-cap "$UPSTREAM_SOCKET_CAP" --db-socket-cap "$DB_SOCKET_CAP" \
     --out "$OUT_DIR/$name.json" > "$OUT_DIR/$name.log" 2>&1 || FAILED=1
   if [ ! -s "$OUT_DIR/$name.json" ]; then
     printf '{"scenario":"%s","verdict":"FAIL","problems":["场景进程未产出报告"]}\n' "$name" > "$OUT_DIR/$name.json"
   fi
   tail -3 "$OUT_DIR/$name.log"
+  check_drain "$name"
 done
 for name in $OVERLOAD_CASES; do
   echo "== overload $name"
@@ -81,8 +95,11 @@ for name in $OVERLOAD_CASES; do
     WAIT_SECS=$WAIT_SECS GLOBAL_MAX=$GLOBAL_MAX IDLE_SECS=$IDLE_SECS \
     REUSE_INSTANCE=1 CASES=$name D=$D OUT_DIR=$OUT_DIR SERVER_PID=$SERVER_PID MOCK_PID=$MOCK_PID \
     API_KEY=$API_KEY ADMIN_KEY=$ADMIN_KEY SERVER_LOG=$SERVER_LOG \
+    REQUEST_PATH=$REQUEST_PATH INSTANCE_MODE=$INSTANCE_MODE RUN_ID=$RUN_ID \
+    ACCOUNT_NAME_PREFIX="${ACCOUNT_NAME_PREFIX:-}" \
     QUEUE=$QUEUE MAX_DURATION_SECS=$MAX_DURATION_SECS \
     bash "$REPO/scripts/loadtest/overload-run.sh" >> "$OUT_DIR/matrix.log" 2>&1 || FAILED=1
+  check_drain "$name"
 done
 if [ -n "$OVERLOAD_CASES" ]; then
   python3 "$REPO/scripts/loadtest/overload-verdict.py" "$OUT_DIR" > "$OUT_DIR/overload-verdict.log" 2>&1 || FAILED=1
@@ -93,7 +110,7 @@ python3 "$REPO/scripts/loadtest/acceptance-summary.py" "$OUT_DIR" $SCHEDULER_CAS
 cp "$SERVER_LOG" "$OUT_DIR/server.log"
 cp "$D/mock.log" "$OUT_DIR/mock.log"
 shutdown_started=$(python3 -c 'import time;print(time.monotonic())')
-stop_instance
+stop_instance || FAILED=1
 python3 - "$shutdown_started" <<'PYTIME' | tee -a "$OUT_DIR/matrix.log"
 import sys,time
 print(f"shutdown_secs: {time.monotonic()-float(sys.argv[1]):.1f}")

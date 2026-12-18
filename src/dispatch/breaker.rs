@@ -53,7 +53,7 @@ pub(super) struct AccountSelectionBreakerState {
     pub(super) generation: u64,
     pub(super) consecutive_failures: usize,
     pub(super) open_until: Option<Instant>,
-    recovery_probe_in_flight: bool,
+    pub(super) recovery_probe_in_flight: bool,
 }
 
 #[derive(Debug, Default)]
@@ -332,7 +332,7 @@ pub(super) struct AccountCoordinatorBreakerState {
     pub(super) generation: u64,
     pub(super) consecutive_failures: usize,
     pub(super) open_until: Option<Instant>,
-    recovery_probe_in_flight: bool,
+    pub(super) recovery_probe_in_flight: bool,
 }
 
 impl Default for AccountCoordinatorBreakerState {

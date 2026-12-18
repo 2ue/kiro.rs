@@ -30,7 +30,7 @@ pub(super) async fn handle_messages_endpoint(
 ) -> Response {
     let runtime_config = request_runtime_config(&state);
     let inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(
-        runtime_config.inference_upstream_max_attempts,
+        runtime_config.attempt_limit_for(&endpoint),
     ));
     inference_attempt_budget.set_dispatch_route(&endpoint);
     inference_attempt_budget.set_dispatch_deadline_after(Duration::from_secs(

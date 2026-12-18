@@ -164,19 +164,22 @@ pub trait UsageObservability: Send + Sync {
     ) -> UsageFuture<'a, anyhow::Result<Option<UsageDashboardTopData>>>;
 }
 
+#[derive(Clone)]
+pub struct KeyUsageUpdate {
+    pub request_id: String,
+    pub created_micros: i64,
+    pub sequence: i64,
+    pub windows: Vec<(String, Option<u64>)>,
+    pub usage: KeyUsageDelta,
+}
+
 pub trait KeyUsageCounterStore: Send + Sync {
     fn hash_get_f64<'a>(
         &'a self,
         key: &'a str,
         field: &'a str,
     ) -> UsageFuture<'a, anyhow::Result<Option<f64>>>;
-    fn hash_incr_by_float<'a>(
-        &'a self,
-        key: &'a str,
-        marker: &'a str,
-        fields: &'a [(&'a str, f64)],
-        ttl_secs: Option<u64>,
-    ) -> UsageFuture<'a, anyhow::Result<()>>;
+    fn apply_key_usage(&self, update: KeyUsageUpdate) -> UsageFuture<'_, anyhow::Result<()>>;
     fn hash_init_if_absent<'a>(
         &'a self,
         key: &'a str,

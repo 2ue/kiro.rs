@@ -8,7 +8,7 @@ use std::time::{Duration as StdDuration, Instant};
 use chrono::{
     DateTime, Datelike, Duration as ChronoDuration, FixedOffset, NaiveDate, TimeZone, Timelike, Utc,
 };
-use parking_lot::{Mutex, RwLock};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::runtime::{Runtime, RuntimeFlavor};
@@ -48,8 +48,8 @@ const DEFAULT_PAGE_QUERY_LIMIT: usize = 20;
 const MAX_QUERY_LIMIT: usize = 1000;
 const USAGE_WRITER_QUEUE_CAPACITY: usize = 4096;
 const USAGE_WRITER_MAX_ATTEMPTS: u32 = 3;
-const USAGE_WRITER_BATCH_MAX: usize = 64;
-const USAGE_WRITER_BATCH_COALESCE_DELAY: StdDuration = StdDuration::from_millis(25);
+const USAGE_WRITER_BATCH_MAX: usize = 512;
+const USAGE_WRITER_BATCH_COALESCE_DELAY: StdDuration = StdDuration::from_millis(10);
 const USAGE_WRITER_POSTGRES_TIMEOUT_SECS: u64 = 5;
 const USAGE_REDIS_WRITER_QUEUE_CAPACITY: usize = 4096;
 const USAGE_REDIS_WRITER_BATCH_MAX: usize = 64;
@@ -297,6 +297,8 @@ mod tests {
         created_at: String,
     ) -> UsageRecord {
         UsageRecord {
+            route_id: None,
+            config_generation: None,
             platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
@@ -597,7 +599,147 @@ mod tests {
         Arc<Semaphore>,
     );
 
-    fn recorder_with_test_writer(capacity: usize, pause_first: bool) -> TestWriterFixture {
+    struct ImmediateUsagePersistence {
+        persisted: Arc<Mutex<Vec<String>>>,
+        pause: Option<(Arc<Notify>, Arc<Semaphore>)>,
+    }
+
+    impl UsagePersistence for ImmediateUsagePersistence {
+        fn record_batch<'a>(
+            &'a self,
+            records: Vec<UsageRecord>,
+        ) -> ports::UsageFuture<'a, anyhow::Result<()>> {
+            Box::pin(async move {
+                if let Some((started, gate)) = &self.pause {
+                    started.notify_one();
+                    let _permit = gate.acquire().await.expect("persistence gate open");
+                }
+                self.persisted
+                    .lock()
+                    .extend(records.into_iter().map(|record| record.id));
+                Ok(())
+            })
+        }
+
+        fn soft_delete_cleanup_watermark<'a>(
+            &'a self,
+        ) -> ports::UsageFuture<'a, anyhow::Result<Option<DateTime<Utc>>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn query<'a>(
+            &'a self,
+            _query: UsageRecordQuery,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageRecordsResult>> {
+            Box::pin(async { anyhow::bail!("unused test query") })
+        }
+
+        fn query_page<'a>(
+            &'a self,
+            _query: UsageRecordQuery,
+            _page: usize,
+            _limit: usize,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageRecordsPageResult>> {
+            Box::pin(async { anyhow::bail!("unused test page query") })
+        }
+
+        fn summary<'a>(
+            &'a self,
+            _high_cache_threshold: i32,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageSummary>> {
+            Box::pin(async { anyhow::bail!("unused test summary query") })
+        }
+
+        fn dashboard<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+            _high_cache_threshold: i32,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageDashboardResponse>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_windows_only<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+            _high_cache_threshold: i32,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardWindowsData>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_series_only<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardSeriesData>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_top_only<'a>(
+            &'a self,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardTopData>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_top_for_window<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+            _window_key: &'a str,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardTopData>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_breakdown_only<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+            _window_key: &'a str,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardBreakdownData>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_account_billing_only<'a>(
+            &'a self,
+            _timezone: Option<&'a str>,
+            _window_key: &'a str,
+        ) -> ports::UsageFuture<'a, anyhow::Result<ports::UsageDashboardAccountBillingData>>
+        {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn dashboard_overview<'a>(
+            &'a self,
+            _spec: &'a UsageOverviewSpec,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageOverviewResponse>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn account_latency<'a>(
+            &'a self,
+            _spec: &'a UsageOverviewSpec,
+            _account_id: Option<u64>,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageAccountLatencyResponse>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn route_latency<'a>(
+            &'a self,
+            _spec: &'a UsageOverviewSpec,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageRouteLatencyResponse>> {
+            Box::pin(async { anyhow::bail!("unused test dashboard query") })
+        }
+
+        fn account_usage_risk<'a>(
+            &'a self,
+            _query: UsageAccountRiskQuery,
+            _cost_config: UsageAccountRiskCostConfig,
+        ) -> ports::UsageFuture<'a, anyhow::Result<UsageAccountRiskResponse>> {
+            Box::pin(async { anyhow::bail!("unused test risk query") })
+        }
+    }
+
+    fn recorder_with_test_writer(
+        capacity: usize,
+        pause_first: bool,
+        independent_worker: bool,
+    ) -> TestWriterFixture {
         let progress = Arc::new(UsageWriterProgress::default());
         let worker_progress = progress.clone();
         let persisted = Arc::new(Mutex::new(Vec::new()));
@@ -607,7 +749,7 @@ mod tests {
         let gate = Arc::new(Semaphore::new(0));
         let worker_gate = gate.clone();
         let (sender, mut receiver) = mpsc::channel::<UsageRecord>(capacity.max(1));
-        let task = tokio::spawn(async move {
+        let worker = async move {
             let mut first = true;
             while let Some(record) = receiver.recv().await {
                 if first && pause_first {
@@ -618,19 +760,26 @@ mod tests {
                 worker_persisted.lock().push(record.id);
                 worker_progress.mark_finished(1);
             }
-        });
+        };
+        let task = if independent_worker {
+            usage_fallback_runtime().spawn(worker)
+        } else {
+            tokio::spawn(worker)
+        };
         let recorder = Arc::new(UsageRecorder {
             records: Mutex::new(RecentUsageRecords::with_capacity(16)),
             limit: AtomicUsize::new(16),
             observer: ignore_usage_record,
             postgres_store: None,
             redis_store: None,
-            writer: Some(Arc::new(UsageWriterControl::new(sender, task, progress))),
+            writer: Some(Arc::new(UsageWriterControl::new(
+                sender, task, progress, None,
+            ))),
             redis_writer: None,
             dashboard_query_gate: Arc::new(Semaphore::new(USAGE_DASHBOARD_MAX_CONCURRENT_QUERIES)),
             postgres_summary_cache: Mutex::new(None),
             postgres_dashboard_cache: Mutex::new(None),
-            lifecycle: Arc::new(RwLock::new(())),
+            lifecycle: Arc::new(tokio::sync::RwLock::new(())),
             accepting: Arc::new(AtomicBool::new(true)),
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
@@ -648,6 +797,23 @@ mod tests {
             key_limits: OnceLock::new(),
         });
         (recorder, persisted, started, gate)
+    }
+
+    async fn wait_for_backpressure(recorder: &UsageRecorder, expected: u64) {
+        tokio::time::timeout(StdDuration::from_secs(2), async {
+            while recorder
+                .writer
+                .as_ref()
+                .unwrap()
+                .waiting_admissions
+                .load(Ordering::Acquire)
+                < expected
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("admission should register its FIFO waiter");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -774,7 +940,7 @@ mod tests {
                 )),
                 postgres_summary_cache: Mutex::new(None),
                 postgres_dashboard_cache: Mutex::new(None),
-                lifecycle: Arc::new(RwLock::new(())),
+                lifecycle: Arc::new(tokio::sync::RwLock::new(())),
                 accepting: Arc::new(AtomicBool::new(true)),
                 shutdown: Arc::new(UsageShutdownState::default()),
                 rejected_after_shutdown: AtomicU64::new(0),
@@ -920,8 +1086,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn writer_drops_when_full_and_shutdown_drains_accepted_records() {
-        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true);
+    async fn unbound_test_writer_reports_full_queue_and_shutdown_drains_accepted_records() {
+        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true, false);
         assert_eq!(
             recorder.record(record("queued-1", 0, UsageSource::None)),
             UsageRecordOutcome::Accepted
@@ -968,8 +1134,145 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn saturated_postgres_writer_backpressures_critical_records_without_dropping_them() {
+        let (mut recorder, queued, started, gate) = recorder_with_test_writer(1, true, false);
+        let overflow_persisted = Arc::new(Mutex::new(Vec::new()));
+        Arc::get_mut(&mut recorder).unwrap().postgres_store =
+            Some(Arc::new(ImmediateUsagePersistence {
+                persisted: overflow_persisted.clone(),
+                pause: None,
+            }));
+        let recorder = Arc::new(recorder);
+
+        recorder.record(record("busy", 0, UsageSource::None));
+        started.notified().await;
+        recorder.record(record("queued", 0, UsageSource::None));
+
+        let mut billable = record("billable", 1, UsageSource::RequestEstimate);
+        billable.estimated_cost_usd = 0.25;
+        billable.original_cost_usd = 0.25;
+        let pending_recorder = recorder.clone();
+        let pending_async =
+            tokio::spawn(async move { pending_recorder.record_async(billable).await });
+        wait_for_backpressure(&recorder, 1).await;
+
+        let mut sync_billable = record("sync-billable", 1, UsageSource::RequestEstimate);
+        sync_billable.estimated_cost_usd = 0.5;
+        sync_billable.original_cost_usd = 0.5;
+        let pending_recorder = recorder.clone();
+        let pending_sync = tokio::spawn(async move { pending_recorder.record(sync_billable) });
+        wait_for_backpressure(&recorder, 2).await;
+
+        assert!(
+            !pending_async.is_finished() && !pending_sync.is_finished(),
+            "billable record should wait for the FIFO writer queue"
+        );
+        assert!(overflow_persisted.lock().is_empty());
+        let saturated_stats = recorder.writer_stats();
+        assert_eq!(saturated_stats.writer_accepted, 2);
+        assert_eq!(saturated_stats.writer_finished, 0);
+        assert_eq!(saturated_stats.backpressured_persist_records, 2);
+        assert_eq!(saturated_stats.dropped_persist_records, 0);
+
+        gate.add_permits(1);
+        assert_eq!(pending_async.await.unwrap(), UsageRecordOutcome::Accepted);
+        assert_eq!(pending_sync.await.unwrap(), UsageRecordOutcome::Accepted);
+        let shutdown = recorder.shutdown(StdDuration::from_secs(1)).await;
+        assert!(shutdown.drained);
+        assert_eq!(
+            queued.lock().as_slice(),
+            &["busy", "queued", "billable", "sync-billable"]
+        );
+        assert!(overflow_persisted.lock().is_empty());
+        assert_eq!(shutdown.stats.writer_accepted, 4);
+        assert_eq!(shutdown.stats.writer_finished, 4);
+        assert_eq!(shutdown.stats.dropped_persist_records, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_async_backpressure_keeps_persistence_admission_alive() {
+        let (mut recorder, queued, started, gate) = recorder_with_test_writer(1, true, false);
+        Arc::get_mut(&mut recorder).unwrap().postgres_store =
+            Some(Arc::new(ImmediateUsagePersistence {
+                persisted: Arc::new(Mutex::new(Vec::new())),
+                pause: None,
+            }));
+        let recorder = Arc::new(recorder);
+
+        recorder.record(record("busy", 0, UsageSource::None));
+        started.notified().await;
+        recorder.record(record("queued", 0, UsageSource::None));
+
+        let pending_recorder = recorder.clone();
+        let pending = tokio::spawn(async move {
+            pending_recorder
+                .record_async(record("cancelled-caller", 1, UsageSource::RequestEstimate))
+                .await
+        });
+        wait_for_backpressure(&recorder, 1).await;
+        assert_eq!(recorder.writer_stats().writer_accepted, 2);
+
+        pending.abort();
+        let _ = pending.await;
+        gate.add_permits(1);
+
+        let shutdown = tokio::time::timeout(
+            StdDuration::from_secs(1),
+            recorder.shutdown(StdDuration::from_secs(1)),
+        )
+        .await
+        .expect("shutdown should wait for detached queue admission");
+        assert!(shutdown.drained);
+        assert_eq!(
+            queued.lock().as_slice(),
+            &["busy", "queued", "cancelled-caller"]
+        );
+        assert_eq!(shutdown.stats.writer_accepted, 3);
+        assert_eq!(shutdown.stats.writer_finished, 3);
+        assert_eq!(shutdown.stats.dropped_persist_records, 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn current_thread_sync_backpressure_preserves_postgres_fifo_order() {
+        let (mut recorder, persisted, started, gate) = recorder_with_test_writer(1, true, true);
+        Arc::get_mut(&mut recorder).unwrap().postgres_store =
+            Some(Arc::new(ImmediateUsagePersistence {
+                persisted: Arc::new(Mutex::new(Vec::new())),
+                pause: None,
+            }));
+        recorder.record(record("busy", 0, UsageSource::None));
+        started.notified().await;
+        recorder.record(record("queued", 0, UsageSource::None));
+
+        let release_gate = gate.clone();
+        let release_thread = std::thread::spawn(move || {
+            std::thread::sleep(StdDuration::from_millis(20));
+            release_gate.add_permits(1);
+        });
+        let mut billable = record("sync-backpressured", 1, UsageSource::RequestEstimate);
+        billable.estimated_cost_usd = 0.5;
+        billable.original_cost_usd = 0.5;
+
+        assert_eq!(recorder.record(billable), UsageRecordOutcome::Accepted);
+        release_thread
+            .join()
+            .expect("writer release thread should finish");
+
+        let shutdown = recorder.shutdown(StdDuration::from_secs(1)).await;
+        assert!(shutdown.drained);
+        assert_eq!(
+            persisted.lock().as_slice(),
+            &["busy", "queued", "sync-backpressured"]
+        );
+        assert_eq!(shutdown.stats.writer_accepted, 3);
+        assert_eq!(shutdown.stats.writer_finished, 3);
+        assert_eq!(shutdown.stats.backpressured_persist_records, 1);
+        assert_eq!(shutdown.stats.dropped_persist_records, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn drain_reports_timeout_without_closing_then_shutdown_finishes() {
-        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true);
+        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true, false);
         recorder.record(record("slow", 0, UsageSource::None));
         started.notified().await;
 
@@ -990,8 +1293,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn saturated_writer_drops_without_synchronous_fallback() {
-        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true);
+    async fn unbound_test_writer_reports_full_queue_without_persistence_store() {
+        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true, false);
         recorder.record(record("busy", 0, UsageSource::None));
         started.notified().await;
         recorder.record(record("queued", 0, UsageSource::None));
@@ -1017,7 +1320,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelled_shutdown_owner_does_not_strand_usage_recorder() {
-        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true);
+        let (recorder, persisted, started, gate) = recorder_with_test_writer(1, true, false);
         recorder.record(record("slow", 0, UsageSource::None));
         started.notified().await;
 
@@ -1046,7 +1349,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shutdown_timeout_aborts_writer_and_publishes_final_report() {
-        let (recorder, persisted, started, _gate) = recorder_with_test_writer(1, true);
+        let (recorder, persisted, started, _gate) = recorder_with_test_writer(1, true, false);
         recorder.record(record("stuck", 0, UsageSource::None));
         started.notified().await;
 
@@ -1058,6 +1361,152 @@ mod tests {
         assert!(!repeated.drained);
         assert_eq!(repeated.postgres_abandoned, 1);
         assert!(persisted.lock().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_deadline_counts_queued_and_waiting_records_once() {
+        let (mut recorder, persisted, started, _gate) = recorder_with_test_writer(1, true, true);
+        Arc::get_mut(&mut recorder).unwrap().postgres_store =
+            Some(Arc::new(ImmediateUsagePersistence {
+                persisted: Arc::new(Mutex::new(Vec::new())),
+                pause: None,
+            }));
+        recorder.record(record("busy", 0, UsageSource::None));
+        started.notified().await;
+        recorder.record(record("queued", 0, UsageSource::None));
+        let mut callers = Vec::new();
+        for index in 0..4 {
+            let recorder = recorder.clone();
+            callers.push(tokio::spawn(async move {
+                recorder
+                    .record_async(record(
+                        &format!("pending-{index}"),
+                        1,
+                        UsageSource::RequestEstimate,
+                    ))
+                    .await
+            }));
+        }
+        wait_for_backpressure(&recorder, 4).await;
+        recorder.shutdown(StdDuration::from_millis(20)).await;
+        for caller in callers {
+            assert_eq!(
+                tokio::time::timeout(StdDuration::from_secs(1), caller)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                UsageRecordOutcome::Accepted
+            );
+        }
+        let report = recorder.shutdown(StdDuration::from_secs(1)).await;
+        assert!(report.timed_out);
+        assert!(!report.drained);
+        assert_eq!(report.postgres_abandoned, 6);
+        assert_eq!(report.stats.pending_persist_records, 0);
+        assert_eq!(report.stats.abandoned_persist_records, 4);
+        assert!(persisted.lock().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_deadline_publishes_even_if_lifecycle_lock_stays_held() {
+        let recorder = UsageRecorder::new(4);
+        let _held = recorder.lifecycle.clone().read_owned().await;
+        recorder.shutdown(StdDuration::from_millis(20)).await;
+        tokio::time::timeout(StdDuration::from_secs(1), recorder.wait_for_shutdown())
+            .await
+            .unwrap();
+        let report = recorder.shutdown(StdDuration::from_secs(1)).await;
+        assert!(report.timed_out);
+        assert!(!report.drained);
+        assert_eq!(
+            recorder.record(record("late", 0, UsageSource::None)),
+            UsageRecordOutcome::RejectedShuttingDown
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_cancels_unqueued_fallback_without_later_writes() {
+        for closed_writer in [false, true] {
+            let (mut recorder, _, _, _) = recorder_with_test_writer(1, false, true);
+            let persisted = Arc::new(Mutex::new(Vec::new()));
+            let started = Arc::new(Notify::new());
+            let gate = Arc::new(Semaphore::new(0));
+            let inner = Arc::get_mut(&mut recorder).unwrap();
+            inner.postgres_store = Some(Arc::new(ImmediateUsagePersistence {
+                persisted: persisted.clone(),
+                pause: Some((started.clone(), gate.clone())),
+            }));
+            inner.writer.as_ref().unwrap().close();
+            if !closed_writer {
+                let writer = inner.writer.take().unwrap();
+                writer.take_task().unwrap().await.unwrap();
+            }
+            let caller_recorder = recorder.clone();
+            let caller = tokio::spawn(async move {
+                caller_recorder
+                    .record_async(record("fallback", 1, UsageSource::RequestEstimate))
+                    .await
+            });
+            tokio::time::timeout(StdDuration::from_secs(1), started.notified())
+                .await
+                .unwrap();
+            recorder.shutdown(StdDuration::from_millis(20)).await;
+            assert_eq!(caller.await.unwrap(), UsageRecordOutcome::Accepted);
+            let report = recorder.shutdown(StdDuration::from_secs(1)).await;
+            assert!(report.timed_out);
+            assert_eq!(report.postgres_abandoned, 1);
+            assert_eq!(report.stats.abandoned_persist_records, 1);
+            assert_eq!(report.stats.pending_persist_records, 0);
+            gate.add_permits(1);
+            assert!(persisted.lock().is_empty());
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn current_thread_sync_record_does_not_block_detached_async_admission() {
+        let (mut recorder, persisted, started, gate) = recorder_with_test_writer(1, true, true);
+        Arc::get_mut(&mut recorder).unwrap().postgres_store =
+            Some(Arc::new(ImmediateUsagePersistence {
+                persisted: Arc::new(Mutex::new(Vec::new())),
+                pause: None,
+            }));
+        recorder.record(record("busy", 0, UsageSource::None));
+        started.notified().await;
+        recorder.record(record("queued", 0, UsageSource::None));
+        let caller_recorder = recorder.clone();
+        let caller = tokio::spawn(async move {
+            caller_recorder
+                .record_async(record("async", 1, UsageSource::RequestEstimate))
+                .await
+        });
+        wait_for_backpressure(&recorder, 1).await;
+        let release_recorder = recorder.clone();
+        let release = std::thread::spawn(move || {
+            let deadline = Instant::now() + StdDuration::from_secs(2);
+            while release_recorder
+                .writer
+                .as_ref()
+                .unwrap()
+                .waiting_admissions
+                .load(Ordering::Acquire)
+                < 2
+            {
+                assert!(Instant::now() < deadline, "sync admission should register");
+                std::thread::yield_now();
+            }
+            gate.add_permits(1);
+        });
+        assert_eq!(
+            recorder.record(record("sync", 1, UsageSource::RequestEstimate)),
+            UsageRecordOutcome::Accepted
+        );
+        release.join().unwrap();
+        assert_eq!(caller.await.unwrap(), UsageRecordOutcome::Accepted);
+        assert!(recorder.shutdown(StdDuration::from_secs(1)).await.drained);
+        assert_eq!(
+            persisted.lock().as_slice(),
+            &["busy", "queued", "async", "sync"]
+        );
     }
 
     #[tokio::test]
@@ -1489,10 +1938,21 @@ mod tests {
         let mut rejection = record(id, 0, UsageSource::RequestEstimate);
         rejection.credential_id = None;
         rejection.status = UsageRecordStatus::Error;
-        rejection.error_detail = Some(
-            "api_error: 账号调度等待队列已满（max_queued_requests=200, queued=200, retry_after_secs=5）"
-                .to_string(),
-        );
+        rejection.total_input_tokens = 100;
+        rejection.compat_input_tokens = 0;
+        rejection.billable_input_tokens = 0;
+        rejection.output_tokens = 0;
+        rejection.cache_read_input_tokens = 0;
+        rejection.cache_creation_input_tokens = 0;
+        rejection.cache_creation_5m_input_tokens = 0;
+        rejection.cache_creation_1h_input_tokens = 0;
+        rejection.pricing_available = false;
+        rejection.pricing_model = None;
+        rejection.estimated_cost_usd = 0.0;
+        rejection.original_cost_usd = 0.0;
+        rejection.error_type = Some("account_queue_full".to_string());
+        rejection.error_detail =
+            Some("account_queue_full: Request dispatch queue is full".to_string());
         rejection
     }
 
@@ -1542,7 +2002,7 @@ mod tests {
     /// gateway retries. Past half full only one a second is kept; successes are never dropped.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rejections_are_sampled_once_the_persist_queue_is_half_full() {
-        let (recorder, persisted, started, gate) = recorder_with_test_writer(8, true);
+        let (recorder, persisted, started, gate) = recorder_with_test_writer(8, true, false);
         // Hold the writer on its first record so the queue fills up.
         recorder.record(record("first", 0, UsageSource::RequestEstimate));
         started.notified().await;
@@ -1586,8 +2046,29 @@ mod tests {
         billed.credential_id = Some(3);
         assert!(!is_local_scheduler_rejection_record(&billed));
         let mut upstream = queue_full_rejection("upstream");
+        upstream.error_type = Some("api_error".to_string());
         upstream.error_detail = Some("api_error: upstream_failure class=server_error".to_string());
         assert!(!is_local_scheduler_rejection_record(&upstream));
+        let mut attempted = queue_full_rejection("attempted");
+        attempted.external_attempts.push(AccountAttempt {
+            attempt: 1,
+            pool_id: 7,
+            pool_name: "mock".to_string(),
+            outbound_model: None,
+            status: Some(500),
+            action: "retry_next".to_string(),
+            duration_ms: 1,
+            error_type: Some("server_error".to_string()),
+            error_message: Some("upstream failed".to_string()),
+            raw_upstream_error: None,
+        });
+        assert!(!is_local_scheduler_rejection_record(&attempted));
+        let mut priced = queue_full_rejection("priced");
+        priced.original_cost_usd = 0.01;
+        assert!(!is_local_scheduler_rejection_record(&priced));
+        let mut unsupported_source = queue_full_rejection("unsupported-source");
+        unsupported_source.usage_source = UsageSource::ContextEstimate;
+        assert!(!is_local_scheduler_rejection_record(&unsupported_source));
         let mut success = queue_full_rejection("success");
         success.status = UsageRecordStatus::Success;
         assert!(!is_local_scheduler_rejection_record(&success));

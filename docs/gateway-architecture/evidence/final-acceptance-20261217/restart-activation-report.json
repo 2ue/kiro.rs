@@ -1,0 +1,10 @@
+{
+  "previousBinarySha256": "dbc7868d2692a1de75794d7a0953e3d2f2ef97a1546211c0a1bf055783c397e4",
+  "candidateBinarySha256": "e66f2bc54ab0ed3934c19c01d426ac3759fd1dd86bdf5bfe66b0b768d6f7f408",
+  "oldPid": 401974,
+  "restartRunnerExit": 0,
+  "finalBinarySha256": "e66f2bc54ab0ed3934c19c01d426ac3759fd1dd86bdf5bfe66b0b768d6f7f408",
+  "fallbackRecovery": false,
+  "newPid": 989583,
+  "verdict": "PASS"
+}

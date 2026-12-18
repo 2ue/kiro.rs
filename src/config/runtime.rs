@@ -17,9 +17,33 @@ use super::Config;
 pub trait RuntimeConfigPersistence: Send + Sync + 'static {
     /// 读取已保存的运行配置；没有保存过时返回 `None`。
     fn load(&self) -> BoxFuture<'_, anyhow::Result<Option<Config>>>;
+    fn load_if_changed(
+        &self,
+        _revision: Option<i64>,
+    ) -> BoxFuture<'_, anyhow::Result<Option<Config>>> {
+        self.load()
+    }
     /// 保存运行配置，返回保存后的版本号。
     fn save(&self, config: Config) -> BoxFuture<'_, anyhow::Result<i64>>;
+    fn save_routes(
+        &self,
+        _previous: Arc<Config>,
+        next: Config,
+    ) -> BoxFuture<'_, anyhow::Result<i64>> {
+        self.save(next)
+    }
 }
+
+#[derive(Debug)]
+pub(crate) struct ConfigConflict;
+
+impl std::fmt::Display for ConfigConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("配置已更新，请重新加载后再保存")
+    }
+}
+
+impl std::error::Error for ConfigConflict {}
 
 type Listener = Arc<dyn Fn(&Config, &Config, RuntimeConfigChangeReason) + Send + Sync>;
 type Validator = Box<dyn Fn(&Config) -> anyhow::Result<()> + Send + Sync>;
@@ -92,26 +116,55 @@ impl RuntimeConfigStore {
     }
 
     pub fn update(&self, mutate: impl FnOnce(&mut Config)) -> anyhow::Result<Option<i64>> {
-        run_config_mutation(|| self.update_inner(mutate))
+        run_config_mutation(|| self.update_inner(None, mutate))
     }
 
-    fn update_inner(&self, mutate: impl FnOnce(&mut Config)) -> anyhow::Result<Option<i64>> {
+    pub(crate) fn update_routes(
+        &self,
+        base: &Arc<Config>,
+        routes: super::RoutesConfig,
+    ) -> anyhow::Result<Option<i64>> {
+        run_config_mutation(|| self.update_inner(Some(base), |config| config.routes = routes))
+    }
+
+    fn update_inner(
+        &self,
+        route_base: Option<&Arc<Config>>,
+        mutate: impl FnOnce(&mut Config),
+    ) -> anyhow::Result<Option<i64>> {
         let _mutation = self.mutation.lock();
         let previous = self.snapshot();
+        if route_base.is_some_and(|base| !Arc::ptr_eq(base, &previous)) {
+            return Err(ConfigConflict.into());
+        }
         let mut updated = previous.as_ref().clone();
         mutate(&mut updated);
         updated.set_config_path_for_runtime(None);
         self.validate(&updated)?;
         let version = if let Some(store) = &self.postgres {
             let store = store.clone();
+            updated.storage_revision = previous.storage_revision;
             let to_save = updated.clone();
+            let base = route_base.cloned();
             Some(block_on_runtime_pgsql(
                 "持久化运行时配置到 PgSQL",
-                async move { store.save(to_save).await },
+                async move {
+                    match base {
+                        Some(previous) => store.save_routes(previous, to_save).await,
+                        None => store.save(to_save).await,
+                    }
+                },
             )?)
         } else {
             None
         };
+        updated.storage_revision = version;
+        if route_base.is_some()
+            && previous.routes == updated.routes
+            && previous.storage_revision == version
+        {
+            return Ok(version);
+        }
         self.install(previous, updated, RuntimeConfigChangeReason::Updated);
         Ok(version)
     }
@@ -125,15 +178,16 @@ impl RuntimeConfigStore {
             return Ok(false);
         };
         let _mutation = self.mutation.lock();
+        let previous = self.snapshot();
+        let revision = previous.storage_revision;
         let Some(mut config) = block_on_runtime_pgsql("从 PgSQL 重新加载运行时配置", async move {
-            store.load().await
+            store.load_if_changed(revision).await
         })?
         else {
             return Ok(false);
         };
         config.set_config_path_for_runtime(None);
         self.validate(&config)?;
-        let previous = self.snapshot();
         self.install(previous, config, RuntimeConfigChangeReason::Reloaded);
         Ok(true)
     }
@@ -165,7 +219,7 @@ impl RuntimeConfigStore {
         reason: RuntimeConfigChangeReason,
     ) {
         config.routes = config.routes.clone().assign_route_ids();
-        config.compiled_routes = Some(Arc::new(config.routes.compile_with_config(&config)));
+        config.compiled_routes = Some(Arc::new(config.routes.compile_changes(&config, &previous)));
         let current = Arc::new(config);
         {
             let mut config = self.config.write();
@@ -235,7 +289,13 @@ fn block_on_runtime_pgsql<T: Send>(
             "同步存储操作耗时较长"
         );
     }
-    result.map_err(|err| anyhow::anyhow!("{}失败: {}", operation, err))
+    result.map_err(|err| {
+        if err.is::<ConfigConflict>() {
+            err
+        } else {
+            anyhow::anyhow!("{}失败: {}", operation, err)
+        }
+    })
 }
 
 #[cfg(test)]

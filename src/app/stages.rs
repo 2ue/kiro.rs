@@ -687,6 +687,8 @@ pub(super) async fn serve(
         timed_out = usage_report.timed_out,
         postgres_abandoned = usage_report.postgres_abandoned,
         redis_abandoned = usage_report.redis_abandoned,
+        pending_persist_records = usage_report.stats.pending_persist_records,
+        abandoned_persist_records = usage_report.stats.abandoned_persist_records,
         postgres_accepted = usage_report.stats.writer_accepted,
         postgres_finished = usage_report.stats.writer_finished,
         redis_accepted = usage_report.stats.redis_writer_accepted,
@@ -700,7 +702,14 @@ pub(super) async fn serve(
         abandoned = storage_report.abandoned,
         accepted = storage_report.stats.accepted,
         finished = storage_report.stats.finished,
+        failed = storage_report.stats.failed,
+        task_timed_out = storage_report.stats.timed_out,
         rejected_full = storage_report.stats.rejected_full,
+        rejected_closed = storage_report.stats.rejected_closed,
+        critical_accepted = storage_report.stats.critical_accepted,
+        critical_finished = storage_report.stats.critical_finished,
+        critical_failed = storage_report.stats.critical_failed,
+        critical_timed_out = storage_report.stats.critical_timed_out,
         "后台存储任务执行器已停止"
     );
     tracing::info!(

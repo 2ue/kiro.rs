@@ -95,6 +95,9 @@ pub struct RouteConfig {
     /// 一致；这个字段只是把结果带在路由上。Claude 路由不写出它。
     #[serde(default, skip_serializing_if = "is_default_platform")]
     pub platform: Platform,
+    /// A nonzero route limit can only narrow the global attempt budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_max_attempts: Option<u32>,
     #[serde(default)]
     pub cache_policy: CacheRoutePolicyPatch,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl RouteConfig {
             platform: platform_for_route_prefix(&prefix).unwrap_or_default(),
             prefix,
             enabled: true,
+            retry_max_attempts: None,
             cache_policy: Default::default(),
             reported_usage: None,
             features: Default::default(),
@@ -239,11 +243,11 @@ fn prefix_matches(prefix: &str, endpoint: &str) -> bool {
 impl RoutesConfig {
     /// 给没有 id 的路由分配 id：取现有最大 id 顺延，保证已有 id 不变。重复 id 视为无效。
     pub fn assign_route_ids(mut self) -> Self {
-        let mut next = self.routes.iter().map(|route| route.id).max().unwrap_or(0) + 1;
+        let mut next = self.routes.iter().map(|route| route.id).max().unwrap_or(0);
         for route in &mut self.routes {
             if route.id == 0 {
+                next = next.saturating_add(1);
                 route.id = next;
-                next += 1;
             }
         }
         self
@@ -289,6 +293,14 @@ impl RoutesConfig {
             let prefix = validate_route_prefix(&route.prefix)?;
             if !seen.insert(prefix.clone()) {
                 return Err(format!("重复路由前缀: {prefix}"));
+            }
+            if route.id > i64::MAX as u64 {
+                return Err(format!("路由 {prefix} 的 id 超出数据库范围"));
+            }
+            if route.retry_max_attempts.is_some_and(|limit|
+                !(1..=crate::common::inference_attempt_budget::MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS).contains(&limit)
+            ) {
+                return Err(format!("路由 {prefix} 的 retryMaxAttempts 必须在 1 到 10 之间"));
             }
             if route.id != 0 && !seen_ids.insert(route.id) {
                 return Err(format!("重复路由 id: {}", route.id));
@@ -389,6 +401,41 @@ impl RoutesConfig {
         cache: &CachePolicyConfig,
         reported: &ReportedUsageConfig,
     ) -> CompiledRoutes {
+        self.compile_reusing(config, base, cache, reported, None)
+    }
+
+    pub(super) fn compile_changes(&self, config: &Config, previous: &Config) -> CompiledRoutes {
+        let base = config.legacy_cache_route_policy_default();
+        let reuse = previous.compiled_routes.as_deref().filter(|_| {
+            base == previous.legacy_cache_route_policy_default()
+                && previous.cache_policy == config.cache_policy
+                && previous.reported_usage == config.reported_usage
+                && previous.route_features == config.route_features
+                && previous.compat_profile == config.compat_profile
+                && previous.prompt_injection == config.prompt_injection
+        });
+        self.compile_reusing(
+            config,
+            base,
+            &config.cache_policy,
+            &config.reported_usage,
+            reuse,
+        )
+    }
+
+    fn compile_reusing(
+        &self,
+        config: &Config,
+        base: CacheRoutePolicy,
+        cache: &CachePolicyConfig,
+        reported: &ReportedUsageConfig,
+        reuse: Option<&CompiledRoutes>,
+    ) -> CompiledRoutes {
+        let previous: BTreeMap<_, _> = reuse
+            .into_iter()
+            .flat_map(|c| &c.routes)
+            .map(|r| (r.config.id, r))
+            .collect();
         let mut routes = self
             .clone()
             .with_builtin_path_defaults()
@@ -396,6 +443,11 @@ impl RoutesConfig {
             .into_iter()
             .map(|mut route| {
                 route.prefix = normalize_route_prefix(&route.prefix);
+                if let Some(&compiled) = previous.get(&route.id)
+                    && compiled.config == route
+                {
+                    return compiled.clone();
+                }
                 let cache_policy =
                     resolve_cache_policy_for_route(base.clone(), reported, cache, &route);
                 let features = route.features.apply(config.route_features.defaults);
@@ -414,7 +466,10 @@ impl RoutesConfig {
             })
             .collect::<Vec<_>>();
         routes.sort_by_key(|route| std::cmp::Reverse(route.config.prefix.len()));
-        CompiledRoutes { routes }
+        CompiledRoutes {
+            routes,
+            generation: config.storage_revision.and_then(|v| v.try_into().ok()),
+        }
     }
     #[cfg(test)]
     pub fn route_mut(&mut self, prefix: &str) -> &mut RouteConfig {
@@ -465,6 +520,7 @@ impl CompiledRoute {
 
 #[derive(Clone, Debug, Default)]
 pub struct CompiledRoutes {
+    pub(crate) generation: Option<u64>,
     pub routes: Vec<CompiledRoute>,
 }
 impl CompiledRoutes {
@@ -942,6 +998,19 @@ mod tests {
                 "{duplicate}"
             );
         }
+    }
+
+    #[test]
+    fn route_ids_and_retry_limits_reject_out_of_range_inputs() {
+        let mut routes = Config::default().routes;
+        for invalid in [0, 11, u32::MAX] {
+            routes.routes[0].retry_max_attempts = Some(invalid);
+            assert!(routes.validate().unwrap_err().contains("retryMaxAttempts"));
+        }
+        routes.routes[0].retry_max_attempts = Some(1);
+        routes.routes[0].id = u64::MAX;
+        routes.routes[1].id = 0;
+        assert!(routes.assign_route_ids().validate().is_err());
     }
 
     #[test]

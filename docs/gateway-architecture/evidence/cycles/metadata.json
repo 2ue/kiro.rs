@@ -1,0 +1,16 @@
+{
+  "base": "3ec5801f0ce06ec0119a6e2db30a717da1d593f3",
+  "probe_sha256": "8eab3f007b75541b4e12a194b717adceb5d24d50e84e18da79e1f07501ab54aa",
+  "runner_sha256": "e4b85dec4a768abdd1fabfc55c4e820b3a7b30a0fa64023b8dbd96055134edc4",
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "rounds": 1,
+  "before": {
+    "module_sha256": "697e4340d75465fb5dc4876ad115be7863895e269f2dd053a7865edc2cab2c2e",
+    "exe_sha256": "b31d7a4803025797ab94a1bd0d6a13d0352f4639aa6d3967d863aa3ae2ac6b21"
+  },
+  "after": {
+    "module_sha256": "2df8e0b5896d3020df8607ca566b6d7d916c3b3254071e893f4de2089eb4ef0d",
+    "exe_sha256": "d46ddbe7b0883c566d939587df8e4af1908f449ec9187ff00b535f5ef45e43cb"
+  },
+  "postgres": "postgres (PostgreSQL) 16.16"
+}

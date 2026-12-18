@@ -1,5 +1,12 @@
 #[allow(unused_imports)]
 use super::*;
+use std::sync::LazyLock;
+
+#[path = "snapshots/cleanup.rs"]
+mod cleanup;
+#[path = "snapshots/mod.rs"]
+pub(super) mod snapshots;
+pub(crate) use snapshots::{decode_snapshot, encode_snapshot, platform_index};
 
 #[derive(Debug, Clone)]
 pub(super) struct RedisAccountIndexItem {
@@ -53,7 +60,7 @@ pub(super) const USAGE_SUMMARY_CACHE_READ_INDEX_KEY: &str = "usage:summary:cache
 pub(super) const USAGE_SUMMARY_TOP_CREDENTIALS_KEY: &str = "usage:summary:top:credentials";
 pub(super) const USAGE_SUMMARY_TOP_CONVERSATIONS_KEY: &str = "usage:summary:top:conversations";
 pub(super) const USAGE_REALTIME_BUCKET_TTL_SECS: usize = REALTIME_USAGE_WINDOW_SECS as usize * 3;
-pub(super) const USAGE_SUMMARY_SEEN_TTL_SECS: usize = 60 * 60;
+pub(super) const USAGE_SUMMARY_SEEN_TTL_SECS: usize = USAGE_RECORDS_TTL_SECS;
 pub(super) const USAGE_DASHBOARD_BUCKET_TTL_SECS: usize = 35 * 24 * 60 * 60;
 pub(super) const USAGE_DASHBOARD_TOP_MODELS_KEY: &str = "usage:dashboard:top:models";
 pub(super) const USAGE_DASHBOARD_TOP_CREDENTIALS_KEY: &str = "usage:dashboard:top:credentials";
@@ -74,24 +81,6 @@ pub(super) const USAGE_RECORDS_QUERY_SCAN_LIMIT: usize = 5_000;
 pub(super) const USAGE_CACHE_READ_INLINE_BUCKET_LIMIT: usize = 4_096;
 pub(super) const USAGE_CACHE_READ_INLINE_WARN_BUCKET_LIMIT: usize = 1_024;
 
-pub(super) const DELETE_MATCHING_USAGE_SNAPSHOT_SCRIPT: &str = r#"
-    if redis.call('GET', KEYS[1]) ~= ARGV[1] then
-        return 0
-    end
-    local removed = redis.call('UNLINK', KEYS[1])
-    redis.call('ZREM', KEYS[2], ARGV[2])
-    return removed
-"#;
-
-pub(super) const DELETE_MATCHING_USAGE_SNAPSHOT_DEL_SCRIPT: &str = r#"
-    if redis.call('GET', KEYS[1]) ~= ARGV[1] then
-        return 0
-    end
-    local removed = redis.call('DEL', KEYS[1])
-    redis.call('ZREM', KEYS[2], ARGV[2])
-    return removed
-"#;
-
 pub(super) const ADVANCE_USAGE_CLEANUP_WATERMARK_SCRIPT: &str = r#"
     local current = tonumber(redis.call('GET', KEYS[1]) or '0')
     local candidate = tonumber(ARGV[1]) or 0
@@ -108,154 +97,16 @@ pub(super) const READ_USAGE_TOTALS_IF_VALID_SCRIPT: &str = r#"
     return redis.call('HGETALL', KEYS[2])
 "#;
 
-pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
-    local function command_failed(result)
-        return type(result) == 'table' and result['err'] ~= nil
-    end
-    local function call_succeeded(command, args)
-        return not command_failed(redis.pcall(command, unpack(args)))
-    end
-    local function invalidate_and_fail(effective_cutoff)
-        redis.call('SET', KEYS[2], '1')
-        return {-1, effective_cutoff, 0}
-    end
+const MIGRATE_LEGACY_USAGE_SNAPSHOT_SCRIPT: &str = include_str!("lua/usage_snapshot_migrate.lua");
 
-    local record_micros = tonumber(ARGV[1]) or 0
-    local local_cutoff = tonumber(ARGV[2]) or 0
-    local seen_ttl = tonumber(ARGV[3]) or 1
-    local cache_read_bucket = ARGV[4]
-    local cache_read_bucket_limit = tonumber(ARGV[5]) or 0
-    local snapshot_ttl = tonumber(ARGV[6]) or 1
-    local snapshot_member = ARGV[7]
-    local snapshot_score = tonumber(ARGV[8]) or 0
-    local snapshot_cutoff_ms = tonumber(ARGV[9]) or 0
-    local snapshot_max_cached = tonumber(ARGV[10]) or 1
-    local snapshot_trim_batch = tonumber(ARGV[11]) or 1
-    local snapshot_item_key_prefix = ARGV[12]
-    local snapshot_encoded = ARGV[13]
+static MIGRATE_LEGACY_USAGE_SNAPSHOT: LazyLock<redis::Script> =
+    LazyLock::new(|| redis::Script::new(MIGRATE_LEGACY_USAGE_SNAPSHOT_SCRIPT));
 
-    local persisted_cutoff_result = redis.pcall('GET', KEYS[1])
-    if command_failed(persisted_cutoff_result) then
-        return invalidate_and_fail(local_cutoff)
-    end
-    local persisted_cutoff = tonumber(persisted_cutoff_result or '0') or 0
-    local platform_cutoff_result = redis.pcall('GET', KEYS[8])
-    if command_failed(platform_cutoff_result) then return invalidate_and_fail(local_cutoff) end
-    local persisted_platform_cutoff = tonumber(platform_cutoff_result or '0') or 0
-    local platform_cutoff = math.max(persisted_platform_cutoff, tonumber(ARGV[14]) or 0)
-    if platform_cutoff > persisted_platform_cutoff and not call_succeeded('SET', {KEYS[8], platform_cutoff}) then
-        return invalidate_and_fail(math.max(local_cutoff, persisted_cutoff, platform_cutoff))
-    end
-    local global_cutoff = math.max(persisted_cutoff, local_cutoff)
-    local effective_cutoff = math.max(global_cutoff, platform_cutoff)
-    if local_cutoff > persisted_cutoff then
-        if not call_succeeded('SET', {KEYS[1], local_cutoff}) then
-            return invalidate_and_fail(effective_cutoff)
-        end
-        effective_cutoff = math.max(local_cutoff, platform_cutoff)
-    end
-    if record_micros < effective_cutoff then
-        return {0, global_cutoff, platform_cutoff}
-    end
-    if redis.call('EXISTS', KEYS[2]) == 1 then
-        return {0, global_cutoff, platform_cutoff}
-    end
-    if redis.call('EXISTS', KEYS[3]) == 1 then
-        return {2, global_cutoff, platform_cutoff}
-    end
+pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str =
+    include_str!("lua/usage_guarded_write.lua");
 
-    if cache_read_bucket_limit > 0 then
-        for key_index = 4, 5 do
-            local key_type_result = redis.call('TYPE', KEYS[key_index])
-            local key_type = key_type_result
-            if type(key_type_result) == 'table' then
-                key_type = key_type_result['ok']
-            end
-            if key_type ~= 'none' and key_type ~= 'hash' then
-                return invalidate_and_fail(effective_cutoff)
-            end
-            if redis.call('HEXISTS', KEYS[key_index], cache_read_bucket) == 0
-                and redis.call('HLEN', KEYS[key_index]) >= cache_read_bucket_limit then
-                redis.call('SET', KEYS[2], '1')
-                return {0, global_cutoff, platform_cutoff}
-            end
-        end
-    end
-
-    if not call_succeeded('SETEX', {KEYS[6], snapshot_ttl, snapshot_encoded})
-        or not call_succeeded('ZADD', {KEYS[7], snapshot_score, snapshot_member})
-        or not call_succeeded('EXPIRE', {KEYS[7], snapshot_ttl}) then
-        return invalidate_and_fail(effective_cutoff)
-    end
-
-    local expired = redis.pcall(
-        'ZRANGEBYSCORE', KEYS[7], '-inf', snapshot_cutoff_ms,
-        'LIMIT', 0, snapshot_trim_batch
-    )
-    if command_failed(expired) then
-        return invalidate_and_fail(effective_cutoff)
-    end
-    for _, old_member in ipairs(expired) do
-        if not call_succeeded('DEL', {snapshot_item_key_prefix .. old_member})
-            or not call_succeeded('ZREM', {KEYS[7], old_member}) then
-            return invalidate_and_fail(effective_cutoff)
-        end
-    end
-
-    local cached_count = redis.pcall('ZCARD', KEYS[7])
-    if command_failed(cached_count) then
-        return invalidate_and_fail(effective_cutoff)
-    end
-    local overflow = (tonumber(cached_count) or 0) - snapshot_max_cached
-    if overflow > 0 then
-        local overflow_limit = math.min(overflow, snapshot_trim_batch)
-        local old_members = redis.pcall('ZRANGE', KEYS[7], 0, overflow_limit - 1)
-        if command_failed(old_members) then
-            return invalidate_and_fail(effective_cutoff)
-        end
-        for _, old_member in ipairs(old_members) do
-            if not call_succeeded('DEL', {snapshot_item_key_prefix .. old_member})
-                or not call_succeeded('ZREM', {KEYS[7], old_member}) then
-                return invalidate_and_fail(effective_cutoff)
-            end
-        end
-    end
-
-    local command_count = tonumber(ARGV[15]) or 0
-    local cursor = 16
-    for _ = 1, command_count do
-        local argc = tonumber(ARGV[cursor]) or 0
-        cursor = cursor + 1
-        local command = ARGV[cursor]
-        cursor = cursor + 1
-        local args = {}
-        for arg_index = 2, argc do
-            args[#args + 1] = ARGV[cursor]
-            cursor = cursor + 1
-        end
-        if command == '__USAGE_DURATION_MAX__' then
-            local current_result = redis.pcall('HGET', args[1], 'duration_ms_max')
-            if command_failed(current_result) then
-                return invalidate_and_fail(effective_cutoff)
-            end
-            local current = tonumber(current_result or '0') or 0
-            local candidate = tonumber(args[2]) or 0
-            if candidate > current
-                and not call_succeeded('HSET', {args[1], 'duration_ms_max', candidate}) then
-                return invalidate_and_fail(effective_cutoff)
-            end
-            if not call_succeeded('EXPIRE', {args[1], args[3]}) then
-                return invalidate_and_fail(effective_cutoff)
-            end
-        elseif not call_succeeded(command, args) then
-            return invalidate_and_fail(effective_cutoff)
-        end
-    end
-    if not call_succeeded('SET', {KEYS[3], '1', 'EX', seen_ttl}) then
-        return invalidate_and_fail(effective_cutoff)
-    end
-    return {1, global_cutoff, platform_cutoff}
-"#;
+static GUARDED_IDEMPOTENT_USAGE_PIPELINE: LazyLock<redis::Script> =
+    LazyLock::new(|| redis::Script::new(GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT));
 
 #[derive(Default)]
 pub(super) struct GuardedUsagePipeline {
@@ -298,6 +149,9 @@ impl GuardedUsagePipeline {
         cache_read_bucket_limit: usize,
         snapshot_key: &str,
         snapshot_index_key: &str,
+        snapshot_platform_index_key: &str,
+        platform_indexes: &[String],
+        snapshot_fingerprint: &str,
         snapshot_ttl_secs: usize,
         snapshot_member: &str,
         snapshot_score: i64,
@@ -305,20 +159,20 @@ impl GuardedUsagePipeline {
         snapshot_max_cached: usize,
         snapshot_trim_batch: usize,
         snapshot_item_key_prefix: &str,
-        snapshot_encoded: &str,
+        snapshot_fields: &[(String, String)],
     ) -> redis::RedisResult<(bool, i64, i64)> {
-        let mut command = redis::cmd("EVAL");
+        let mut command = GUARDED_IDEMPOTENT_USAGE_PIPELINE.prepare_invoke();
         command
-            .arg(GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT)
-            .arg(8)
-            .arg(watermark_key)
-            .arg(invalidated_key)
-            .arg(seen_key)
-            .arg(cache_read_key)
-            .arg(dashboard_cache_read_key)
-            .arg(snapshot_key)
-            .arg(snapshot_index_key)
-            .arg(platform_watermark_key)
+            .key(watermark_key)
+            .key(invalidated_key)
+            .key(seen_key)
+            .key(cache_read_key)
+            .key(dashboard_cache_read_key)
+            .key(snapshot_key)
+            .key(snapshot_index_key)
+            .key(platform_watermark_key)
+            .key(snapshot_platform_index_key)
+            .key(platform_indexes)
             .arg(record_micros)
             .arg(local_cutoff_micros)
             .arg(seen_ttl_secs.max(1))
@@ -331,9 +185,13 @@ impl GuardedUsagePipeline {
             .arg(snapshot_max_cached.max(1))
             .arg(snapshot_trim_batch.max(1))
             .arg(snapshot_item_key_prefix)
-            .arg(snapshot_encoded)
+            .arg(snapshot_fields.len() * 2)
+            .arg(snapshot_fingerprint)
             .arg(local_platform_cutoff)
             .arg(self.commands.len());
+        for (field, value) in snapshot_fields {
+            command.arg(field).arg(value);
+        }
         for guarded_command in &self.commands {
             command.arg(guarded_command.len());
             for arg in guarded_command {
@@ -341,7 +199,7 @@ impl GuardedUsagePipeline {
             }
         }
         let (accepted, global_cutoff, platform_cutoff): (i64, i64, i64) =
-            command.query_async(manager).await?;
+            command.invoke_async(manager).await?;
         if accepted < 0 {
             return Err(redis::RedisError::from((
                 redis::ErrorKind::TypeError,
@@ -635,107 +493,6 @@ impl RedisStore {
         Ok(value)
     }
 
-    pub async fn clear_platform_usage_snapshots(
-        &self,
-        platform: crate::common::contracts::platform::Platform,
-        cutoff: DateTime<Utc>,
-        cancel: Option<&AtomicBool>,
-    ) -> anyhow::Result<RedisPatternDeleteStats> {
-        self.ensure_observability_usage_store("clear platform usage snapshots")?;
-        let mut stats = RedisPatternDeleteStats::default();
-        let index = self.key(USAGE_RECORDS_INDEX_KEY);
-        let prefix = self.key("usage:records:item:");
-        let mut manager = self.manager.clone();
-        let mut converged = false;
-        for _ in 0..REDIS_PATTERN_DELETE_MAX_PASSES {
-            if cancel.is_some_and(|value| value.load(Ordering::Acquire)) {
-                stats.cancelled = true;
-                break;
-            }
-            stats.scan_passes = stats.scan_passes.saturating_add(1);
-            let mut cursor = 0_u64;
-            let mut matched_this_pass = 0_usize;
-            loop {
-                let (next, entries): (u64, Vec<(String, f64)>) = redis::cmd("ZSCAN")
-                    .arg(&index)
-                    .arg(cursor)
-                    .arg("COUNT")
-                    .arg(REDIS_PATTERN_DELETE_SCAN_COUNT)
-                    .query_async(&mut manager)
-                    .await?;
-                stats.scan_calls = stats.scan_calls.saturating_add(1);
-                for (member, _) in entries {
-                    if cancel.is_some_and(|value| value.load(Ordering::Acquire)) {
-                        stats.cancelled = true;
-                        break;
-                    }
-                    let item_key = format!("{prefix}{member}");
-                    let encoded: Option<String> = manager.get(&item_key).await?;
-                    let Some(encoded) = encoded else {
-                        continue;
-                    };
-                    let record: crate::usage::UsageRecord = serde_json::from_str(&encoded)?;
-                    let before = DateTime::parse_from_rfc3339(&record.created_at)
-                        .map(|value| value.with_timezone(&Utc) < cutoff)
-                        .unwrap_or(false);
-                    if record.platform != platform || !before {
-                        continue;
-                    }
-                    matched_this_pass = matched_this_pass.saturating_add(1);
-                    let result: redis::RedisResult<i64> = redis::cmd("EVAL")
-                        .arg(DELETE_MATCHING_USAGE_SNAPSHOT_SCRIPT)
-                        .arg(2)
-                        .arg(&item_key)
-                        .arg(&index)
-                        .arg(&encoded)
-                        .arg(&member)
-                        .query_async(&mut manager)
-                        .await;
-                    stats.delete_commands = stats.delete_commands.saturating_add(1);
-                    stats.max_command_keys = stats.max_command_keys.max(1);
-                    let removed = match result {
-                        Ok(removed) => removed,
-                        Err(error) if redis_unlink_is_unsupported(&error) => {
-                            let removed = redis::cmd("EVAL")
-                                .arg(DELETE_MATCHING_USAGE_SNAPSHOT_DEL_SCRIPT)
-                                .arg(2)
-                                .arg(&item_key)
-                                .arg(&index)
-                                .arg(&encoded)
-                                .arg(&member)
-                                .query_async::<i64>(&mut manager)
-                                .await?;
-                            stats.delete_commands = stats.delete_commands.saturating_add(1);
-                            stats.used_del_fallback = true;
-                            removed
-                        }
-                        Err(error) => return Err(error.into()),
-                    };
-                    stats.deleted_keys = stats.deleted_keys.saturating_add(removed.max(0) as usize);
-                    tokio::task::yield_now().await;
-                }
-                if stats.cancelled {
-                    break;
-                }
-                cursor = next;
-                if cursor == 0 {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-            if stats.cancelled {
-                break;
-            }
-            if matched_this_pass == 0 {
-                converged = true;
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        stats.pass_limit_reached = !stats.cancelled && !converged;
-        Ok(stats)
-    }
-
     pub fn note_usage_cleanup_watermark(&self, cutoff: DateTime<Utc>) -> i64 {
         let cutoff_micros = cutoff.timestamp_micros().max(0);
         self.usage_cleanup_watermark_micros
@@ -824,7 +581,8 @@ impl RedisStore {
         let snapshot_key = self.key(usage_record_key(&snapshot_member));
         let snapshot_index_key = self.key(USAGE_RECORDS_INDEX_KEY);
         let snapshot_item_key_prefix = self.key("usage:records:item:");
-        let snapshot_encoded = serde_json::to_string(record)?;
+        let snapshot_fields = encode_snapshot(record)?;
+        let snapshot_fingerprint = snapshot_fingerprint(&snapshot_fields);
         let snapshot_cutoff_ms = Utc::now()
             .timestamp_millis()
             .saturating_sub((USAGE_RECORDS_TTL_SECS as i64).saturating_mul(1000));
@@ -1082,6 +840,9 @@ impl RedisStore {
                 cache_read_bucket_limit,
                 &snapshot_key,
                 &snapshot_index_key,
+                &self.key(platform_index(record.platform)),
+                &Platform::ALL.map(|platform| self.key(platform_index(platform))),
+                &snapshot_fingerprint,
                 USAGE_RECORDS_TTL_SECS,
                 &snapshot_member,
                 created_at.timestamp_millis(),
@@ -1089,7 +850,7 @@ impl RedisStore {
                 USAGE_RECORDS_MAX_CACHED,
                 USAGE_RECORDS_TRIM_BATCH,
                 &snapshot_item_key_prefix,
-                &snapshot_encoded,
+                &snapshot_fields,
             )
             .await;
         drop(permit);
@@ -1102,132 +863,6 @@ impl RedisStore {
             .and_modify(|value| *value = (*value).max(platform_cutoff))
             .or_insert(platform_cutoff);
         Ok(accepted)
-    }
-
-    pub async fn usage_records_page(
-        &self,
-        query: UsageRecordQuery,
-        page: usize,
-        limit: usize,
-    ) -> anyhow::Result<Option<UsageRecordsPageResult>> {
-        self.ensure_observability_usage_store("read usage record snapshots")?;
-        if self.usage_derived_cache_is_invalidated().await? {
-            return Ok(None);
-        }
-        let page = page.max(1);
-        let limit = if limit == 0 { 20 } else { limit.min(1000) };
-        if let Some(request_id) = query
-            .request_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|request_id| !request_id.is_empty())
-        {
-            if page > 1 {
-                return Ok(Some(UsageRecordsPageResult {
-                    page,
-                    limit,
-                    has_next: false,
-                    records: Vec::new(),
-                }));
-            }
-            let mut manager = self.manager.clone();
-            let value: Option<String> = manager
-                .get(self.key(usage_record_key(&usage_dimension_hash(request_id))))
-                .await?;
-            let mut records = Vec::new();
-            if let Some(value) = value {
-                if let Ok(record) = serde_json::from_str::<UsageRecord>(&value) {
-                    if usage_record_matches_query(&record, &query) {
-                        records.push(record);
-                    }
-                }
-            }
-            return Ok(Some(UsageRecordsPageResult {
-                page,
-                limit,
-                has_next: false,
-                records,
-            }));
-        }
-        let target_start = page.saturating_sub(1).saturating_mul(limit);
-        let target_len = limit.saturating_add(1);
-        let target_matches = target_start.saturating_add(target_len);
-
-        let mut manager = self.manager.clone();
-        let index_key = self.key(USAGE_RECORDS_INDEX_KEY);
-        let total_indexed: usize = manager.zcard(&index_key).await?;
-        if total_indexed == 0 {
-            return Ok(None);
-        }
-        if target_start >= total_indexed {
-            return Ok(None);
-        }
-
-        let mut offset = 0usize;
-        let mut scanned = 0usize;
-        let mut matched = Vec::with_capacity(target_matches.min(256));
-        while offset < total_indexed
-            && matched.len() < target_matches
-            && scanned < USAGE_RECORDS_QUERY_SCAN_LIMIT
-        {
-            let batch_size = (target_matches.saturating_sub(matched.len()))
-                .max(limit)
-                .min(250);
-            let stop = offset
-                .saturating_add(batch_size)
-                .saturating_sub(1)
-                .min(total_indexed.saturating_sub(1));
-            let members: Vec<String> = manager
-                .zrevrange(&index_key, offset as isize, stop as isize)
-                .await?;
-            if members.is_empty() {
-                break;
-            }
-            scanned = scanned.saturating_add(members.len());
-
-            let mut pipe = redis::pipe();
-            for member in &members {
-                pipe.cmd("GET").arg(self.key(usage_record_key(member)));
-            }
-            let values: Vec<Option<String>> = pipe.query_async(&mut manager).await?;
-            for value in values.into_iter().flatten() {
-                let Ok(record) = serde_json::from_str::<UsageRecord>(&value) else {
-                    continue;
-                };
-                if usage_record_matches_query(&record, &query) {
-                    matched.push(record);
-                    if matched.len() >= target_matches {
-                        break;
-                    }
-                }
-            }
-
-            offset = stop.saturating_add(1);
-        }
-
-        if matched.len() < target_matches
-            && offset < total_indexed
-            && scanned >= USAGE_RECORDS_QUERY_SCAN_LIMIT
-        {
-            return Ok(None);
-        }
-
-        let mut records = matched
-            .into_iter()
-            .skip(target_start)
-            .take(target_len)
-            .collect::<Vec<_>>();
-        let has_next = records.len() > limit;
-        if has_next {
-            records.truncate(limit);
-        }
-
-        Ok(Some(UsageRecordsPageResult {
-            page,
-            limit,
-            has_next,
-            records,
-        }))
     }
 
     pub async fn usage_summary(
@@ -1567,23 +1202,39 @@ impl RedisStore {
         self.ensure_observability_usage_store("clear usage record snapshots")?;
         let (initial_index_deleted, initial_fallback) =
             self.unlink_count(USAGE_RECORDS_INDEX_KEY).await?;
+        let mut index_deleted = initial_index_deleted;
+        let mut index_fallback = initial_fallback;
+        for platform in crate::common::contracts::platform::Platform::ALL {
+            let (deleted, fallback) = self.unlink_count(platform_index(platform)).await?;
+            index_deleted += deleted;
+            index_fallback |= fallback;
+        }
         let mut stats = self
             .delete_pattern_bounded("usage:records:item:*", cancel)
             .await?;
         let (final_index_deleted, final_fallback) =
             self.unlink_count(USAGE_RECORDS_INDEX_KEY).await?;
+        let mut final_platform_deleted = 0usize;
+        let mut final_platform_fallback = false;
+        for platform in crate::common::contracts::platform::Platform::ALL {
+            let (deleted, fallback) = self.unlink_count(platform_index(platform)).await?;
+            final_platform_deleted = final_platform_deleted.saturating_add(deleted);
+            final_platform_fallback |= fallback;
+        }
         stats.deleted_keys = stats
             .deleted_keys
-            .saturating_add(initial_index_deleted)
-            .saturating_add(final_index_deleted);
+            .saturating_add(index_deleted)
+            .saturating_add(final_index_deleted)
+            .saturating_add(final_platform_deleted);
         stats.delete_commands = stats
             .delete_commands
-            .saturating_add(usize::from(initial_index_deleted > 0))
-            .saturating_add(usize::from(final_index_deleted > 0));
+            .saturating_add(usize::from(index_deleted > 0))
+            .saturating_add(usize::from(final_index_deleted > 0))
+            .saturating_add(usize::from(final_platform_deleted > 0));
         stats.max_command_keys = stats.max_command_keys.max(usize::from(
-            initial_index_deleted > 0 || final_index_deleted > 0,
+            index_deleted > 0 || final_index_deleted > 0 || final_platform_deleted > 0,
         ));
-        stats.used_del_fallback |= initial_fallback || final_fallback;
+        stats.used_del_fallback |= index_fallback || final_fallback || final_platform_fallback;
         Ok(stats)
     }
 
@@ -1823,6 +1474,53 @@ pub(super) fn usage_dashboard_top_metrics_key(dimension: &str, key: &str) -> Str
         dimension,
         usage_dimension_hash(key)
     )
+}
+
+pub(super) fn snapshot_fingerprint(fields: &[(String, String)]) -> String {
+    let mut hasher = Sha256::new();
+    for (key, value) in fields {
+        hasher.update((key.len() as u64).to_le_bytes());
+        hasher.update(key.as_bytes());
+        hasher.update((value.len() as u64).to_le_bytes());
+        hasher.update(value.as_bytes());
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+pub(super) fn snapshot_string_value(value: &str) -> &str {
+    value.strip_prefix("s:").unwrap_or(value)
+}
+
+pub(super) async fn migrate_legacy_snapshot(
+    store: &RedisStore,
+    manager: &mut ConnectionManager,
+    member: &str,
+    encoded: &str,
+    record: &UsageRecord,
+) -> anyhow::Result<bool> {
+    let mut fields = encode_snapshot(record)?;
+    let fingerprint = snapshot_fingerprint(&fields);
+    fields.push(("__fingerprint".to_owned(), fingerprint));
+    let flat = fields
+        .iter()
+        .flat_map(|(field, value)| [field, value])
+        .collect::<Vec<_>>();
+    let fields_json = serde_json::to_string(&flat)?;
+    let score = record
+        .created_at
+        .parse::<DateTime<Utc>>()?
+        .timestamp_millis();
+    let migrated: i64 = MIGRATE_LEGACY_USAGE_SNAPSHOT
+        .key(store.key(usage_record_key(member)))
+        .key(store.key(platform_index(record.platform)))
+        .arg(encoded)
+        .arg(fields_json)
+        .arg(member)
+        .arg(score)
+        .arg(USAGE_RECORDS_TTL_SECS)
+        .invoke_async(manager)
+        .await?;
+    Ok(migrated == 1)
 }
 
 pub(super) fn usage_record_key(member: &str) -> String {
@@ -2413,163 +2111,6 @@ pub(super) fn usage_source_label(value: &str) -> String {
         _ => value,
     }
     .to_string()
-}
-
-pub(super) fn usage_record_matches_query(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
-    if query
-        .platform
-        .is_some_and(|platform| record.platform != platform)
-    {
-        return false;
-    }
-    if let Some(request_id) = query.request_id.as_deref() {
-        if record.id != request_id {
-            return false;
-        }
-    }
-    if let Some(q) = query.q.as_deref() {
-        if !usage_record_matches_search(record, q) {
-            return false;
-        }
-    }
-    if let Some(endpoint) = query.endpoint.as_deref() {
-        let endpoint = endpoint.trim().to_ascii_lowercase();
-        if !endpoint.is_empty() && !record.endpoint.to_ascii_lowercase().contains(&endpoint) {
-            return false;
-        }
-    }
-    if let Some(route) = query
-        .route
-        .as_deref()
-        .and_then(crate::usage::normalize_usage_route_filter)
-        && crate::usage::usage_route_prefix_for_endpoint(&record.endpoint) != route
-    {
-        return false;
-    }
-    if let Some(conversation_id) = query.conversation_id.as_deref() {
-        if record.conversation_id.as_deref() != Some(conversation_id) {
-            return false;
-        }
-    }
-    if let Some(request_api_key_id) = query.request_api_key_id.as_deref() {
-        if record.request_api_key_id.as_deref() != Some(request_api_key_id) {
-            return false;
-        }
-    }
-    if let Some(credential_id) = query.credential_id {
-        if record.credential_id != Some(credential_id) {
-            return false;
-        }
-    }
-    if let Some(account_id) = query.account_id {
-        if record.account_id != Some(account_id) {
-            return false;
-        }
-    }
-    if let Some(route_kind) = query.route_kind {
-        if record.route_kind != Some(route_kind) {
-            return false;
-        }
-    }
-    if let Some(model) = query.model.as_deref() {
-        if record.model != model
-            && record.upstream_model.as_deref() != Some(model)
-            && record.external_outbound_model.as_deref() != Some(model)
-        {
-            return false;
-        }
-    }
-    if let Some(status) = query.status {
-        if record.status != status {
-            return false;
-        }
-    }
-    if let Some(source) = query.source {
-        if record.usage_source != source {
-            return false;
-        }
-    }
-    if let Some(stream) = query.stream {
-        if record.stream != stream {
-            return false;
-        }
-    }
-    if let Some(min_cache_read) = query.min_cache_read {
-        if record.cache_read_input_tokens < min_cache_read {
-            return false;
-        }
-    }
-    if let Some(min_first_token_latency_ms) = query.min_first_token_latency_ms {
-        if record
-            .first_token_latency_ms
-            .map_or(true, |value| value < min_first_token_latency_ms)
-        {
-            return false;
-        }
-    }
-    if let Some(since) = query.since {
-        let Some(created_at) = parse_usage_record_time(&record.created_at) else {
-            return false;
-        };
-        if created_at < since {
-            return false;
-        }
-    }
-    if let Some(until) = query.until {
-        let Some(created_at) = parse_usage_record_time(&record.created_at) else {
-            return false;
-        };
-        if created_at > until {
-            return false;
-        }
-    }
-    true
-}
-
-pub(super) fn usage_record_matches_search(record: &UsageRecord, q: &str) -> bool {
-    let q = q.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return true;
-    }
-
-    let status = usage_status_value(record.status);
-    let source = usage_source_value(record.usage_source);
-    let credential_id = record.credential_id.map(|id| id.to_string());
-    let account_id = record.account_id.map(|id| id.to_string());
-    let estimated_cost = record.estimated_cost_usd.to_string();
-
-    [
-        Some(record.id.as_str()),
-        Some(record.created_at.as_str()),
-        Some(record.endpoint.as_str()),
-        Some(record.model.as_str()),
-        record.upstream_model.as_deref(),
-        record.external_outbound_model.as_deref(),
-        record.model_resolution_source.as_deref(),
-        record.model_resolution_note.as_deref(),
-        record.conversation_id.as_deref(),
-        record.request_api_key_id.as_deref(),
-        account_id.as_deref(),
-        record.account_name.as_deref(),
-        record.credential_label.as_deref(),
-        Some(status),
-        Some(source),
-        record.error_type.as_deref(),
-        record.error_message.as_deref(),
-        record.error_detail.as_deref(),
-        record.pricing_model.as_deref(),
-        Some(estimated_cost.as_str()),
-        credential_id.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|value| value.to_ascii_lowercase().contains(&q))
-}
-
-pub(super) fn parse_usage_record_time(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|dt| dt.with_timezone(&Utc))
 }
 
 pub(super) fn usage_i64(values: &HashMap<String, String>, key: &str) -> i64 {

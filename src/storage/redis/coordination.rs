@@ -823,114 +823,26 @@ impl RedisStore {
             return Ok(Vec::new());
         }
         let max_age_ms = max_age.map(|age| age.as_millis() as i64).unwrap_or(0);
-        let script = r#"
-            local redis_time = redis.call('TIME')
-            local now = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
-            local max_age_ms = tonumber(ARGV[1])
-            local pool_count = tonumber(ARGV[2])
-            local expected_epoch = ARGV[3 + pool_count]
 
-            local stored_epoch = redis.pcall('GET', KEYS[1])
-            if type(stored_epoch) == 'table' and stored_epoch.err then
-                return {2, '', 0}
-            end
-            if not stored_epoch or stored_epoch ~= expected_epoch then
-                return {2, stored_epoch or '', 0}
-            end
-            local recovery_ttl = redis.call('PTTL', KEYS[2])
-            if recovery_ttl > 0 then
-                return {3, stored_epoch, recovery_ttl}
-            end
-            if recovery_ttl == -1 then
-                return {2, stored_epoch, 0}
-            end
-            if max_age_ms > 0 then
-                local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', now - max_age_ms)
-                for _, member in ipairs(expired) do
-                    redis.call('ZREM', KEYS[3], member)
-                    redis.call('ZREM', KEYS[4], member)
-                end
-            end
-
-            local global_count = redis.call('ZCARD', KEYS[3])
-            local result = {1, stored_epoch, 0}
-            local key_index = 5
-            for pool_index = 1, pool_count do
-                local cooldown_count = tonumber(ARGV[2 + pool_index])
-                if max_age_ms > 0 then
-                    local expired = redis.call('ZRANGEBYSCORE', KEYS[key_index], '-inf', now - max_age_ms)
-                    for _, member in ipairs(expired) do
-                        redis.call('ZREM', KEYS[key_index], member)
-                        redis.call('ZREM', KEYS[key_index + 1], member)
-                    end
-                end
-                table.insert(result, redis.call('ZCARD', KEYS[key_index]))
-                table.insert(result, global_count)
-                key_index = key_index + 2
-                for _ = 1, cooldown_count do
-                    local cooldown_value = redis.pcall('GET', KEYS[key_index])
-                    if type(cooldown_value) == 'table' and cooldown_value.err then
-                        table.insert(result, '__claude_pool_invalid_redis_type__')
-                    else
-                        table.insert(result, cooldown_value or '')
-                    end
-                    table.insert(result, redis.call('PTTL', KEYS[key_index]))
-                    key_index = key_index + 1
-                end
-                local transient_value = redis.pcall('GET', KEYS[key_index])
-                if type(transient_value) == 'table' and transient_value.err then
-                    table.insert(result, '__claude_pool_invalid_redis_type__')
-                else
-                    table.insert(result, transient_value or '')
-                end
-                table.insert(result, redis.call('PTTL', KEYS[key_index]))
-                key_index = key_index + 1
-                -- 质量状态与并发/冷却在同一次往返中读取。
-                -- 账号选择运行态快照 TTL 只有 100ms，是真正的热路径，
-                -- 不允许为质量数据新增第二次 Redis 往返。
-                local quality_requested = tonumber(ARGV[3 + pool_count + pool_index])
-                if quality_requested == 1 then
-                    local quality_value = redis.pcall('GET', KEYS[key_index])
-                    if type(quality_value) == 'table' and quality_value.err then
-                        table.insert(result, '__claude_pool_invalid_redis_type__')
-                    else
-                        table.insert(result, quality_value or '')
-                    end
-                    key_index = key_index + 1
-                else
-                    table.insert(result, '')
-                end
-            end
-            return result
-        "#;
         let global_keys = account_global_in_flight_keys(platform);
         let mut manager = self.scheduler_capacity_manager();
-        let redis_key_count = requests.iter().fold(4usize, |count, request| {
-            count.saturating_add(
-                3usize
-                    .saturating_add(request.cooldown_keys.len())
-                    .saturating_add(usize::from(request.quality_key.is_some())),
-            )
-        });
-        let mut command = redis::cmd("EVAL");
+        let mut command = super::quality::SNAPSHOT.prepare_invoke();
         command
-            .arg(script)
-            .arg(redis_key_count)
-            .arg(self.key(ACCOUNT_COORDINATOR_EPOCH_KEY))
-            .arg(self.key(ACCOUNT_COORDINATOR_RECOVERY_KEY))
-            .arg(self.key(&global_keys.last_seen))
-            .arg(self.key(&global_keys.acquired));
+            .key(self.key(ACCOUNT_COORDINATOR_EPOCH_KEY))
+            .key(self.key(ACCOUNT_COORDINATOR_RECOVERY_KEY))
+            .key(self.key(&global_keys.last_seen))
+            .key(self.key(&global_keys.acquired));
         for request in requests {
             let keys = account_in_flight_keys(platform, request.pool_id);
             command
-                .arg(self.key(&keys.last_seen))
-                .arg(self.key(&keys.acquired));
+                .key(self.key(&keys.last_seen))
+                .key(self.key(&keys.acquired));
             for key in &request.cooldown_keys {
-                command.arg(self.key(key));
+                command.key(self.key(key));
             }
-            command.arg(self.key(&request.transient_failure_key));
+            command.key(self.key(&request.transient_failure_key));
             if let Some(quality_key) = &request.quality_key {
-                command.arg(self.key(quality_key));
+                command.key(self.key(quality_key));
             }
         }
         command.arg(max_age_ms).arg(requests.len());
@@ -944,7 +856,7 @@ impl RedisStore {
         #[cfg(test)]
         self.account_hot_path_round_trips
             .fetch_add(1, Ordering::Relaxed);
-        let result: Vec<redis::Value> = command.query_async(&mut manager).await?;
+        let result: Vec<redis::Value> = command.invoke_async(&mut manager).await?;
         let guard_state = decode_account_coordinator_guard_state(&result)?;
         match guard_state {
             AccountCoordinatorGuardState::Ready { .. } => {}
@@ -953,8 +865,8 @@ impl RedisStore {
             }
         }
         // 每个池固定返回：pool_in_flight、global_in_flight、每个 cooldown 的
-        // (value, ttl)、transient (value, ttl)，再加一个质量槽位。质量槽位
-        // 无论是否请求都会占位（未请求时为空串），保证游标算术恒定。
+        // (value, ttl)、transient (value, ttl)，再加一组质量字段。质量字段
+        // 无论是否请求都会占位（未请求时为空数组），保证游标算术恒定。
         let expected_values = requests.iter().fold(3usize, |count, request| {
             count.saturating_add(
                 5usize.saturating_add(request.cooldown_keys.len().saturating_mul(2)),
@@ -996,14 +908,9 @@ impl RedisStore {
                 .min(u64::from(u32::MAX)) as u32;
             let transient_failure_ttl = (transient_ttl_ms >= 0)
                 .then(|| StdDuration::from_millis(transient_ttl_ms.max(1) as u64));
-            let quality_value = redis::from_redis_value::<String>(&result[cursor])?;
+            // 质量数据缺失或损坏时按中性值处理，不中断容量和冷却查询。
+            let quality = super::quality::decode_account_quality_value(&result[cursor]);
             cursor += 1;
-            // 质量数据损坏或缺失时静默退化为 None（中性值），
-            // 绝不能因为质量数据解析失败而让整个调度快照报错。
-            let quality = (!quality_value.is_empty()
-                && quality_value != INVALID_REDIS_TYPE_SENTINEL)
-                .then(|| decode_account_quality_state(&quality_value))
-                .flatten();
             snapshots.push(AccountCoordinatorSnapshot {
                 capacity: AccountCapacityState {
                     pool_in_flight_requests,
@@ -1017,180 +924,6 @@ impl RedisStore {
             });
         }
         Ok(snapshots)
-    }
-
-    /// 记录质量样本，并维护独立的劣化判定窗口。
-    ///
-    /// 保留不带窗口参数的 `record_account_quality_sample` 作为兼容入口，
-    /// 让现有诊断/测试调用仍保持原有语义；调度主路径传入配置的窗口时长。
-    pub async fn record_account_quality_sample_with_window(
-        &self,
-        pool_id: u64,
-        success: bool,
-        ttft_ms: Option<u64>,
-        latency_ms: Option<u64>,
-        tuning: AccountQualitySampleTuning,
-    ) -> anyhow::Result<AccountQualityState> {
-        let AccountQualitySampleTuning {
-            alpha,
-            ttl,
-            degrade_window,
-        } = tuning;
-        let script = r#"
-            local raw = redis.pcall('GET', KEYS[1])
-            if type(raw) == 'table' and raw.err then
-                raw = nil
-            end
-            local state = {}
-            if raw then
-                local ok, decoded = pcall(cjson.decode, raw)
-                if ok and type(decoded) == 'table' then
-                    state = decoded
-                end
-            end
-            local success = tonumber(ARGV[1])
-            local ttft_ms = tonumber(ARGV[2])
-            local latency_ms = tonumber(ARGV[3])
-            local alpha = tonumber(ARGV[4])
-            local ttl_ms = tonumber(ARGV[5])
-            local degrade_window_ms = tonumber(ARGV[6]) or 0
-            -- 采样发生在避让期内时，不得用较短的样本 TTL 抹掉
-            -- `mark_account_probation` 写入的避让/恢复状态。
-            local existing_ttl_ms = redis.call('PTTL', KEYS[1])
-            local redis_time = redis.call('TIME')
-            local now_ms = tonumber(redis_time[1]) * 1000
-                + math.floor(tonumber(redis_time[2]) / 1000)
-
-            local error_rate = tonumber(state['recent_error_rate']) or 0.0
-            local sample = 0.0
-            if success == 0 then
-                sample = 1.0
-            end
-            error_rate = error_rate + alpha * (sample - error_rate)
-            if error_rate < 0 then error_rate = 0 end
-            if error_rate > 1 then error_rate = 1 end
-            state['recent_error_rate'] = error_rate
-
-            -- 延迟只在成功样本上累计。失败请求的耗时通常是超时或立即拒绝，
-            -- 把它混进延迟曲线会同时污染"快"和"慢"两个方向的判断。
-            if success == 1 then
-                if ttft_ms >= 0 then
-                    local prev = tonumber(state['ttft_ewma_ms'])
-                    if prev then
-                        state['ttft_ewma_ms'] = prev + alpha * (ttft_ms - prev)
-                    else
-                        state['ttft_ewma_ms'] = ttft_ms
-                    end
-                end
-                if latency_ms >= 0 then
-                    local prev = tonumber(state['latency_ewma_ms'])
-                    if prev then
-                        state['latency_ewma_ms'] = prev + alpha * (latency_ms - prev)
-                    else
-                        state['latency_ewma_ms'] = latency_ms
-                    end
-                end
-            end
-
-            state['sample_count'] = (tonumber(state['sample_count']) or 0) + 1
-            local window_sample_count = tonumber(state['degrade_window_sample_count']) or 0
-            local window_failure_count = tonumber(state['degrade_window_failure_count']) or 0
-            local window_started_at_ms = tonumber(state['degrade_window_started_at_ms'])
-            -- 使用固定窗口而不是永久累加：持续有流量时也必须淘汰旧失败
-            -- 证据，否则一次早期故障会在数小时后仍触发避让。
-            if degrade_window_ms > 0 and window_started_at_ms
-                and now_ms >= window_started_at_ms + degrade_window_ms then
-                window_sample_count = 0
-                window_failure_count = 0
-                window_started_at_ms = now_ms
-            elseif degrade_window_ms > 0 and not window_started_at_ms then
-                window_started_at_ms = now_ms
-            end
-            window_sample_count = window_sample_count + 1
-            if success == 0 then
-                window_failure_count = window_failure_count + 1
-            end
-            state['degrade_window_sample_count'] = window_sample_count
-            state['degrade_window_failure_count'] = window_failure_count
-            state['degrade_window_started_at_ms'] = window_started_at_ms
-            local write_ttl_ms = ttl_ms
-            if existing_ttl_ms > write_ttl_ms then
-                write_ttl_ms = existing_ttl_ms
-            end
-            redis.call('SET', KEYS[1], cjson.encode(state), 'PX', write_ttl_ms)
-            return cjson.encode(state)
-        "#;
-        // Quality sampling is deliberately isolated from the scheduler capacity
-        // connection. A burst of detached EWMA writes must not queue behind
-        // lease/snapshot commands on the dispatch hot path.
-        let mut manager = self.quality_sample_manager();
-        let encoded: String = redis::cmd("EVAL")
-            .arg(script)
-            .arg(1)
-            .arg(self.key(account_quality_key(pool_id)))
-            .arg(i64::from(success))
-            .arg(ttft_ms.map(|value| value as i64).unwrap_or(-1))
-            .arg(latency_ms.map(|value| value as i64).unwrap_or(-1))
-            .arg(alpha.clamp(0.01, 1.0))
-            .arg(ttl.as_millis().max(1) as i64)
-            .arg(degrade_window.as_millis() as i64)
-            .query_async(&mut manager)
-            .await?;
-        Ok(decode_account_quality_state(&encoded).unwrap_or_default())
-    }
-
-    /// 写入账号临时避让状态，并在已完成恢复爬坡时显式重置退避层级。
-    pub async fn mark_account_probation_with_reset(
-        &self,
-        pool_id: u64,
-        probation_until_ms: i64,
-        probation_level: u32,
-        ttl: StdDuration,
-        reset_level: bool,
-    ) -> anyhow::Result<()> {
-        let script = r#"
-            local raw = redis.pcall('GET', KEYS[1])
-            if type(raw) == 'table' and raw.err then
-                raw = nil
-            end
-            local state = {}
-            if raw then
-                local ok, decoded = pcall(cjson.decode, raw)
-                if ok and type(decoded) == 'table' then
-                    state = decoded
-                end
-            end
-            local until_ms = tonumber(ARGV[1])
-            local level = tonumber(ARGV[2])
-            local reset_level = tonumber(ARGV[4]) or 0
-            local existing = tonumber(state['probation_until_ms']) or 0
-            local existing_level = tonumber(state['probation_level']) or 0
-            if until_ms > existing then
-                state['probation_until_ms'] = until_ms
-                state['probation_cleared_at_ms'] = until_ms
-                if reset_level == 1 then
-                    state['probation_level'] = level
-                    existing_level = level
-                end
-            end
-            if level > existing_level then
-                state['probation_level'] = level
-            end
-            redis.call('SET', KEYS[1], cjson.encode(state), 'PX', tonumber(ARGV[3]))
-            return 1
-        "#;
-        let mut manager = self.quality_sample_manager();
-        let _: i64 = redis::cmd("EVAL")
-            .arg(script)
-            .arg(1)
-            .arg(self.key(account_quality_key(pool_id)))
-            .arg(probation_until_ms)
-            .arg(i64::from(probation_level))
-            .arg(ttl.as_millis().max(1) as i64)
-            .arg(i64::from(reset_level))
-            .query_async(&mut manager)
-            .await?;
-        Ok(())
     }
 
     pub async fn try_enter_account_dispatch_queue(
@@ -1309,44 +1042,4 @@ pub(super) fn account_global_in_flight_keys(platform: Platform) -> InFlightKeys 
 /// 账号被动质量采样状态的 Redis 键。
 pub fn account_quality_key(pool_id: u64) -> String {
     format!("account:{pool_id}:quality")
-}
-
-/// 解析 Redis 中的质量状态 JSON。
-///
-/// 任何解析失败都返回 `None`，由调用方退化为中性值——质量数据是调度优化项，
-/// 不是可用性依赖项，绝不能因为它的损坏而影响主请求。
-pub(super) fn decode_account_quality_state(raw: &str) -> Option<AccountQualityState> {
-    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let object = value.as_object()?;
-    let read_f64 = |key: &str| object.get(key).and_then(serde_json::Value::as_f64);
-    let positive_f64 = |key: &str| read_f64(key).filter(|value| value.is_finite() && *value >= 0.0);
-    Some(AccountQualityState {
-        recent_error_rate: read_f64("recent_error_rate")
-            .filter(|value| value.is_finite())
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0),
-        ttft_ewma_ms: positive_f64("ttft_ewma_ms"),
-        latency_ewma_ms: positive_f64("latency_ewma_ms"),
-        sample_count: read_f64("sample_count")
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0) as u64,
-        probation_until_ms: read_f64("probation_until_ms")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value as i64),
-        probation_level: read_f64("probation_level")
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0) as u32,
-        probation_cleared_at_ms: read_f64("probation_cleared_at_ms")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value as i64),
-        degrade_window_sample_count: read_f64("degrade_window_sample_count")
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0) as u64,
-        degrade_window_failure_count: read_f64("degrade_window_failure_count")
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .unwrap_or(0.0) as u64,
-        degrade_window_started_at_ms: read_f64("degrade_window_started_at_ms")
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| value as i64),
-    })
 }

@@ -12,6 +12,7 @@ use crate::{
 use super::{LegacyPackage, report::MigrationReport};
 
 const ACCOUNT_FIELDS: &[&str] = &[
+    "id",
     "platform",
     "name",
     "base_url",
@@ -191,7 +192,7 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
     rows.iter().filter_map(|row| {
         if row.get("deleted_at").is_some_and(|v| !v.is_null()) { return None; }
         let Some(fields) = row.as_object() else { report.errors.push("accounts[] 必须为对象".into()); return None; };
-        let name = row["name"].as_str().unwrap_or("<无名称>");
+        let name = row["name"].as_str().unwrap_or("<无名称>").trim();
         if let Some(platform) = row.get("platform") {
             if let Err(error) = serde_json::from_value::<crate::common::contracts::platform::Platform>(platform.clone()) {
                 report.errors.push(format!("accounts[{name}].platform：{error}"));
@@ -208,6 +209,7 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
                 report.moved(&format!("{path}.{key}"), &format!("accounts[{name}].{target_key}"));
             } else { report.discarded(&format!("{path}.{key}"), value); }
         }
+        if row["name"].is_string() { target.insert("name".into(), json!(name)); }
         if let Some(rules) = target.get_mut("route_rules").and_then(Value::as_array_mut) {
             convert_route_rules(rules, &format!("{path}.route_rules"), report);
         }

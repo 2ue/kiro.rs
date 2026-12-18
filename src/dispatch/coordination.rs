@@ -8,7 +8,7 @@ pub(super) const ACCOUNT_COORDINATOR_RECOVERY_GRACE_SECS: u64 = 35;
 
 pub(super) const ACCOUNT_COORDINATOR_RUN_ID_PROBE_INTERVAL_SECS: u64 = 5;
 
-pub(super) const ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID: &str = "account_redis_coordination_epoch";
+pub(super) const ACCOUNT_COORDINATION_SCOPE: &str = "account_dispatch";
 
 const ACCOUNT_COORDINATOR_POSTGRES_LOCK_ID: i64 = 0x4b49_524f_4558_5450;
 
@@ -203,20 +203,19 @@ impl DispatchManager {
         let current_run_id =
             account_coordinator_redis_call("Redis INFO run_id", self.redis.account_redis_run_id())
                 .await?;
-        let existing: Option<serde_json::Value> =
-            sqlx::query_scalar("SELECT config FROM runtime_config WHERE id = $1")
-                .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let existing_run_id = existing
-            .as_ref()
-            .and_then(|value| value.get("redisRunId"))
-            .and_then(serde_json::Value::as_str);
-        let existing_epoch = existing
-            .as_ref()
-            .and_then(|value| value.get("coordinationEpoch"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.is_empty());
+        let existing: Option<(String, String)> = sqlx::query_as(
+            r#"
+            SELECT redis_run_id, coordination_epoch
+            FROM coordination_epochs
+            WHERE scope = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(ACCOUNT_COORDINATION_SCOPE)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let existing_run_id = existing.as_ref().map(|value| value.0.as_str());
+        let existing_epoch = existing.as_ref().map(|value| value.1.as_str());
 
         let existing_epoch =
             existing_epoch.filter(|_| existing_run_id == Some(current_run_id.as_str()));
@@ -239,22 +238,22 @@ impl DispatchManager {
 
         let recovery_required = existing.is_some();
         let coordination_epoch = uuid::Uuid::new_v4().to_string();
-        let coordination_record = json!({
-            "redisRunId": current_run_id,
-            "coordinationEpoch": coordination_epoch,
-        });
         sqlx::query(
             r#"
-            INSERT INTO runtime_config (id, config, updated_at)
-            VALUES ($1, $2, now())
-            ON CONFLICT (id) DO UPDATE
-            SET config = EXCLUDED.config,
-                version = runtime_config.version + 1,
+            INSERT INTO coordination_epochs (
+                scope, redis_run_id, coordination_epoch, revision, updated_at
+            )
+            VALUES ($1, $2, $3, 1, now())
+            ON CONFLICT (scope) DO UPDATE
+            SET redis_run_id = EXCLUDED.redis_run_id,
+                coordination_epoch = EXCLUDED.coordination_epoch,
+                revision = coordination_epochs.revision + 1,
                 updated_at = now()
             "#,
         )
-        .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
-        .bind(coordination_record)
+        .bind(ACCOUNT_COORDINATION_SCOPE)
+        .bind(&current_run_id)
+        .bind(&coordination_epoch)
         .execute(&mut *tx)
         .await?;
         account_coordinator_redis_call(

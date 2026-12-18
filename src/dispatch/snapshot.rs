@@ -29,12 +29,32 @@ const ACCOUNT_LOCAL_MUTATION_AUTHORITATIVE_FRESH_TTL: Duration = Duration::from_
 
 const ACCOUNT_STATIC_SNAPSHOT_JITTER_PERCENT: u8 = 10;
 
-#[derive(Debug, Clone, Deserialize)]
-struct AccountCooldownState {
-    pub(super) reason: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub(super) model: Option<String>,
+fn decode_account_cooldown_reason(raw: &str) -> Option<String> {
+    if let Some(reason) = raw.strip_prefix("cooldown:") {
+        return (!reason.trim().is_empty()).then(|| reason.to_string());
+    }
+    #[derive(serde::Deserialize)]
+    struct LegacyCooldown {
+        reason: String,
+    }
+    let old = serde_json::from_str::<LegacyCooldown>(raw).ok()?;
+    (!old.reason.trim().is_empty()).then_some(old.reason)
+}
+
+#[cfg(test)]
+#[test]
+fn cooldown_reason_accepts_legacy_objects_and_tagged_scalars_only() {
+    assert_eq!(
+        decode_account_cooldown_reason("cooldown:busy").as_deref(),
+        Some("busy")
+    );
+    assert_eq!(
+        decode_account_cooldown_reason(r#"{"reason":"busy","model":"test"}"#).as_deref(),
+        Some("busy")
+    );
+    for malformed in ["", "cooldown:  ", "busy", "{}", "{invalid", r#""broken""#] {
+        assert_eq!(decode_account_cooldown_reason(malformed), None);
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -278,8 +298,8 @@ fn decode_pool_runtime_snapshot(
         .first()
         .and_then(Option::as_deref)
     {
-        let cooldown = serde_json::from_str::<AccountCooldownState>(raw)
-            .map_err(|err| anyhow::anyhow!("invalid account cooldown for pool {pool_id}: {err}"))?;
+        let reason = decode_account_cooldown_reason(raw)
+            .ok_or_else(|| anyhow::anyhow!("invalid account cooldown for pool {pool_id}"))?;
         let remaining = coordinator
             .cooldown_ttls
             .first()
@@ -290,7 +310,7 @@ fn decode_pool_runtime_snapshot(
         snapshot.pool_cooldown_remaining_secs =
             remaining.as_millis().saturating_add(999) as u64 / 1_000;
         snapshot.pool_cooldown_remaining_secs = snapshot.pool_cooldown_remaining_secs.max(1);
-        snapshot.pool_cooldown_reason = cooldown.reason;
+        snapshot.pool_cooldown_reason = Some(reason);
     }
 
     if snapshot.pool_cooldown_remaining_secs == 0 {
@@ -303,10 +323,8 @@ fn decode_pool_runtime_snapshot(
             let Some(raw) = raw.as_deref() else {
                 continue;
             };
-            let cooldown = serde_json::from_str::<AccountCooldownState>(raw).map_err(|err| {
-                anyhow::anyhow!(
-                    "invalid account model cooldown for pool {pool_id}, model {model}: {err}"
-                )
+            let reason = decode_account_cooldown_reason(raw).ok_or_else(|| {
+                anyhow::anyhow!("invalid account model cooldown for pool {pool_id}, model {model}")
             })?;
             let remaining = remaining.ok_or_else(|| {
                 anyhow::anyhow!(
@@ -320,7 +338,7 @@ fn decode_pool_runtime_snapshot(
                 .map(|(selected_secs, _)| remaining_secs < *selected_secs)
                 .unwrap_or(true)
             {
-                snapshot.model_cooldown = Some((remaining_secs, cooldown.reason));
+                snapshot.model_cooldown = Some((remaining_secs, Some(reason)));
             }
         }
     }
@@ -572,9 +590,14 @@ impl DispatchManager {
     pub fn notify_account_deleted(&self, reason: &'static str, pool_id: u64) {
         self.apply_local_account_snapshot_mutation(None, Some(pool_id));
         self.forget_account_dispatch_counter(pool_id);
-        self.degraded_fallback_local_leases
-            .lock()
-            .retain(|(existing_pool_id, _), _| *existing_pool_id != pool_id);
+        let shard_index = lease::local_account_gate_shard(pool_id);
+        let mut gates = self.local_account_concurrency_gates[shard_index].lock();
+        if gates
+            .get(&pool_id)
+            .is_some_and(|gate| gate.in_flight() == 0)
+        {
+            gates.remove(&pool_id);
+        }
         self.publish_account_data_changed_async(reason, Some(pool_id));
     }
 

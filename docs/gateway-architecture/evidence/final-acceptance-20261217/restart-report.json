@@ -1,0 +1,63 @@
+{
+  "verdict": "PASS",
+  "checks": {
+    "runtime": "3c49d063fc85923fa1b19114fb9ddc06587f8c41c25a2c3500d56646c17e4248",
+    "routes": "e7357e4399af26de876d4ed42e58750ed33e98e017088986ef3d3b35e8a01ab7",
+    "scenario": "b9957d15a660c8446e6eb918793eb3d5a3afe9a255f3aac6598d28ae72b6578a",
+    "accountPersisted": true,
+    "auditRows": 2,
+    "usageHashes": {
+      "req_01axCwgBxwXcxUnAb8AyR1ov": "e7ef7ab435c5514ddc539556084d2486f14fa7371032295a03bd8c0e0f469ebc",
+      "req_01UvVgJbAh66Aiejq5gc946Z": "ca548282d0adeb06ca691dbf2ed4be53cf847e82dc9aa60e886bee31b74508b6",
+      "req_01nwEPfLw93g4kE6k3z5wsbe": "8f1a523dbe7ecfb5fbd2cd11f87ade954a8118891cff1a41ba89b86f4e7e4c28",
+      "req_01U9WTTWSY1KzpKRy443nr2W": "ec3f1047e8c838586d8bd74802371d30df9113f4cbfa3f749f8b32d794221e4c",
+      "req_01KeofgACwAWs297VoWGBdwL": "dab9a366887efcd82e071d82aca4bb17c8bd45da106ddf1b5b46b8b4ca147730",
+      "req_01Wgj42xubeMXUatc5fWKsC2": "4356fd29638feccfb19dc6ef32516b098b45489fa035ede60f8fd093bf812bcb",
+      "req_01jyyTiTqN5kXDE7LtR5kz6r": "7d6db3869dda51a6cddef61d6ab78a75cb38f44a55b78a24c87387ac2efd4a35",
+      "req_01mXC8XAm1CWfu19mFaPmL8t": "3f7d5b4588a44c5847e20a84951ce15dcec50372d1f247b04394e8060a5cbc54",
+      "req_01FPc6Ryoq2cNws1m1Kyq5sQ": "d2eed981646e46b0231034cb97120f13481d9ebec06054eb2e2edb66462d601d",
+      "req_01zNQ3CAXxTV1ZWQz3uQBrzi": "94da3c3e7cba8425b10739fd911cfb050aef54c00a03c32df3bc24d0a341360e"
+    },
+    "postgresRows": 10,
+    "redisSnapshots": "disabled"
+  },
+  "shutdownMs": 51,
+  "shutdown": {
+    "Usage writer \u5df2\u505c\u6b62": {
+      "drained": "true",
+      "timed_out": "false",
+      "postgres_abandoned": "0",
+      "redis_abandoned": "0",
+      "pending_persist_records": "0",
+      "abandoned_persist_records": "0",
+      "postgres_accepted": "9",
+      "postgres_finished": "9",
+      "redis_accepted": "0",
+      "redis_finished": "0"
+    },
+    "\u540e\u53f0\u5b58\u50a8\u4efb\u52a1\u6267\u884c\u5668\u5df2\u505c\u6b62": {
+      "drained": "true",
+      "timed_out": "false",
+      "abandoned": "0",
+      "accepted": "17",
+      "finished": "17",
+      "failed": "0",
+      "task_timed_out": "0",
+      "rejected_full": "0",
+      "rejected_closed": "0",
+      "critical_accepted": "0",
+      "critical_finished": "0",
+      "critical_failed": "0",
+      "critical_timed_out": "0"
+    },
+    "\u8d26\u53f7 Redis release intent \u6392\u7a7a\u9636\u6bb5\u5df2\u7ed3\u675f": {
+      "drained": "true",
+      "pending": "0",
+      "spawn_failures": "0"
+    },
+    "\u540e\u53f0\u751f\u547d\u5468\u671f\u5173\u95ed\u5b8c\u6210": {
+      "deadline_exhausted": "false"
+    }
+  },
+  "startupTransientErrors": 0
+}

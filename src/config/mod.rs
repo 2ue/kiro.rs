@@ -263,6 +263,8 @@ pub struct Config {
     /// 配置文件路径（运行时元数据，不写入 JSON）
     #[serde(skip)]
     config_path: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) storage_revision: Option<i64>,
 }
 
 pub(crate) fn default_host() -> String {
@@ -326,6 +328,7 @@ impl Default for Config {
             usage_record_retention_days: default_usage_record_retention_days(),
             accounts: AccountsConfig::default(),
             config_path: None,
+            storage_revision: None,
         }
     }
 }

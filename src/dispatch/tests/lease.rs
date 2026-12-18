@@ -629,11 +629,12 @@ async fn account_coordinator_clean_startup_has_no_recovery_barrier_for_five_roun
         let Some((manager, postgres)) = test_account_manager().await else {
             return;
         };
-        let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_config WHERE id = $1")
-            .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
-            .fetch_one(postgres.pool())
-            .await
-            .unwrap();
+        let existing: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM coordination_epochs WHERE scope = $1")
+                .bind(ACCOUNT_COORDINATION_SCOPE)
+                .fetch_one(postgres.pool())
+                .await
+                .unwrap();
         assert_eq!(existing, 0, "round {round}: test schema must start clean");
 
         let started = Instant::now();
@@ -656,24 +657,16 @@ async fn account_coordinator_clean_startup_has_no_recovery_barrier_for_five_roun
             "round {round}: clean startup must not install a recovery barrier"
         );
 
-        let authority: serde_json::Value =
-            sqlx::query_scalar("SELECT config FROM runtime_config WHERE id = $1")
-                .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
-                .fetch_one(postgres.pool())
-                .await
-                .unwrap();
-        assert_eq!(
-            authority
-                .get("coordinationEpoch")
-                .and_then(serde_json::Value::as_str),
-            Some(epoch.as_str()),
-            "round {round}"
-        );
+        let authority: (String, String) = sqlx::query_as(
+            "SELECT redis_run_id, coordination_epoch FROM coordination_epochs WHERE scope = $1",
+        )
+        .bind(ACCOUNT_COORDINATION_SCOPE)
+        .fetch_one(postgres.pool())
+        .await
+        .unwrap();
+        assert_eq!(authority.1, epoch, "round {round}");
         assert!(
-            authority
-                .get("redisRunId")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|run_id| !run_id.is_empty()),
+            !authority.0.is_empty(),
             "round {round}: authority must persist the Redis run id"
         );
 
@@ -688,11 +681,12 @@ async fn account_coordinator_clean_startup_has_no_recovery_barrier_for_five_roun
             peer_started.elapsed() < Duration::from_secs(2),
             "round {round}: peer startup unexpectedly waited for recovery"
         );
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_config WHERE id = $1")
-            .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
-            .fetch_one(postgres.pool())
-            .await
-            .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM coordination_epochs WHERE scope = $1")
+                .bind(ACCOUNT_COORDINATION_SCOPE)
+                .fetch_one(postgres.pool())
+                .await
+                .unwrap();
         assert_eq!(rows, 1, "round {round}");
         postgres.drop_test_schema().await.unwrap();
     }
@@ -925,6 +919,20 @@ async fn account_heartbeat_touch_false_marks_lease_lost_and_recovers_five_of_fiv
             "round {round}: heartbeat loss feedback missing"
         );
         drop(lease);
+        let released = manager.drain_release_intents(Duration::from_secs(5)).await;
+        assert!(
+            released.drained,
+            "round {round}: release must finish before global capacity is reused"
+        );
+        assert_eq!(
+            manager
+                .local_global_concurrency_gates
+                .get(&Platform::Claude)
+                .unwrap()
+                .in_flight(),
+            0,
+            "round {round}: completed Redis release must return the platform-local permit"
+        );
         let recovered = match manager
             .acquire_pool_with_model_cooldowns_and_max_age(&pool, &config, &[], max_age)
             .await
@@ -1438,8 +1446,8 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
             .clone()
             .expect("healthy coordinator must cache a Redis run id");
         let authority_version_before: i64 =
-            sqlx::query_scalar("SELECT version FROM runtime_config WHERE id = $1")
-                .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
+            sqlx::query_scalar("SELECT revision FROM coordination_epochs WHERE scope = $1")
+                .bind(ACCOUNT_COORDINATION_SCOPE)
                 .fetch_one(postgres.pool())
                 .await
                 .unwrap();
@@ -1554,8 +1562,8 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
             "round {round}: disconnect recovery must not install a grace barrier"
         );
         let authority_version_after: i64 =
-            sqlx::query_scalar("SELECT version FROM runtime_config WHERE id = $1")
-                .bind(ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID)
+            sqlx::query_scalar("SELECT revision FROM coordination_epochs WHERE scope = $1")
+                .bind(ACCOUNT_COORDINATION_SCOPE)
                 .fetch_one(postgres.pool())
                 .await
                 .unwrap();
@@ -2285,8 +2293,9 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
                 state: AccountLeaseState::Confirmed,
                 max_age: Duration::from_secs(60),
                 heartbeat: None,
-                global_permit: None,
-                release_permit: Some(release_permit),
+                release_dispatcher_permit: Some(release_permit),
+                _local_account_permit: None,
+                _local_global_permit: None,
             });
         }
         let seeded = direct_redis
@@ -2367,6 +2376,8 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
                 release_kind: AccountLeaseReleaseKind::Confirmed,
             },
             duplicate_permit,
+            None,
+            None,
         );
         assert_eq!(manager.release_dispatcher.pending_len(), 10_000);
         assert_eq!(
@@ -2584,6 +2595,8 @@ fn external_release_ready_queue_bypasses_more_than_one_batch_of_poison_for_five_
                 intent,
                 AccountPendingRelease {
                     _permit: semaphore.clone().try_acquire_owned().unwrap(),
+                    _local_account_permit: None,
+                    _local_global_permit: None,
                     failures: 20,
                     next_attempt_at: now + Duration::from_secs(30),
                 },
@@ -2600,6 +2613,8 @@ fn external_release_ready_queue_bypasses_more_than_one_batch_of_poison_for_five_
             healthy.clone(),
             AccountPendingRelease {
                 _permit: semaphore.clone().try_acquire_owned().unwrap(),
+                _local_account_permit: None,
+                _local_global_permit: None,
                 failures: 0,
                 next_attempt_at: now,
             },
@@ -2632,6 +2647,8 @@ fn external_release_transport_backoff_retains_but_does_not_send_new_work() {
         intent,
         AccountPendingRelease {
             _permit: semaphore.try_acquire_owned().unwrap(),
+            _local_account_permit: None,
+            _local_global_permit: None,
             failures: 0,
             next_attempt_at: now,
         },
@@ -2675,6 +2692,8 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
                 release_kind: AccountLeaseReleaseKind::Confirmed,
             },
             poison_permit,
+            None,
+            None,
         );
         tokio::time::timeout(Duration::from_secs(1), async {
             while dispatcher.stats.retries.load(Ordering::Acquire) == 0 {
@@ -2695,6 +2714,8 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
                 release_kind: AccountLeaseReleaseKind::Confirmed,
             },
             healthy_permit,
+            None,
+            None,
         );
         tokio::time::timeout(Duration::from_millis(500), async {
             while dispatcher.stats.completed.load(Ordering::Acquire) == completed_before {
@@ -2720,4 +2741,84 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
             "round {round}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_capacity_permit_stays_held_until_redis_release_recovers() {
+    let Some(url) = crate::storage::integration_test_url("CLAUDE_POOL_TEST_REDIS_URL") else {
+        eprintln!("跳过 Redis release recovery test：未设置 CLAUDE_POOL_TEST_REDIS_URL");
+        return;
+    };
+
+    let pool_id = 28_431;
+    let mut config = Config::default();
+    config.redis.url = Some(url);
+    config.redis.key_prefix = format!("claude_pool:test:{}", uuid::Uuid::new_v4());
+    let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+    redis
+        .set_external_release_wrongtype_for_test(Platform::Claude, pool_id, true)
+        .await
+        .unwrap();
+
+    let account_gates = Arc::new(std::array::from_fn(|_| SyncMutex::new(HashMap::new())));
+    let gate = Arc::new(LocalConcurrencyGate::default());
+    account_gates[local_account_gate_shard(pool_id)]
+        .lock()
+        .insert(pool_id, gate.clone());
+    let local_permit =
+        try_acquire_local_concurrency(&gate, 1, Some(account_gates.clone()), Some(pool_id))
+            .unwrap();
+    let capacity_signal = Arc::new(CapacitySignal::default());
+    let dispatcher = AccountReleaseDispatcher::new(
+        redis.clone(),
+        Arc::new(HashMap::from([(Platform::Claude, capacity_signal.clone())])),
+        Arc::new(SyncMutex::new(None)),
+    );
+    dispatcher.enqueue(
+        AccountReleaseIntent {
+            platform: Platform::Claude,
+            pool_id,
+            lease_id: "local-capacity-recovery".to_string(),
+            release_kind: AccountLeaseReleaseKind::Confirmed,
+        },
+        dispatcher.try_reserve().unwrap(),
+        Some(local_permit),
+        None,
+    );
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while dispatcher.stats.retries.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the Redis release fault reaches retry");
+    assert_eq!(gate.in_flight(), 1);
+    assert!(
+        account_gates[local_account_gate_shard(pool_id)]
+            .lock()
+            .contains_key(&pool_id)
+    );
+    let mut waiter = capacity_signal.register();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), waiter.wait_for_change())
+            .await
+            .is_err(),
+        "a failed Redis release must not advertise the local slot"
+    );
+
+    redis
+        .set_external_release_wrongtype_for_test(Platform::Claude, pool_id, false)
+        .await
+        .unwrap();
+    assert!(dispatcher.drain(Duration::from_secs(3)).await.drained);
+    assert_eq!(gate.in_flight(), 0);
+    assert!(
+        !account_gates[local_account_gate_shard(pool_id)]
+            .lock()
+            .contains_key(&pool_id)
+    );
+    tokio::time::timeout(Duration::from_secs(1), waiter.wait_for_change())
+        .await
+        .expect("successful Redis release wakes local capacity waiters");
 }

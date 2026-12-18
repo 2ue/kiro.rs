@@ -1,112 +1,39 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const ACCOUNT_SELECT_SQL: &str = r#"
-SELECT id, platform, name, base_url, api_key, auth_type, enabled, priority,
-       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-       auto_disable_policy, pre_output_stream_retry_mode,
-       header_profile, append_beta_query, header_overrides,
-       wire_profile, tls_profile,
-       auto_disabled, auto_disabled_reason, auto_disabled_at,
-       auto_disabled_until, auto_disabled_last_error,
-       normalize_model_version_dots, model_mapping_mode,
-       model_mapping_require_match, model_mapping_rules, supported_models,
-       route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-       revision, created_at, updated_at
-FROM accounts
-WHERE deleted_at IS NULL
-ORDER BY priority ASC, id ASC
-"#;
+pub(super) async fn load_normalized_account_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    id: u64,
+) -> anyhow::Result<Option<Account>> {
+    let id = i64::try_from(id).map_err(|_| anyhow::anyhow!("账号 id 超出 BIGINT 范围"))?;
+    super::account_storage_read::load(tx, id, false).await
+}
 
 impl PostgresStore {
     pub async fn list_accounts(&self, mask_secrets: bool) -> anyhow::Result<Vec<Account>> {
-        let rows = sqlx::query(ACCOUNT_SELECT_SQL)
-            .fetch_all(&self.pool)
-            .await?;
-        rows.into_iter()
-            .map(|row| account_from_row(row, mask_secrets))
-            .collect()
+        let mut accounts =
+            super::account_storage_read::list(&self.pool, !mask_secrets, false, true).await?;
+        if mask_secrets {
+            accounts = accounts
+                .into_iter()
+                .map(|account| account.masked_for_admin_response())
+                .collect();
+        }
+        Ok(accounts)
     }
 
-    /// Loads only rows that can be decoded without compatibility defaults.
-    /// A malformed pool is isolated from healthy pools and cannot authorize dispatch.
     pub async fn list_dispatchable_accounts(&self) -> anyhow::Result<Vec<Account>> {
-        let rows = sqlx::query(ACCOUNT_SELECT_SQL)
-            .fetch_all(&self.pool)
-            .await?;
-        let mut pools = Vec::with_capacity(rows.len());
-        let mut invalid_pool_ids = Vec::new();
-        let mut invalid_rows = 0usize;
-        for row in rows {
-            let pool_id = row.try_get::<i64, _>("id").ok();
-            match account_from_row_with_policy(row, false, true) {
-                Ok(pool) => pools.push(pool),
-                Err(_) => {
-                    invalid_rows = invalid_rows.saturating_add(1);
-                    if invalid_pool_ids.len() < 16 {
-                        invalid_pool_ids.extend(pool_id);
-                    }
-                }
-            }
-        }
-        if invalid_rows > 0 {
-            tracing::debug!(
-                invalid_rows,
-                invalid_pool_ids = ?invalid_pool_ids,
-                "账号持久化配置无法安全解析，调度资格按池 fail closed"
-            );
-        }
-        Ok(pools)
+        super::account_storage_read::list(&self.pool, true, true, false).await
     }
 
     pub async fn list_account_eligibility(&self) -> anyhow::Result<Vec<AccountEligibility>> {
-        let rows = sqlx::query(
-            r#"
-            SELECT id, platform, revision, enabled, base_url,
-                   (btrim(api_key) <> '') AS api_key_present,
-                   auth_type, max_concurrent_requests, usage_projection_mode, raw_usage_source,
-                   stream_response_mode,
-                   auto_disable_policy, pre_output_stream_retry_mode,
-                   header_profile, append_beta_query, header_overrides,
-                   wire_profile, tls_profile, model_mapping_mode,
-                   model_mapping_require_match, model_mapping_rules,
-                   auto_disabled, auto_disabled_until, supported_models, model_filter_mode, normalize_model_version_dots,
-                   route_mode, route_rules
-            FROM accounts
-            WHERE deleted_at IS NULL
-            ORDER BY priority ASC, id ASC
-            "#,
+        Ok(
+            super::account_storage_read::list(&self.pool, false, true, false)
+                .await?
+                .iter()
+                .map(crate::accounts::account_eligibility_from_pool)
+                .collect(),
         )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut eligibility = Vec::with_capacity(rows.len());
-        let mut invalid_pool_ids = Vec::new();
-        let mut invalid_reasons = Vec::new();
-        let mut invalid_rows = 0usize;
-        for row in rows {
-            let pool_id = row.try_get::<i64, _>("id").ok();
-            match account_eligibility_from_row(&row) {
-                Ok(pool) => eligibility.push(pool),
-                Err(err) => {
-                    invalid_rows = invalid_rows.saturating_add(1);
-                    if invalid_pool_ids.len() < 16 {
-                        invalid_pool_ids.extend(pool_id);
-                    }
-                    if invalid_reasons.len() < 4 {
-                        invalid_reasons.push(err.to_string());
-                    }
-                }
-            }
-        }
-        if invalid_rows > 0 {
-            tracing::warn!(
-                invalid_rows,
-                invalid_pool_ids = ?invalid_pool_ids,
-                invalid_reasons = ?invalid_reasons,
-                "账号静态资格配置无法安全解析，按池 fail closed"
-            );
-        }
-        Ok(eligibility)
     }
 
     pub async fn get_account(
@@ -114,28 +41,14 @@ impl PostgresStore {
         id: u64,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let row = sqlx::query(
-            r#"
-            SELECT id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                   max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                   auto_disable_policy, pre_output_stream_retry_mode,
-                   header_profile, append_beta_query, header_overrides,
-                   wire_profile, tls_profile,
-                   auto_disabled, auto_disabled_reason, auto_disabled_at,
-                   auto_disabled_until, auto_disabled_last_error,
-                   normalize_model_version_dots, model_mapping_mode,
-                   model_mapping_require_match, model_mapping_rules, supported_models,
-                   route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                   revision, created_at, updated_at
-            FROM accounts
-            WHERE id = $1 AND deleted_at IS NULL
-            "#,
-        )
-        .bind(id as i64)
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(|row| account_from_row(row, mask_secrets))
-            .transpose()
+        let Some(account) = super::account_storage_read::get(&self.pool, id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        }))
     }
 
     /// Defines the request's dispatch linearization point after request preparation and before
@@ -150,14 +63,15 @@ impl PostgresStore {
             r#"
             SELECT EXISTS (
                 SELECT 1
-                FROM accounts
-                WHERE id = $1
-                  AND revision = $2
-                  AND deleted_at IS NULL
-                  AND enabled = true
+                FROM upstream_targets t
+                JOIN target_health_state h USING (target_id)
+                WHERE t.target_id = $1
+                  AND t.revision = $2
+                  AND t.deleted_at IS NULL
+                  AND t.enabled = true
                   AND (
-                      auto_disabled = false
-                      OR (auto_disabled_until IS NOT NULL AND auto_disabled_until <= now())
+                      h.auto_disabled = false
+                      OR (h.auto_disabled_until IS NOT NULL AND h.auto_disabled_until <= now())
                   )
             )
             "#,
@@ -189,95 +103,25 @@ impl PostgresStore {
         request: CreateAccountRequest,
         mask_secrets: bool,
     ) -> anyhow::Result<Account> {
-        crate::accounts::platform_rules::validate(
-            request.platform,
-            request.auth_type,
-            request.header_profile,
-            request.append_beta_query,
-        )?;
-        validate_account_input(
-            &request.name,
-            &request.base_url,
-            request.max_concurrent_requests,
-        )?;
-        crate::accounts::validate_account_fields(
-            request.proxy_url.as_deref(),
-            request.cost_multiplier,
-            &request.overrides,
-        )?;
-        let model_mapping_rules =
-            normalize_account_model_mapping_rules(request.model_mapping_rules);
-        let model_mapping_rules_value = serde_json::to_value(&model_mapping_rules)?;
-        let supported_models = crate::models::support::normalize_supported_models_for_platform(
-            request.platform,
-            request.supported_models,
-        );
-        let supported_models_value = serde_json::to_value(&supported_models)?;
-        validate_account_route_rules(&request.route_rules)?;
-        let route_rules = normalize_route_rules(&request.route_rules);
-        let route_rules_value = serde_json::to_value(&route_rules)?;
-        let header_overrides = normalize_account_header_overrides(request.header_overrides)?;
-        let header_overrides_value = serde_json::to_value(&header_overrides)?;
+        let account = normalize_new_account(request)?;
+        let mut tx = self.pool.begin().await?;
         let row = sqlx::query(
-            r#"
-            INSERT INTO accounts (
-                name, base_url, api_key, auth_type, enabled, priority,
-                max_concurrent_requests, usage_projection_mode, stream_response_mode,
-                auto_disable_policy, pre_output_stream_retry_mode,
-                header_profile, append_beta_query, header_overrides,
-                wire_profile, tls_profile,
-                normalize_model_version_dots, model_mapping_mode,
-                model_mapping_require_match, model_mapping_rules, supported_models,
-                route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides, raw_usage_source, model_filter_mode, platform, updated_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, now())
-            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                      max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                      auto_disable_policy, pre_output_stream_retry_mode,
-                      header_profile, append_beta_query, header_overrides,
-                      wire_profile, tls_profile,
-                      auto_disabled, auto_disabled_reason, auto_disabled_at,
-                      auto_disabled_until, auto_disabled_last_error,
-                      normalize_model_version_dots, model_mapping_mode,
-                      model_mapping_require_match, model_mapping_rules, supported_models,
-                      route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                      revision, created_at, updated_at
-            "#,
-        )
-        .bind(request.name.trim())
-        .bind(request.base_url.trim().trim_end_matches('/'))
-        .bind(request.api_key.trim())
-        .bind(request.auth_type.as_str())
-        .bind(request.enabled)
-        .bind(request.priority)
-        .bind(request.max_concurrent_requests as i32)
-        .bind(request.usage_projection_mode.as_str())
-        .bind(request.stream_response_mode.map(|mode| mode.as_str()))
-        .bind(request.auto_disable_policy.as_str())
-        .bind(request.pre_output_stream_retry_mode.as_str())
-        .bind(request.header_profile.as_str())
-        .bind(request.append_beta_query)
-        .bind(header_overrides_value)
-        .bind(request.wire_profile.as_str())
-        .bind(request.tls_profile.as_str())
-        .bind(false)
-        .bind(request.model_mapping_mode.as_str())
-        .bind(request.model_mapping_require_match)
-        .bind(model_mapping_rules_value)
-        .bind(supported_models_value)
-        .bind(request.route_mode.as_str())
-        .bind(route_rules_value)
-        .bind(request.notes.map(|notes| notes.trim().to_string()))
-        .bind(&request.tags)
-        .bind(request.proxy_url.as_deref().filter(|url| !url.trim().is_empty()))
-        .bind(request.cost_multiplier)
-        .bind(serde_json::to_value(&request.overrides)?)
-        .bind(request.raw_usage_source.as_str())
-        .bind(request.model_filter_mode.as_str())
-        .bind(request.platform.as_str())
-        .fetch_one(&self.pool)
-        .await?;
-        account_from_row(row, mask_secrets)
+            "INSERT INTO accounts (name,base_url,api_key,auth_type,platform,storage_version) VALUES ($1,$2,'',$3,$4,1) RETURNING id,created_at"
+        ).bind(&account.name).bind(&account.base_url).bind(account.auth_type.as_str())
+            .bind(account.platform.as_str()).fetch_one(&mut *tx).await?;
+        let id: i64 = row.try_get("id")?;
+        let mut account =
+            Account::from_create(account, u64::try_from(id)?, row.try_get("created_at")?);
+        account.updated_at = account.created_at;
+        super::account_storage::persist_normalized_account(&mut tx, &account).await?;
+        let account = load_normalized_account_in_tx(&mut tx, account.id).await?;
+        tx.commit().await?;
+        let account = account.ok_or_else(|| anyhow::anyhow!("账号关系写入后无法读回"))?;
+        Ok(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        })
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -305,192 +149,67 @@ impl PostgresStore {
         request: UpdateAccountRequest,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let Some(current) = self.get_account(id, false).await? else {
+        let id_i64 = i64::try_from(id)?;
+        let mut tx = self.pool.begin().await?;
+        let exists = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id_i64)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if exists.is_none() {
+            tx.rollback().await?;
             return Ok(None);
+        }
+        let Some(mut account) = load_normalized_account_in_tx(&mut tx, id).await? else {
+            anyhow::bail!("账号关系主记录缺失");
         };
-        anyhow::ensure!(
-            request
-                .platform
-                .is_none_or(|platform| platform == current.platform),
-            "账号平台创建后不可修改"
+        account.apply_update(request)?;
+        account.name = account.name.trim().to_owned();
+        account.base_url = account.base_url.trim().trim_end_matches('/').to_owned();
+        account.header_overrides = normalize_account_header_overrides(account.header_overrides)?;
+        account.model_mapping_rules =
+            normalize_account_model_mapping_rules(account.model_mapping_rules);
+        account.supported_models = crate::models::support::normalize_supported_models_for_platform(
+            account.platform,
+            account.supported_models,
         );
-        let name = request.name.unwrap_or(current.name).trim().to_string();
-        let base_url = request
-            .base_url
-            .unwrap_or(current.base_url)
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
-        let api_key = request
-            .api_key
-            .filter(|value| !value.trim().is_empty())
-            .or(current.api_key)
-            .unwrap_or_default();
-        let auth_type = request.auth_type.unwrap_or(current.auth_type);
-        let enabled = request.enabled.unwrap_or(current.enabled);
-        let priority = request.priority.unwrap_or(current.priority);
-        let max_concurrent_requests = request
-            .max_concurrent_requests
-            .unwrap_or(current.max_concurrent_requests);
-        let usage_projection_mode = request
-            .usage_projection_mode
-            .unwrap_or(current.usage_projection_mode);
-        let raw_usage_source = request.raw_usage_source.unwrap_or(current.raw_usage_source);
-        let model_filter_mode = request
-            .model_filter_mode
-            .unwrap_or(current.model_filter_mode);
-        let stream_response_mode = request
-            .stream_response_mode
-            .unwrap_or(current.stream_response_mode);
-        let auto_disable_policy = request
-            .auto_disable_policy
-            .unwrap_or(current.auto_disable_policy);
-        let pre_output_stream_retry_mode = request
-            .pre_output_stream_retry_mode
-            .unwrap_or(current.pre_output_stream_retry_mode);
-        let header_profile = request.header_profile.unwrap_or(current.header_profile);
-        let append_beta_query = request
-            .append_beta_query
-            .unwrap_or(current.append_beta_query);
-        let header_overrides = request
-            .header_overrides
-            .map(normalize_account_header_overrides)
-            .transpose()?
-            .unwrap_or(current.header_overrides);
-        let header_overrides_value = serde_json::to_value(&header_overrides)?;
-        let wire_profile = request.wire_profile.unwrap_or(current.wire_profile);
-        let tls_profile = request.tls_profile.unwrap_or(current.tls_profile);
-        let model_mapping_mode = request
-            .model_mapping_mode
-            .unwrap_or(current.model_mapping_mode);
-        let model_mapping_require_match = request
-            .model_mapping_require_match
-            .unwrap_or(current.model_mapping_require_match);
-        let model_mapping_rules = request
-            .model_mapping_rules
-            .map(normalize_account_model_mapping_rules)
-            .unwrap_or(current.model_mapping_rules);
-        let model_mapping_rules_value = serde_json::to_value(&model_mapping_rules)?;
-        let supported_models = request
-            .supported_models
-            .map(|models| {
-                crate::models::support::normalize_supported_models_for_platform(
-                    current.platform,
-                    models,
-                )
-            })
-            .unwrap_or(current.supported_models);
-        let supported_models_value = serde_json::to_value(&supported_models)?;
-        let route_mode = request.route_mode.unwrap_or(current.route_mode);
-        let route_rules = request
-            .route_rules
-            .map(|rules| {
-                validate_account_route_rules(&rules)?;
-                Ok::<_, anyhow::Error>(normalize_route_rules(&rules))
-            })
-            .transpose()?
-            .unwrap_or(current.route_rules);
-        let route_rules_value = serde_json::to_value(&route_rules)?;
-        let notes = request.notes.or(current.notes);
-        let tags = request.tags.unwrap_or(current.tags);
-        let proxy_url = request
-            .proxy_url
-            .unwrap_or(current.proxy_url)
-            .filter(|url| !url.trim().is_empty());
-        let cost_multiplier = request.cost_multiplier.unwrap_or(current.cost_multiplier);
-        let overrides = request.overrides.unwrap_or(current.overrides);
-        crate::accounts::validate_account_fields(
-            proxy_url.as_deref(),
-            cost_multiplier,
-            &overrides,
+        validate_account_input(
+            &account.name,
+            &account.base_url,
+            account.max_concurrent_requests,
         )?;
         crate::accounts::platform_rules::validate(
-            current.platform,
-            auth_type,
-            header_profile,
-            append_beta_query,
+            account.platform,
+            account.auth_type,
+            account.header_profile,
+            account.append_beta_query,
         )?;
-        validate_account_input(&name, &base_url, max_concurrent_requests)?;
-        let row = sqlx::query(
-            r#"
-            UPDATE accounts
-            SET name = $2,
-                base_url = $3,
-                api_key = $4,
-                auth_type = $5,
-                enabled = $6,
-                priority = $7,
-                max_concurrent_requests = $8,
-                usage_projection_mode = $9,
-                stream_response_mode = $10,
-                auto_disable_policy = $11,
-                pre_output_stream_retry_mode = $12,
-                header_profile = $13,
-                append_beta_query = $14,
-                header_overrides = $15,
-                wire_profile = $16,
-                tls_profile = $17,
-                normalize_model_version_dots = $18,
-                model_mapping_mode = $19,
-                model_mapping_require_match = $20,
-                model_mapping_rules = $21,
-                supported_models = $22,
-                route_mode = $23,
-                route_rules = $24,
-                notes = $25,
-                tags = $26, proxy_url = $27, cost_multiplier = $28, overrides = $29,
-                raw_usage_source = $30,
-                model_filter_mode = $31,
-                revision = revision + 1,
-                updated_at = now()
-            WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                      max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                      auto_disable_policy, pre_output_stream_retry_mode,
-                      header_profile, append_beta_query, header_overrides,
-                      wire_profile, tls_profile,
-                      auto_disabled, auto_disabled_reason, auto_disabled_at,
-                      auto_disabled_until, auto_disabled_last_error,
-                      normalize_model_version_dots, model_mapping_mode,
-                      model_mapping_require_match, model_mapping_rules, supported_models,
-                      route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                      revision, created_at, updated_at
-            "#,
-        )
-        .bind(id as i64)
-        .bind(name)
-        .bind(base_url)
-        .bind(api_key.trim())
-        .bind(auth_type.as_str())
-        .bind(enabled)
-        .bind(priority)
-        .bind(max_concurrent_requests as i32)
-        .bind(usage_projection_mode.as_str())
-        .bind(stream_response_mode.map(|mode| mode.as_str()))
-        .bind(auto_disable_policy.as_str())
-        .bind(pre_output_stream_retry_mode.as_str())
-        .bind(header_profile.as_str())
-        .bind(append_beta_query)
-        .bind(header_overrides_value)
-        .bind(wire_profile.as_str())
-        .bind(tls_profile.as_str())
-        .bind(false)
-        .bind(model_mapping_mode.as_str())
-        .bind(model_mapping_require_match)
-        .bind(model_mapping_rules_value)
-        .bind(supported_models_value)
-        .bind(route_mode.as_str())
-        .bind(route_rules_value)
-        .bind(notes)
-        .bind(tags)
-        .bind(proxy_url)
-        .bind(cost_multiplier)
-        .bind(serde_json::to_value(&overrides)?)
-        .bind(raw_usage_source.as_str())
-        .bind(model_filter_mode.as_str())
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(Some(account_from_row(row, mask_secrets)?))
+        crate::accounts::validate_account_fields(
+            account.proxy_url.as_deref(),
+            account.cost_multiplier,
+            &account.overrides,
+        )?;
+        validate_account_route_rules(&account.route_rules)?;
+        account.route_rules = normalize_route_rules(&account.route_rules);
+        account.revision = account
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("账号 revision 溢出"))?;
+        account.updated_at = Utc::now();
+        super::account_storage::persist_normalized_account(&mut tx, &account).await?;
+        sqlx::query("UPDATE accounts SET name=$2,base_url=$3,auth_type=$4,revision=$5,updated_at=$6 WHERE id=$1")
+            .bind(id_i64).bind(&account.name).bind(&account.base_url).bind(account.auth_type.as_str())
+            .bind(account.revision as i64).bind(account.updated_at).execute(&mut *tx).await?;
+        let account = load_normalized_account_in_tx(&mut tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("账号关系写入后无法读回"))?;
+        tx.commit().await?;
+        Ok(Some(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        }))
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -518,32 +237,39 @@ impl PostgresStore {
         enabled: bool,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE accounts
-            SET enabled = $2,
-                revision = revision + 1,
-                updated_at = now()
-            WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                      max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                      auto_disable_policy, pre_output_stream_retry_mode,
-                      header_profile, append_beta_query, header_overrides,
-                      wire_profile, tls_profile,
-                      auto_disabled, auto_disabled_reason, auto_disabled_at,
-                      auto_disabled_until, auto_disabled_last_error,
-                      normalize_model_version_dots, model_mapping_mode,
-                      model_mapping_require_match, model_mapping_rules, supported_models,
-                      route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                      revision, created_at, updated_at
-            "#,
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
-        .bind(id as i64)
-        .bind(enabled)
-        .fetch_optional(&self.pool)
+        .bind(i64::try_from(id)?)
+        .fetch_optional(&mut *tx)
         .await?;
-        row.map(|row| account_from_row(row, mask_secrets))
-            .transpose()
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let revision: Option<i64> = sqlx::query_scalar(
+            "UPDATE upstream_targets SET enabled=$2,revision=revision+1,updated_at=now() WHERE target_id=$1 AND deleted_at IS NULL RETURNING revision"
+        ).bind(i64::try_from(id)?).bind(enabled).fetch_optional(&mut *tx).await?;
+        let Some(revision) = revision else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        sqlx::query("UPDATE accounts SET enabled=$2,revision=$3,updated_at=now() WHERE id=$1")
+            .bind(id as i64)
+            .bind(enabled)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+        let account = load_normalized_account_in_tx(&mut tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("账号关系写入后无法读回"))?;
+        tx.commit().await?;
+        Ok(Some(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        }))
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -562,50 +288,85 @@ impl PostgresStore {
         supported_models: Vec<String>,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let Some(account) = self.get_account(id, false).await? else {
-            return Ok(None);
-        };
-        let supported_models = crate::models::support::normalize_supported_models_for_platform(
-            account.platform,
-            supported_models,
-        );
-        let supported_models_value = serde_json::to_value(&supported_models)?;
-        let row = sqlx::query(
-            r#"
-            UPDATE accounts
-            SET supported_models = $2,
-                revision = revision + 1,
-                updated_at = now()
-            WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                      max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                      auto_disable_policy, pre_output_stream_retry_mode,
-                      header_profile, append_beta_query, header_overrides,
-                      wire_profile, tls_profile,
-                      auto_disabled, auto_disabled_reason, auto_disabled_at,
-                      auto_disabled_until, auto_disabled_last_error,
-                      normalize_model_version_dots, model_mapping_mode,
-                      model_mapping_require_match, model_mapping_rules, supported_models,
-                      route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                      revision, created_at, updated_at
-            "#,
+        let mut tx = self.pool.begin().await?;
+        let target: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(id as i64)
-        .bind(supported_models_value)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
-        row.map(|row| account_from_row(row, mask_secrets))
-            .transpose()
+        if target.is_none() {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let platform: String =
+            sqlx::query_scalar("SELECT adapter_id FROM upstream_targets WHERE target_id=$1")
+                .bind(id as i64)
+                .fetch_one(&mut *tx)
+                .await?;
+        let platform = decode_account_platform(&platform)?;
+        let models = crate::models::support::normalize_supported_models_for_platform(
+            platform,
+            supported_models,
+        );
+        let revision: i64 = sqlx::query_scalar("UPDATE upstream_targets SET revision=revision+1,updated_at=now() WHERE target_id=$1 RETURNING revision")
+            .bind(id as i64).fetch_one(&mut *tx).await?;
+        sqlx::query("DELETE FROM target_model_rules WHERE target_id=$1")
+            .bind(id as i64)
+            .execute(&mut *tx)
+            .await?;
+        for (position, model) in models.iter().enumerate() {
+            sqlx::query("INSERT INTO target_model_rules(target_id,position,pattern,revision) VALUES($1,$2,$3,$4)")
+                .bind(id as i64).bind(i32::try_from(position)?).bind(model).bind(revision).execute(&mut *tx).await?;
+        }
+        sqlx::query(
+            "UPDATE target_model_settings SET revision=$2,updated_at=now() WHERE target_id=$1",
+        )
+        .bind(id as i64)
+        .bind(revision)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE accounts SET revision=$2,updated_at=now() WHERE id=$1")
+            .bind(id as i64)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+        let account = load_normalized_account_in_tx(&mut tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("账号关系写入后无法读回"))?;
+        tx.commit().await?;
+        Ok(Some(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        }))
     }
 
     pub async fn soft_delete_account(&self, id: u64) -> anyhow::Result<bool> {
-        let result = sqlx::query(
-            "UPDATE accounts SET deleted_at = now(), revision = revision + 1, updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(id as i64)
-        .execute(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(result.rows_affected() > 0)
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let revision: Option<i64>=sqlx::query_scalar("UPDATE upstream_targets SET deleted_at=now(),revision=revision+1,updated_at=now() WHERE target_id=$1 AND deleted_at IS NULL RETURNING revision")
+            .bind(id as i64).fetch_optional(&mut *tx).await?;
+        if let Some(revision) = revision {
+            sqlx::query(
+                "UPDATE accounts SET deleted_at=now(),revision=$2,updated_at=now() WHERE id=$1",
+            )
+            .bind(id as i64)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(revision.is_some())
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -627,33 +388,39 @@ impl PostgresStore {
         id: u64,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE accounts
-            SET auto_disabled = false,
-                auto_disabled_reason = NULL,
-                auto_disabled_at = NULL,
-                auto_disabled_until = NULL,
-                auto_disabled_last_error = NULL,
-                revision = revision + 1,
-                updated_at = now()
-            WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
-                      max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                      auto_disable_policy, pre_output_stream_retry_mode,
-                      auto_disabled, auto_disabled_reason, auto_disabled_at,
-                      auto_disabled_until, auto_disabled_last_error,
-                      normalize_model_version_dots, model_mapping_mode,
-                      model_mapping_require_match, model_mapping_rules, supported_models,
-                      route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides,
-                      revision, created_at, updated_at
-            "#,
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(id as i64)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
-        row.map(|row| account_from_row(row, mask_secrets))
-            .transpose()
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        let revision: Option<i64>=sqlx::query_scalar("UPDATE upstream_targets SET revision=revision+1,updated_at=now() WHERE target_id=$1 AND deleted_at IS NULL RETURNING revision")
+            .bind(id as i64).fetch_optional(&mut *tx).await?;
+        let Some(revision) = revision else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        sqlx::query("UPDATE target_health_state SET auto_disabled=false,auto_disabled_reason=NULL,auto_disabled_at=NULL,auto_disabled_until=NULL,auto_disabled_last_error=NULL,revision=$2,updated_at=now() WHERE target_id=$1")
+            .bind(id as i64).bind(revision).execute(&mut *tx).await?;
+        sqlx::query("UPDATE accounts SET revision=$2,updated_at=now() WHERE id=$1")
+            .bind(id as i64)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+        let account = load_normalized_account_in_tx(&mut tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("账号关系健康状态缺失"))?;
+        tx.commit().await?;
+        Ok(Some(if mask_secrets {
+            account.masked_for_admin_response()
+        } else {
+            account
+        }))
     }
 
     #[cfg(test)]
@@ -684,39 +451,74 @@ impl PostgresStore {
         let until = if duration_secs == 0 {
             None
         } else {
-            Some(Utc::now() + chrono::Duration::seconds(duration_secs as i64))
+            Some(
+                Utc::now()
+                    + chrono::Duration::seconds(i64::try_from(duration_secs).unwrap_or(i64::MAX)),
+            )
         };
-        let result = sqlx::query(
-            r#"
-            UPDATE accounts
-            SET auto_disabled = true,
-                auto_disabled_reason = $2,
-                auto_disabled_at = now(),
-                auto_disabled_until = $3,
-                auto_disabled_last_error = $4,
-                revision = revision + 1,
-                updated_at = now()
-            WHERE id = $1
-              AND revision = $5
-              AND deleted_at IS NULL
-              AND (
-                  auto_disabled = false
-                  OR (auto_disabled_until IS NOT NULL AND auto_disabled_until <= now())
-              )
-            "#,
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
-        .bind(id as i64)
-        .bind(reason)
-        .bind(until)
-        .bind(last_error)
-        .bind(
-            i64::try_from(expected_revision)
-                .map_err(|_| anyhow::anyhow!("账号 revision 超出 PgSQL BIGINT 范围"))?,
-        )
-        .execute(&self.pool)
+        .bind(i64::try_from(id)?)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(result.rows_affected() == 1)
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let revision: Option<i64>=sqlx::query_scalar(
+            "UPDATE upstream_targets SET revision=revision+1,updated_at=now() WHERE target_id=$1 AND revision=$2 AND deleted_at IS NULL AND (NOT EXISTS (SELECT 1 FROM target_health_state h WHERE h.target_id=$1 AND h.auto_disabled=true AND (h.auto_disabled_until IS NULL OR h.auto_disabled_until>now()))) RETURNING revision"
+        ).bind(i64::try_from(id)?).bind(i64::try_from(expected_revision)?)
+            .fetch_optional(&mut *tx).await?;
+        if let Some(revision) = revision {
+            let updated=sqlx::query("UPDATE target_health_state SET auto_disabled=true,auto_disabled_reason=$2,auto_disabled_at=now(),auto_disabled_until=$3,auto_disabled_last_error=$4,revision=$5,updated_at=now() WHERE target_id=$1")
+                .bind(id as i64).bind(reason).bind(until).bind(last_error).bind(revision)
+                .execute(&mut *tx).await?;
+            anyhow::ensure!(updated.rows_affected() == 1, "账号关系健康状态缺失");
+            sqlx::query("UPDATE accounts SET revision=$2,updated_at=now() WHERE id=$1")
+                .bind(id as i64)
+                .bind(revision)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(revision.is_some())
     }
+}
+
+pub(super) fn normalize_new_account(
+    mut request: CreateAccountRequest,
+) -> anyhow::Result<CreateAccountRequest> {
+    anyhow::ensure!(!request.api_key.trim().is_empty(), "api_key 不能为空");
+    request.name = request.name.trim().to_owned();
+    request.base_url = request.base_url.trim().trim_end_matches('/').to_owned();
+    validate_account_input(
+        &request.name,
+        &request.base_url,
+        request.max_concurrent_requests,
+    )?;
+    crate::accounts::platform_rules::validate(
+        request.platform,
+        request.auth_type,
+        request.header_profile,
+        request.append_beta_query,
+    )?;
+    crate::accounts::validate_account_fields(
+        request.proxy_url.as_deref(),
+        request.cost_multiplier,
+        &request.overrides,
+    )?;
+    validate_account_route_rules(&request.route_rules)?;
+    request.header_overrides = normalize_account_header_overrides(request.header_overrides)?;
+    request.model_mapping_rules =
+        normalize_account_model_mapping_rules(request.model_mapping_rules);
+    request.supported_models = crate::models::support::normalize_supported_models_for_platform(
+        request.platform,
+        request.supported_models,
+    );
+    request.route_rules = normalize_route_rules(&request.route_rules);
+    Ok(request)
 }
 
 pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<AccountEligibility> {
@@ -834,7 +636,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
     })
 }
 
-fn decode_account_platform(value: &str) -> anyhow::Result<Platform> {
+pub(super) fn decode_account_platform(value: &str) -> anyhow::Result<Platform> {
     Platform::parse(value).ok_or_else(|| anyhow::anyhow!("platform 值无效"))
 }
 
@@ -1071,7 +873,7 @@ pub(super) fn account_from_row_with_policy(
     }
     let proxy_url: Option<String> = row.try_get("proxy_url")?;
     let cost_multiplier: f64 = row.try_get("cost_multiplier")?;
-    let overrides = serde_json::from_value(row.try_get("overrides")?)?;
+    let overrides = super::account_storage::decode_legacy_overrides(row.try_get("overrides")?)?;
     if strict_dispatch {
         crate::accounts::platform_rules::validate(
             platform,

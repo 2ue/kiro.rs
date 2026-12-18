@@ -4,7 +4,7 @@ use super::postgres::{PostgresStore, PostgresUsageStore};
 use super::redis::RedisStore;
 use crate::usage::key_limits::KeyUsageDelta;
 use crate::usage::ports::{
-    KeyUsageCounterStore, KeyUsageHistory, UsageDashboardAccountBillingData,
+    KeyUsageCounterStore, KeyUsageHistory, KeyUsageUpdate, UsageDashboardAccountBillingData,
     UsageDashboardBreakdownData, UsageDashboardSeriesData, UsageDashboardTopData,
     UsageDashboardWindowsData, UsageFuture, UsageObservability, UsagePersistence,
 };
@@ -266,16 +266,8 @@ impl KeyUsageCounterStore for RedisStore {
     ) -> UsageFuture<'a, anyhow::Result<Option<f64>>> {
         Box::pin(RedisStore::hash_get_f64(self, key, field))
     }
-    fn hash_incr_by_float<'a>(
-        &'a self,
-        key: &'a str,
-        marker: &'a str,
-        fields: &'a [(&'a str, f64)],
-        ttl_secs: Option<u64>,
-    ) -> UsageFuture<'a, anyhow::Result<()>> {
-        Box::pin(RedisStore::hash_incr_by_float(
-            self, key, marker, fields, ttl_secs,
-        ))
+    fn apply_key_usage(&self, update: KeyUsageUpdate) -> UsageFuture<'_, anyhow::Result<()>> {
+        Box::pin(RedisStore::apply_key_usage(self, update))
     }
     fn hash_init_if_absent<'a>(
         &'a self,

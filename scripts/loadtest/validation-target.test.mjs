@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { resolveLoadTarget } from './validation-target.mjs'
 
 const RUNNERS = ['pool-load-runner.mjs', 'pool-conversation-load-runner.mjs']
+const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url))
 
 test('accepts explicit loopback and explicit remote targets for five rounds', () => {
   for (let round = 0; round < 5; round += 1) {
@@ -55,7 +57,7 @@ test('rejects protected port 9022 through every loopback spelling for five round
 
 test('load runners contain no protected service or default-key fallback', () => {
   for (const runner of RUNNERS) {
-    const source = fs.readFileSync(path.join(import.meta.dirname, runner), 'utf8')
+    const source = fs.readFileSync(path.join(SCRIPT_DIRECTORY, runner), 'utf8')
     assert.match(source, /resolveLoadTarget\(args\)/)
     assert.doesNotMatch(source, /127\.0\.0\.1:9022/)
     assert.doesNotMatch(source, /sk-claude-pool-local-debug/)

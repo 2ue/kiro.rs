@@ -51,7 +51,7 @@ import {
   downloadRoutePolicyFile,
   routeFromImportedPolicy,
 } from "@/features/cache-policies/route-policy-transfer";
-import { useCacheStrategyCatalog, useRoutes, useUpdateRoutes } from "@/hooks/use-routes";
+import { useCacheStrategyCatalog, useRouteSnapshot, useUpdateRoutes } from "@/hooks/use-routes";
 import { extractErrorMessage } from "@/lib/utils";
 import type { Platform, RouteConfig } from "@/types/routes";
 import type { PromptCacheStrategyType, RuntimeConfig } from "@/types/api";
@@ -217,7 +217,7 @@ interface CreatorState {
 export function RoutesPage() {
   const runtime = useRuntimeConfig();
   const accounts = useAccounts();
-  const query = useRoutes();
+  const query = useRouteSnapshot();
   const update = useUpdateRoutes();
   const strategyCatalog = useCacheStrategyCatalog();
   const navigate = useNavigate();
@@ -228,7 +228,7 @@ export function RoutesPage() {
 
   const save = async (routes: RouteConfig[], message = "路由已保存") => {
     try {
-      await update.mutateAsync(routes);
+      await update.mutateAsync({ routes, etag: query.data?.etag });
       toast.success(message);
     } catch (error) {
       toast.error(extractErrorMessage(error));
@@ -239,7 +239,7 @@ export function RoutesPage() {
   if (query.error)
     return <ErrorState title="加载路由失败" message={extractErrorMessage(query.error)} action={<Button variant="outline" onClick={() => query.refetch()}>重试</Button>} />;
 
-  const routes = query.data ?? [];
+  const routes = query.data?.routes ?? [];
   const sorted = sortRoutes(routes);
   const builtinCount = routes.filter((r) => isBuiltinRoute(r.prefix)).length;
   const customCount = routes.length - builtinCount;
@@ -337,7 +337,7 @@ export function RoutesPage() {
     const cachePolicy = sourceStrategy === creator.strategy ? bound.cachePolicy : { cacheType: creator.strategy };
     const next: RouteConfig = { ...bound, cachePolicy, id: 0, prefix: normalizedNewPrefix, name: creator.routeName.trim() || newAddress, enabled: true };
     try {
-      const saved = await update.mutateAsync([...routes, next]);
+      const { routes: saved } = await update.mutateAsync({ routes: [...routes, next], etag: query.data?.etag });
       const created = saved.find((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
       toast.success(`路由 ${newAddress} 已创建`);
       setCreator(null);

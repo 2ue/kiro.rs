@@ -1,6 +1,16 @@
 #[allow(unused_imports)]
 use super::*;
 
+fn active_usage_rollup_ids(rows: &[sqlx::postgres::PgRow]) -> Result<Vec<String>, sqlx::Error> {
+    rows.iter()
+        .try_fold(Vec::new(), |mut ids, row| -> Result<_, sqlx::Error> {
+            if row.try_get::<bool, _>("rollup_active")? {
+                ids.push(row.try_get::<String, _>("id")?);
+            }
+            Ok(ids)
+        })
+}
+
 #[derive(Debug, Clone)]
 pub struct UsageCleanupPreview {
     pub matched_rows: u64,
@@ -345,31 +355,29 @@ impl PostgresUsageStore {
         }
         let batch_result = async {
             let victim_rows = sqlx::query(
-                r#"
-                WITH victims AS (
-                    SELECT id, platform, data, rollup_active, platform_rollup_generation, created_at
-                    FROM usage_records
-                    WHERE deleted_at IS NULL
-                      AND created_at < $1
-                    ORDER BY created_at ASC, id ASC
-                    LIMIT $2
-                    FOR UPDATE SKIP LOCKED
-                )
-                UPDATE usage_records AS u
-                SET deleted_at = now(),
-                    rollup_active = CASE WHEN $3 THEN false ELSE true END,
-                    updated_at = now()
-                FROM victims AS v
-                WHERE u.id = v.id
-                RETURNING v.platform, v.data, v.rollup_active, v.platform_rollup_generation, v.created_at
-                "#,
+                "SELECT id, rollup_active, platform_rollup_generation, created_at
+                 FROM usage_records WHERE deleted_at IS NULL AND created_at < $1
+                 ORDER BY created_at ASC, id ASC LIMIT $2 FOR UPDATE SKIP LOCKED",
             )
             .bind(cutoff)
             .bind(usize_to_i64(batch_size))
-            .bind(include_summary)
             .fetch_all(&mut *tx)
             .await?;
             let processed_rows = victim_rows.len() as u64;
+            let ids = victim_rows
+                .iter()
+                .map(|row| row.try_get::<String, _>("id"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rollup_ids = active_usage_rollup_ids(&victim_rows)?;
+            let rollup_records = if include_summary {
+                super::usage_storage::load_usage_records_by_ids(&mut tx, rollup_ids.clone()).await?
+            } else {
+                Vec::new()
+            };
+            if !ids.is_empty() {
+                sqlx::query("UPDATE usage_records SET deleted_at=now(), rollup_active=CASE WHEN $2 THEN false ELSE true END, updated_at=now() WHERE id=ANY($1)")
+                    .bind(&ids).bind(include_summary).execute(&mut *tx).await?;
+            }
             if processed_rows > 0 {
                 let boundary=victim_rows.iter().try_fold(cutoff,|boundary,row| -> anyhow::Result<_> {
                     Ok(boundary.max(row.try_get::<DateTime<Utc>,_>("created_at")? + ChronoDuration::microseconds(1)))
@@ -380,21 +388,11 @@ impl PostgresUsageStore {
                 let mut rollups = UsageRollupBatchDelta::default();
                 let mut platform_rollups =
                     std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
-                for row in victim_rows {
-                    if row.try_get::<bool, _>("rollup_active")? {
-                        let value: serde_json::Value = row.try_get("data")?;
-                        let include_platform = value.get("platform").is_some();
-                        let mut record: UsageRecord = serde_json::from_value(value)?;
-                        record.platform =
-                            serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-                        apply_usage_record_legacy_cost_compatibility(&mut record);
-                        rollups.add_record_with_platform(&record, -1, include_platform);
-                        if row.try_get::<i64, _>("platform_rollup_generation")? > 0 {
-                            platform_rollups
-                                .entry(record.platform)
-                                .or_default()
-                                .add_record_with_platform(&record, -1, include_platform);
-                        }
+                for (record, include_platform, generation) in rollup_records {
+                    rollups.add_record_with_platform(&record, -1, include_platform);
+                    if generation > 0 {
+                        platform_rollups.entry(record.platform).or_default()
+                            .add_record_with_platform(&record, -1, include_platform);
                     }
                 }
                 rollups.apply(&mut tx).await?;
@@ -506,54 +504,56 @@ impl PostgresUsageStore {
         }
         let batch_result = async {
             let victim_rows = sqlx::query(
-                r#"
-                WITH victims AS (
-                    SELECT id, platform, data, rollup_active, platform_rollup_generation, created_at
-                    FROM usage_records
-                    WHERE (
-                        (deleted_at IS NULL AND created_at < $1)
-                        OR (deleted_at IS NOT NULL AND deleted_at < $1)
-                    )
-                    ORDER BY COALESCE(deleted_at, created_at) ASC, id ASC
-                    LIMIT $2
-                    FOR UPDATE SKIP LOCKED
-                )
-                DELETE FROM usage_records AS u
-                USING victims AS v
-                WHERE u.id = v.id
-                RETURNING v.platform, v.data, v.rollup_active, v.platform_rollup_generation, v.created_at
-                "#,
+                "SELECT id, rollup_active, platform_rollup_generation, created_at
+                 FROM usage_records WHERE (deleted_at IS NULL AND created_at < $1)
+                   OR (deleted_at IS NOT NULL AND deleted_at < $1)
+                 ORDER BY COALESCE(deleted_at, created_at) ASC, id ASC
+                 LIMIT $2 FOR UPDATE SKIP LOCKED",
             )
             .bind(cutoff)
             .bind(usize_to_i64(batch_size))
             .fetch_all(&mut *tx)
             .await?;
             let processed_rows = victim_rows.len() as u64;
+            let ids = victim_rows
+                .iter()
+                .map(|row| row.try_get::<String, _>("id"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rollup_ids = active_usage_rollup_ids(&victim_rows)?;
+            let rollup_records = if include_summary {
+                super::usage_storage::load_usage_records_by_ids(&mut tx, rollup_ids.clone()).await?
+            } else {
+                Vec::new()
+            };
+            if !ids.is_empty() {
+                sqlx::query("DELETE FROM usage_records WHERE id=ANY($1)")
+                    .bind(&ids)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             if processed_rows > 0 {
-                let boundary=victim_rows.iter().try_fold(cutoff,|boundary,row| -> anyhow::Result<_> {
-                    Ok(boundary.max(row.try_get::<DateTime<Utc>,_>("created_at")? + ChronoDuration::microseconds(1)))
-                })?;
-                note_platform_detail_cleanup_in_tx(&mut tx,None,boundary).await?;
+                let boundary =
+                    victim_rows
+                        .iter()
+                        .try_fold(cutoff, |boundary, row| -> anyhow::Result<_> {
+                            Ok(boundary.max(
+                                row.try_get::<DateTime<Utc>, _>("created_at")?
+                                    + ChronoDuration::microseconds(1),
+                            ))
+                        })?;
+                note_platform_detail_cleanup_in_tx(&mut tx, None, boundary).await?;
             }
             if include_summary {
                 let mut rollups = UsageRollupBatchDelta::default();
                 let mut platform_rollups =
                     std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
-                for row in victim_rows {
-                    if row.try_get::<bool, _>("rollup_active")? {
-                        let value: serde_json::Value = row.try_get("data")?;
-                        let include_platform = value.get("platform").is_some();
-                        let mut record: UsageRecord = serde_json::from_value(value)?;
-                        record.platform =
-                            serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-                        apply_usage_record_legacy_cost_compatibility(&mut record);
-                        rollups.add_record_with_platform(&record, -1, include_platform);
-                        if row.try_get::<i64, _>("platform_rollup_generation")? > 0 {
-                            platform_rollups
-                                .entry(record.platform)
-                                .or_default()
-                                .add_record_with_platform(&record, -1, include_platform);
-                        }
+                for (record, include_platform, generation) in rollup_records {
+                    rollups.add_record_with_platform(&record, -1, include_platform);
+                    if generation > 0 {
+                        platform_rollups
+                            .entry(record.platform)
+                            .or_default()
+                            .add_record_with_platform(&record, -1, include_platform);
                     }
                 }
                 rollups.apply(&mut tx).await?;
@@ -758,7 +758,7 @@ pub(super) async fn acquire_usage_record_commit_guards(
         ORDER BY lock_id
         "#,
     )
-    .bind(&lock_ids)
+    .bind(lock_ids)
     .fetch_all(&mut **tx)
     .await?;
     Ok(())

@@ -1,0 +1,2 @@
+ALTER TABLE usage_records
+    ALTER COLUMN data DROP NOT NULL;

@@ -178,6 +178,90 @@ pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMNS: &[RequiredPostgresColumn] = &
         column_name: "data",
     },
     RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "request_api_key_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "credential_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "target_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "target_name",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "route_prefix",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "upstream_model",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "first_token_latency_ms",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "response_latency_ms",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "structured_version",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_attempts",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_billing",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_token_snapshots",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_latency_details",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_error_details",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_artifacts",
+        column_name: "request_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "upstream_targets",
+        column_name: "adapter_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "target_credentials",
+        column_name: "secret_value",
+    },
+    RequiredPostgresColumn {
+        table_name: "target_headers",
+        column_name: "normalized_name",
+    },
+    RequiredPostgresColumn {
+        table_name: "target_model_mappings",
+        column_name: "target_model",
+    },
+    RequiredPostgresColumn {
+        table_name: "target_route_rules",
+        column_name: "route_pattern",
+    },
+    RequiredPostgresColumn {
+        table_name: "coordination_epochs",
+        column_name: "coordination_epoch",
+    },
+    RequiredPostgresColumn {
         table_name: "usage_rollup_totals",
         column_name: "total_original_cost_usd",
     },
@@ -315,8 +399,13 @@ pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     },
     UsageIndexDefinition {
         table: "usage_records",
-        name: "idx_usage_records_account_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_account_created ON usage_records (account_id, created_at DESC) WHERE deleted_at IS NULL",
+        name: "idx_usage_records_credential_created",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_credential_created ON usage_records (credential_id, created_at DESC, id DESC) WHERE deleted_at IS NULL",
+    },
+    UsageIndexDefinition {
+        table: "usage_records",
+        name: "idx_usage_records_pending",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_pending ON usage_records (id) WHERE structured_version=0",
     },
     UsageIndexDefinition {
         table: "usage_records",
@@ -325,18 +414,18 @@ pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     },
     UsageIndexDefinition {
         table: "usage_records",
-        name: "idx_usage_records_upstream_model_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_upstream_model_created ON usage_records ((data->>'upstreamModel'), created_at DESC) WHERE deleted_at IS NULL",
+        name: "idx_usage_records_upstream_model_created_v2",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_upstream_model_created_v2 ON usage_records (upstream_model, created_at DESC) WHERE deleted_at IS NULL",
     },
     UsageIndexDefinition {
         table: "usage_records",
-        name: "idx_usage_records_external_outbound_model_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_external_outbound_model_created ON usage_records ((data->>'externalOutboundModel'), created_at DESC) WHERE deleted_at IS NULL",
+        name: "idx_usage_records_external_outbound_model_created_v2",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_external_outbound_model_created_v2 ON usage_records (external_outbound_model, created_at DESC) WHERE deleted_at IS NULL",
     },
     UsageIndexDefinition {
         table: "usage_records",
-        name: "idx_usage_records_account_json_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_account_json_created ON usage_records ((data->>'accountId'), created_at DESC) WHERE deleted_at IS NULL",
+        name: "idx_usage_records_target_created",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_target_created ON usage_records (target_id, created_at DESC, id DESC) WHERE deleted_at IS NULL",
     },
     UsageIndexDefinition {
         table: "usage_records",
@@ -350,8 +439,18 @@ pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     },
     UsageIndexDefinition {
         table: "usage_records",
-        name: "idx_usage_records_request_api_key_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_request_api_key_created ON usage_records ((data->>'requestApiKeyId'), created_at DESC) WHERE deleted_at IS NULL",
+        name: "idx_usage_records_request_api_key_created_v2",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_request_api_key_created_v2 ON usage_records (request_api_key_id, created_at DESC, id DESC) WHERE deleted_at IS NULL",
+    },
+    UsageIndexDefinition {
+        table: "usage_records",
+        name: "idx_usage_records_route_created",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_route_created ON usage_records (route_prefix, created_at DESC, id DESC) WHERE deleted_at IS NULL",
+    },
+    UsageIndexDefinition {
+        table: "usage_attempts",
+        name: "idx_usage_attempts_target",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_attempts_target ON usage_attempts (target_id, request_id)",
     },
     UsageIndexDefinition {
         table: "usage_records",
@@ -398,7 +497,7 @@ pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     UsageIndexDefinition {
         table: "admin_audit_logs",
         name: "idx_admin_audit_logs_account_event_created",
-        sql: "CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_account_event_created ON admin_audit_logs ((detail->>'accountEvent'), created_at DESC) WHERE detail ? 'accountEvent'",
+        sql: "CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_account_event_created ON admin_audit_logs (account_event, created_at DESC) WHERE account_event IS NOT NULL",
     },
 ];
 
@@ -725,6 +824,82 @@ impl PostgresStore {
                 .await?;
                 run_versioned_migration_in_tx(
                     &mut tx,
+                    "accounts-normalized-v1",
+                    include_str!("sql/migrations/accounts_normalized_v1.sql"),
+                )
+                .await?;
+                // 先把旧账号 JSON 配置和凭据迁入关系表，再验证旧列已清空。
+                super::account_storage::sync_accounts_in_tx(&mut tx).await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "routes-relational-v1",
+                    include_str!("sql/migrations/routes_relational_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "configuration-fields-v1",
+                    include_str!("sql/migrations/configuration_fields_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "route-scenarios-fields-v1",
+                    include_str!("sql/migrations/route_scenarios_fields_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "route-scenarios-typed-fields-v2",
+                    include_str!("sql/migrations/route_scenarios_typed_fields_v2.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "admin-audit-structured-v1",
+                    include_str!("sql/migrations/admin_audit_structured_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "global-settings-v1",
+                    include_str!("sql/migrations/global_settings_v1.sql"),
+                )
+                .await?;
+                super::configuration_fields::upgrade_fields(&mut tx).await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "scenario-targets-v1",
+                    include_str!("sql/migrations/scenario_targets_v1.sql"),
+                )
+                .await?;
+                // The offline platform migration may have created new legacy snapshots.
+                super::scenario_storage::backfill_relational_route_sets_in_tx(&mut tx).await?;
+                if let Some(mut legacy) = sqlx::query_scalar::<_, Option<serde_json::Value>>(
+                    "SELECT config FROM runtime_config WHERE id='default'",
+                )
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten()
+                {
+                    if !legacy.is_null() {
+                        crate::config::routes::migrate_path_overrides_to_routes(&mut legacy);
+                        let config: Config = serde_json::from_value(legacy)?;
+                        config
+                            .routes
+                            .validate_with_config(&config)
+                            .map_err(anyhow::Error::msg)?;
+                        super::configuration_fields::save_config_in_tx(&mut tx, &config).await?;
+                    }
+                }
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "coordination-epochs-v1",
+                    include_str!("sql/migrations/coordination_epochs.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
                     "usage-platform-cleanup-v1",
                     include_str!("sql/migrations/usage_platform_cleanup_v1.sql"),
                 )
@@ -733,6 +908,30 @@ impl PostgresStore {
                     &mut tx,
                     "usage-platform-rollups-v1",
                     include_str!("sql/migrations/usage_platform_rollups_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-structured-storage-v1",
+                    include_str!("sql/migrations/usage_structured_storage_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-structured-metadata-v2",
+                    include_str!("sql/migrations/usage_structured_metadata_v2.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-structured-payload-retirement-v1",
+                    include_str!("sql/migrations/usage_structured_payload_retirement_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-detail-digest-v1",
+                    include_str!("sql/migrations/usage_detail_digest_v1.sql"),
                 )
                 .await?;
                 ensure_usage_indexes_if_startup_safe(&mut tx).await?;
@@ -835,6 +1034,16 @@ impl PostgresStore {
                 );
                 sqlx::query(&sql).execute(&mut *conn).await?;
             }
+            for name in [
+                "idx_usage_records_upstream_model_created",
+                "idx_usage_records_external_outbound_model_created",
+                "idx_usage_records_account_json_created",
+                "idx_usage_records_request_api_key_created",
+            ] {
+                sqlx::query(&format!("DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+                    .execute(&mut *conn)
+                    .await?;
+            }
             Ok::<(), anyhow::Error>(())
         }
         .await;
@@ -893,11 +1102,8 @@ pub(super) async fn execute_sql_statements(
     conn: &mut sqlx::pool::PoolConnection<Postgres>,
     sql: &str,
 ) -> anyhow::Result<()> {
-    for statement in sql.split(";") {
-        let statement = statement.trim();
-        if !statement.is_empty() {
-            sqlx::query(statement).execute(&mut **conn).await?;
-        }
+    for statement in split_sql_statements(sql) {
+        sqlx::query(&statement).execute(&mut **conn).await?;
     }
     Ok(())
 }
@@ -980,6 +1186,7 @@ pub(super) async fn ensure_usage_indexes_if_startup_safe(
 pub(super) async fn backfill_usage_overview_totals_in_tx(
     tx: &mut Transaction<'_, Postgres>,
 ) -> anyhow::Result<u64> {
+    super::usage_storage::require_structured_rollup_records(tx, None).await?;
     for table in ["usage_rollup_time_buckets", "usage_rollup_totals"] {
         sqlx::query(&format!(
             "UPDATE {table} SET account_cost_usd = 0, account_raw_tokens = 0 WHERE account_cost_usd <> 0 OR account_raw_tokens <> 0"
@@ -991,30 +1198,12 @@ pub(super) async fn backfill_usage_overview_totals_in_tx(
     let mut scanned = 0_u64;
     let mut last_id: Option<String> = None;
     loop {
-        let rows = sqlx::query(
-            r#"
-            SELECT id, platform, data
-            FROM usage_records
-            WHERE deleted_at IS NULL
-              AND rollup_active
-              AND ($1::text IS NULL OR id > $1)
-            ORDER BY id ASC
-            LIMIT 1000
-            "#,
-        )
-        .bind(last_id.as_deref())
-        .fetch_all(&mut **tx)
-        .await?;
+        let rows = super::usage_storage::load_rollup_records(tx, None, last_id.as_deref()).await?;
         if rows.is_empty() {
             break;
         }
-        for row in rows {
-            last_id = Some(row.try_get("id")?);
-            let value: serde_json::Value = row.try_get("data")?;
-            let include_platform = value.get("platform").is_some();
-            let mut record: UsageRecord = serde_json::from_value(value)?;
-            record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
-            apply_usage_record_legacy_cost_compatibility(&mut record);
+        for (id, record, include_platform, _) in rows {
+            last_id = Some(id);
             backfill.add_record(&record, include_platform);
             scanned += 1;
         }
@@ -1104,13 +1293,23 @@ pub(super) async fn backfill_usage_overview_totals_if_startup_safe(
         );
         return Ok(());
     }
+    let structured_pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM usage_records WHERE rollup_active AND structured_version=0)",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if structured_pending {
+        tracing::warn!(
+            "旧用量明细尚未结构化回填，跳过总览合计回填；先执行 maintenance usage-structured-backfill，再执行 maintenance usage-overview-totals-backfill"
+        );
+        return Ok(());
+    }
     if let Some((summarized, live)) = usage_rollups_exceed_live_records(tx).await? {
         tracing::warn!(
             summarized,
             live,
             "汇总表覆盖的历史多于现存明细，启动时跳过总览合计列回填，避免抹掉已删明细对应的统计"
         );
-        mark_usage_overview_totals_backfilled(tx).await?;
         return Ok(());
     }
     let scanned = backfill_usage_overview_totals_in_tx(tx).await?;
@@ -1156,6 +1355,17 @@ pub(super) async fn run_usage_exclusive_versioned_migration(
     Ok(())
 }
 
+// Only these frozen files shipped before Git enforced LF for checksummed SQL.
+fn legacy_crlf_checksum_matches(version: &str, sql: &str, applied: &str) -> bool {
+    matches!(
+        version,
+        PLATFORM_GEMINI_CATALOG_V1_VERSION
+            | "usage-platform-cleanup-v1"
+            | "usage-platform-rollups-v1"
+    ) && !sql.contains('\r')
+        && sha256_hex(&sql.replace('\n', "\r\n")) == applied
+}
+
 pub(super) async fn run_versioned_migration_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     version: &str,
@@ -1168,7 +1378,9 @@ pub(super) async fn run_versioned_migration_in_tx(
             .fetch_optional(&mut **tx)
             .await?;
     if let Some(applied_checksum) = applied_checksum {
-        if applied_checksum != checksum {
+        if applied_checksum != checksum
+            && !legacy_crlf_checksum_matches(version, sql, &applied_checksum)
+        {
             anyhow::bail!("schema migration {version} checksum mismatch");
         }
         return Ok(());
@@ -1192,13 +1404,129 @@ pub(super) async fn execute_sql_statements_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     sql: &str,
 ) -> anyhow::Result<()> {
-    for statement in sql.split(";") {
-        let statement = statement.trim();
-        if !statement.is_empty() {
-            sqlx::query(statement).execute(&mut **tx).await?;
-        }
+    for statement in split_sql_statements(sql) {
+        sqlx::query(&statement).execute(&mut **tx).await?;
     }
     Ok(())
+}
+
+fn split_sql_statements(sql: &str) -> Vec<String> {
+    let bytes = sql.as_bytes();
+    let mut statements = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    let mut single_quote = false;
+    let mut double_quote = false;
+    let mut line_comment = false;
+    let mut block_comment_depth = 0usize;
+    let mut dollar_tag: Option<Vec<u8>> = None;
+
+    while index < bytes.len() {
+        if line_comment {
+            if bytes[index] == b'\n' {
+                line_comment = false;
+            }
+            index += 1;
+            continue;
+        }
+        if block_comment_depth > 0 {
+            if bytes[index..].starts_with(b"/*") {
+                block_comment_depth += 1;
+                index += 2;
+            } else if bytes[index..].starts_with(b"*/") {
+                block_comment_depth -= 1;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if let Some(tag) = dollar_tag.as_ref() {
+            if bytes[index..].starts_with(tag) {
+                index += tag.len();
+                dollar_tag = None;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if single_quote {
+            if bytes[index] == b'\'' {
+                if index + 1 < bytes.len() && bytes[index + 1] == b'\'' {
+                    index += 2;
+                } else {
+                    single_quote = false;
+                    index += 1;
+                }
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if double_quote {
+            if bytes[index] == b'"' {
+                if index + 1 < bytes.len() && bytes[index + 1] == b'"' {
+                    index += 2;
+                } else {
+                    double_quote = false;
+                    index += 1;
+                }
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if bytes[index..].starts_with(b"--") {
+            line_comment = true;
+            index += 2;
+            continue;
+        }
+        if bytes[index..].starts_with(b"/*") {
+            block_comment_depth = 1;
+            index += 2;
+            continue;
+        }
+        match bytes[index] {
+            b'\'' => {
+                single_quote = true;
+                index += 1;
+            }
+            b'"' => {
+                double_quote = true;
+                index += 1;
+            }
+            b'$' => {
+                if let Some(end) = bytes[index + 1..].iter().position(|byte| *byte == b'$') {
+                    let end = index + 1 + end;
+                    let tag = &bytes[index..=end];
+                    let valid = tag.len() == 2
+                        || tag[1..tag.len() - 1]
+                            .iter()
+                            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+                    if valid {
+                        dollar_tag = Some(tag.to_vec());
+                        index = end + 1;
+                        continue;
+                    }
+                }
+                index += 1;
+            }
+            b';' => {
+                let statement = sql[start..index].trim();
+                if !statement.is_empty() {
+                    statements.push(statement.to_owned());
+                }
+                start = index + 1;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    let statement = sql[start..].trim();
+    if !statement.is_empty() {
+        statements.push(statement.to_owned());
+    }
+    statements
 }
 
 pub(super) const SCHEMA_SQL: &str = include_str!("sql/schema.sql");
@@ -1729,7 +2057,7 @@ mod platform_migration_tests {
     async fn legacy_record(store: &PostgresStore, record: &UsageRecord) {
         let mut tx = store.pool().begin().await.unwrap();
         assert!(upsert_usage_record_in_tx(&mut tx, record).await.unwrap());
-        sqlx::query("UPDATE usage_records SET data = data - 'platform' WHERE id = $1")
+        sqlx::query("UPDATE usage_records SET legacy_platform_present=false WHERE id = $1")
             .bind(&record.id)
             .execute(&mut *tx)
             .await
@@ -1789,7 +2117,7 @@ mod platform_migration_tests {
         .await
         .unwrap();
         assert_eq!(after, before);
-        let platforms: (String, String, bool) = sqlx::query_as("SELECT (SELECT platform FROM accounts LIMIT 1), platform, data ? 'platform' FROM usage_records WHERE id = 'legacy-platform-migration'")
+        let platforms: (String, String, bool) = sqlx::query_as("SELECT (SELECT platform FROM accounts LIMIT 1), platform, COALESCE(data ? 'platform', false) FROM usage_records WHERE id = 'legacy-platform-migration'")
             .fetch_one(store.pool()).await.unwrap();
         assert_eq!(
             platforms,
@@ -1883,6 +2211,10 @@ mod platform_migration_tests {
 #[cfg(test)]
 #[path = "schema_platform_g1_tests.rs"]
 mod platform_g1_tests;
+
+#[cfg(test)]
+#[path = "routes_relational_tests.rs"]
+mod routes_relational_tests;
 
 impl PostgresStore {
     async fn usage_platform_schema_issues(&self) -> anyhow::Result<Vec<String>> {

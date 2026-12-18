@@ -7,6 +7,7 @@ use super::catalog::PricingCatalog;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct AccountUsageSnapshot {
     pub total_input_tokens: i32,
     pub input_tokens: i32,
@@ -21,6 +22,12 @@ pub struct AccountUsageSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", from = "AccountBillingWire")]
 pub struct AccountBilling {
+    #[serde(default, skip_serializing)]
+    pub raw_cost_present: bool,
+    #[serde(default, skip_serializing)]
+    pub reported_cost_present: bool,
+    #[serde(default, skip_serializing)]
+    pub raw_cost_usage_present: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_input_tokens: Option<i32>,
     /// 上游实际返回的模型，只用于写用量记录顶层的 `upstreamResponseModel`，不随计费明细保存。
@@ -72,6 +79,12 @@ pub struct AccountBilling {
 #[serde(rename_all = "camelCase")]
 pub(super) struct AccountBillingWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_cost_present: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_cost_present: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_cost_usage_present: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_input_tokens: Option<i32>,
     /// 上游实际返回的模型，只用于写用量记录顶层的 `upstreamResponseModel`，不随计费明细保存。
     #[serde(skip)]
@@ -86,7 +99,8 @@ pub(super) struct AccountBillingWire {
     pub reported_usage: AccountUsageSnapshot,
     #[serde(default)]
     pub usage_projection_applied: bool,
-    pub raw_cost_usd: f64,
+    #[serde(default)]
+    pub raw_cost_usd: Option<f64>,
     #[serde(default)]
     pub shaped_cost_usd: f64,
     #[serde(default)]
@@ -94,7 +108,7 @@ pub(super) struct AccountBillingWire {
     #[serde(default)]
     pub profit_usd: f64,
     #[serde(default)]
-    pub reported_cost_usd: f64,
+    pub reported_cost_usd: Option<f64>,
     #[serde(default)]
     pub billable_cost_usd: f64,
     #[serde(default)]
@@ -120,6 +134,15 @@ pub(super) struct AccountBillingWire {
 impl From<AccountBillingWire> for AccountBilling {
     fn from(value: AccountBillingWire) -> Self {
         Self {
+            raw_cost_present: value
+                .raw_cost_present
+                .unwrap_or(value.raw_cost_usd.is_some()),
+            reported_cost_present: value
+                .reported_cost_present
+                .unwrap_or(value.reported_cost_usd.is_some()),
+            raw_cost_usage_present: value
+                .raw_cost_usage_present
+                .unwrap_or(value.raw_cost_usage.is_some()),
             request_input_tokens: value.request_input_tokens,
             upstream_response_model: value.upstream_response_model,
             raw_upstream_usage: None,
@@ -129,11 +152,11 @@ impl From<AccountBillingWire> for AccountBilling {
             shaped_usage: value.shaped_usage,
             reported_usage: value.reported_usage,
             usage_projection_applied: value.usage_projection_applied,
-            raw_cost_usd: value.raw_cost_usd,
+            raw_cost_usd: value.raw_cost_usd.unwrap_or_default(),
             shaped_cost_usd: value.shaped_cost_usd,
             uplifted_cost_usd: value.uplifted_cost_usd,
             profit_usd: value.profit_usd,
-            reported_cost_usd: value.reported_cost_usd,
+            reported_cost_usd: value.reported_cost_usd.unwrap_or_default(),
             billable_cost_usd: value.billable_cost_usd,
             cost_floor_delta_usd: value.cost_floor_delta_usd,
             cost_floor_applied: value.cost_floor_applied,
@@ -227,6 +250,9 @@ pub fn account_billing_for_platform(
     let profit_usd = uplifted_cost_usd - raw_cost_usd;
 
     AccountBilling {
+        raw_cost_present: true,
+        reported_cost_present: true,
+        raw_cost_usage_present: true,
         request_input_tokens: request_input_tokens.map(|tokens| tokens.max(0)),
         upstream_response_model: None,
         raw_upstream_usage: None,

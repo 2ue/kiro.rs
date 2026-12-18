@@ -300,6 +300,10 @@ pub struct UsagePublicError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_generation: Option<u64>,
     #[serde(default)]
     pub platform: crate::common::contracts::platform::Platform,
     #[serde(default)]
@@ -483,6 +487,8 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
     let request_context = request_context.unwrap_or_default();
 
     UsageRecord {
+        route_id: None,
+        config_generation: None,
         platform,
         account_cost_usd: 0.0,
         id: request_id.to_string(),

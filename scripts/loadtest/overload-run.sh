@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Overload reproduction runs on an isolated claude-pool with mock upstreams.
 #
-# Each case starts claude-pool on a fresh empty database and an empty Redis db,
-# seeds ACCOUNTS mock accounts, applies production-like dispatch settings (queue 200, 60 s wait,
-# global 1000, priority mode, no per-key admission), sets the mock upstream shape, runs
-# overload-probe.mjs with the case profile, then stops everything.
+# Matrix runs reuse the designated service, storage and scoped mock accounts.
+# Standalone disposable runs create and clean their own storage.
 #
 # Usage: BIN=/path/to/claude-pool CASES="steady_ok spike_sub2api" scripts/loadtest/overload-run.sh
 # Env: ACCOUNTS (10), PER_CONC (4, or a range like 3-5), PER_RPM (ignored: accounts have no RPM limit), QUEUE (200), WAIT_SECS (60), OUT_DIR (/tmp/overload-e2e/results), KEEP=1 to keep
@@ -31,6 +29,25 @@ prepare() {
   fi
   stop_instance
   start_instance "$1"
+}
+
+host_load() {
+  if [ -r /proc/loadavg ]; then
+    awk '{ print int($1) }' /proc/loadavg
+  else
+    uptime | awk -F'load averages?: ' '{ print int($2) }'
+  fi
+}
+
+ephemeral_time_wait() {
+  if [ -r /proc/sys/net/ipv4/ip_local_port_range ]; then
+    local low high
+    read -r low high < /proc/sys/net/ipv4/ip_local_port_range
+    ss -Htan state time-wait | awk -v low="$low" -v high="$high" '
+      { n=split($3,a,":"); if (a[n]+0>=low && a[n]+0<=high) c++ } END { print c+0 }'
+  else
+    netstat -an -p tcp 2>/dev/null | awk '$6=="TIME_WAIT"{n=split($4,a,"."); if (a[n]+0>=49152) c++} END{print c+0}'
+  fi
 }
 
 # Case table: mock upstream shape | probe profile | extra probe flags.
@@ -142,11 +159,11 @@ for case_name in $CASES; do
   # The host runs other work. Above this load the mock and claude-pool both run seconds late and a
   # case measures the host, not the scheduler: wait (up to 20 min) for it to settle.
   for _ in $(seq 1 40); do
-    load=$(uptime | awk -F'load averages: ' '{print $2}' | awk '{print int($1)}')
+    load=$(host_load)
     [ "$load" -le "${MAX_LOAD:-60}" ] && break
     echo "host load $load > ${MAX_LOAD:-60}, waiting before $case_name"; sleep 30
   done
-  timewait=$(netstat -an -p tcp 2>/dev/null | awk '$6=="TIME_WAIT"{n=split($4,a,"."); if (a[n]+0>=49152) c++} END{print c+0}')
+  timewait=$(ephemeral_time_wait)
   if [ "$timewait" -gt 2000 ]; then echo "TIME_WAIT $timewait > 2000, waiting before $case_name"; sleep 60; fi
   # Rates in the case table are for the production pool (57 accounts x 4 = 228 slots); scale
   # them to the pool under test so every pool size sees the same relative load.
@@ -162,6 +179,19 @@ for case_name in $CASES; do
   (
     pid=$SERVER_PID
     [ -z "$pid" ] && exit 0
+    if [ -r "/proc/$pid/stat" ]; then
+      exec python3 -u - "$pid" <<'PYCPU'
+import os, sys, time
+from pathlib import Path
+stat = Path('/proc', sys.argv[1], 'stat')
+ticks = os.sysconf('SC_CLK_TCK')
+page_kb = os.sysconf('SC_PAGE_SIZE') // 1024
+while stat.exists():
+    fields = stat.read_text().rsplit(')', 1)[1].split()
+    print(int(time.time()), int(fields[11])/ticks, int(fields[12])/ticks, int(fields[21])*page_kb)
+    time.sleep(1)
+PYCPU
+    fi
     while kill -0 "$pid" 2>/dev/null; do
       # macOS 没有 /proc；ps 的 utime/stime 是「[[dd-]hh:]mm:ss.ff」，统一转成秒。
       read -r u s rss < <(ps -o utime=,stime=,rss= -p "$pid" 2>/dev/null)
@@ -177,10 +207,12 @@ print(t)' "$1" 2>/dev/null || echo 0; }
   # shellcheck disable=SC2086
   $NODE "$REPO/scripts/loadtest/overload-probe.mjs" --base-url "http://127.0.0.1:$PORT" --api-key "$API_KEY" --admin-key "$ADMIN_KEY" \
     --pool-mock "http://127.0.0.1:$MOCK_PORT" --accounts "$ACCOUNTS" --account-limits "$D/limits.json" \
-    --profile "$profile" --max-sockets "${MAX_SOCKETS:-300}" --global-max "$GLOBAL_MAX" --target-pid "$SERVER_PID" $flags ${plan:+--upstream-plan "$plan"} --out "$OUT_DIR/$case_name.json" 2>&1 | tail -12
+    --path "$REQUEST_PATH" --account-name-prefix "${ACCOUNT_NAME_PREFIX:-}" \
+    --profile "$profile" --max-sockets "${MAX_SOCKETS:-300}" --db-socket-cap "$DB_SOCKET_CAP" --global-max "$GLOBAL_MAX" --target-pid "$SERVER_PID" $flags ${plan:+--upstream-plan "$plan"} --out "$OUT_DIR/$case_name.json" 2>&1 | tail -12
   [ "${PIPESTATUS[0]}" = 0 ] || FAILED=1
-  echo "load: $(uptime | awk -F'load averages: ' '{print $2}')  rss_mb: $(ps -o rss= -p "$(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t | head -1)" 2>/dev/null | awk '{print int($1/1024)}')"
+  echo "load: $(host_load)  rss_mb: $(ps -o rss= -p "$(lsof -nP -iTCP:$PORT -sTCP:LISTEN -t | head -1)" 2>/dev/null | awk '{print int($1/1024)}')"
   kill "$SAMPLER" 2>/dev/null || true
+  wait "$SAMPLER" 2>/dev/null || true
   python3 - "$OUT_DIR/$case_name.cpu.txt" <<'PY'
 import sys
 rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
@@ -201,7 +233,8 @@ if len(rows) > 2:
           f"secs_over_400={sum(1 for c in cpu if c > 400)}/{n} rss_end_mb={rss[-1]} rss_peak_mb={max(rss)}")
 PY
   echo "redis leases after: $(docker exec "$REDIS_CONTAINER" redis-cli -n "$REDIS_DB" ZCARD "$KEY_PREFIX:account:global:inflight:last_seen")"
-  sed -E 's/\x1b\[[0-9;]*m//g' "${SERVER_LOG:-$D/server-$case_name.log}" | grep -E " (WARN|ERROR) " \
+  tail -c 8388608 -- "${SERVER_LOG:-$D/server-$case_name.log}" \
+    | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E " (WARN|ERROR) " \
     | grep -vE "machine_id|native reasoning|capability cohort|slow interaction diagnostic" \
     | sed -E 's/^[^ ]+ +//; s/req_[A-Za-z0-9]+/req_X/g; s/request_api_key_id=[0-9a-f]+/key=X/; s/(account_id|pool_id)=[0-9]+/account=N/g; s/#[0-9]+/#N/g; s/[0-9]+/N/g' \
     | cut -c1-180 | sort | uniq -c | sort -rn | head -8

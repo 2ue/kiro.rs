@@ -1,6 +1,6 @@
 use super::*;
 
-/// For tests that hold `accounts` locked and then expect the refresh to succeed.
+/// For tests that hold `upstream_targets` locked and then expect the refresh to succeed.
 /// The authoritative PG query and caller wait get a long bound, so how long the test takes to
 /// release the lock on a busy runner cannot turn the refresh into a timeout. Tests that assert
 /// the timeout itself keep the production bounds via `test_account_manager`.
@@ -133,7 +133,7 @@ async fn lock_account_table(
         .execute(&mut *connection)
         .await
         .unwrap();
-    sqlx::query("LOCK TABLE accounts IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE upstream_targets IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *connection)
         .await
         .unwrap();
@@ -143,91 +143,6 @@ async fn lock_account_table(
 async fn unlock_account_table(mut connection: sqlx::pool::PoolConnection<sqlx::Postgres>) {
     sqlx::query("ROLLBACK")
         .execute(&mut *connection)
-        .await
-        .unwrap();
-}
-
-async fn restore_dispatch_pool_configuration(
-    postgres: &PostgresStore,
-    pool_id: u64,
-    base_url: &str,
-    api_key: &str,
-    supported_model: &str,
-) {
-    sqlx::query(
-        r#"
-        UPDATE accounts
-        SET base_url = $2,
-            api_key = $3,
-            auth_type = 'bearer',
-            max_concurrent_requests = 1,
-            usage_projection_mode = 'pass_through',
-            stream_response_mode = NULL,
-
-
-            auto_disable_policy = 'inherit',
-            model_mapping_mode = 'passthrough_mapping',
-            model_mapping_require_match = false,
-            model_mapping_rules = '[]'::jsonb,
-            supported_models = $4,
-            revision = revision + 1,
-            updated_at = now()
-        WHERE id = $1
-        "#,
-    )
-    .bind(pool_id as i64)
-    .bind(base_url)
-    .bind(api_key)
-    .bind(json!([supported_model]))
-    .execute(postgres.pool())
-    .await
-    .unwrap();
-}
-
-async fn corrupt_dispatch_pool_configuration(postgres: &PostgresStore, pool_id: u64, case: &str) {
-    let query = match case {
-        "base_url" => {
-            "UPDATE accounts SET base_url = 'ftp://invalid.example', revision = revision + 1 WHERE id = $1"
-        }
-        "base_url_without_host" => {
-            "UPDATE accounts SET base_url = 'http://', revision = revision + 1 WHERE id = $1"
-        }
-        "api_key" => "UPDATE accounts SET api_key = '', revision = revision + 1 WHERE id = $1",
-        "auth_type" => {
-            "UPDATE accounts SET auth_type = 'corrupt', revision = revision + 1 WHERE id = $1"
-        }
-        "max_concurrent_requests" => {
-            "UPDATE accounts SET max_concurrent_requests = 0, revision = revision + 1 WHERE id = $1"
-        }
-        "usage_projection_mode" => {
-            "UPDATE accounts SET usage_projection_mode = 'corrupt', revision = revision + 1 WHERE id = $1"
-        }
-        "stream_response_mode" => {
-            "UPDATE accounts SET stream_response_mode = 'corrupt', revision = revision + 1 WHERE id = $1"
-        }
-        "auto_disable_policy" => {
-            "UPDATE accounts SET auto_disable_policy = 'corrupt', revision = revision + 1 WHERE id = $1"
-        }
-        "model_mapping_mode" => {
-            "UPDATE accounts SET model_mapping_mode = 'corrupt', revision = revision + 1 WHERE id = $1"
-        }
-        "model_mapping_rules" => {
-            "UPDATE accounts SET model_mapping_rules = '{\"invalid\":true}'::jsonb, revision = revision + 1 WHERE id = $1"
-        }
-        "model_mapping_rules_blank" => {
-            "UPDATE accounts SET model_mapping_rules = '[{\"enabled\":true,\"source\":\"\",\"target\":\"\"}]'::jsonb, revision = revision + 1 WHERE id = $1"
-        }
-        "supported_models" => {
-            "UPDATE accounts SET supported_models = '{\"invalid\":true}'::jsonb, revision = revision + 1 WHERE id = $1"
-        }
-        "supported_models_blank" => {
-            "UPDATE accounts SET supported_models = '[\"\"]'::jsonb, revision = revision + 1 WHERE id = $1"
-        }
-        _ => panic!("unknown corrupt dispatch pool case: {case}"),
-    };
-    sqlx::query(query)
-        .bind(pool_id as i64)
-        .execute(postgres.pool())
         .await
         .unwrap();
 }
@@ -2400,16 +2315,31 @@ async fn account_static_eligibility_ttl_recovers_cross_instance_changes_for_thre
         return;
     };
     let manager = manager.with_static_pool_snapshot_timing(
-        Duration::from_millis(250),
-        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(60),
         Duration::from_millis(100),
-        Duration::from_millis(500),
+        Duration::from_secs(5),
     );
     let config = AccountsConfig {
         enabled: true,
         ..AccountsConfig::default()
     };
 
+    // A real peer write may take longer than a short TTL. Advance only the fresh
+    // deadline after the cached read so the first stale read is unambiguous.
+    let expire_fresh = || {
+        let mut guard = manager.static_pool_snapshot.lock();
+        let snapshot = guard
+            .as_mut()
+            .expect("a successful load installed a snapshot");
+        assert_eq!(
+            snapshot.generation,
+            manager.static_pool_snapshot_generation_for_test()
+        );
+        assert!(snapshot.fresh_until > Instant::now());
+        snapshot.fresh_until = Instant::now();
+        manager.static_pool_snapshot_background_refreshes_for_test()
+    };
     for round in 0..3 {
         let model = format!("claude-cross-instance-{round}");
         manager.invalidate_static_pool_snapshot();
@@ -2429,14 +2359,18 @@ async fn account_static_eligibility_ttl_recovers_cross_instance_changes_for_thre
             "round {round}: a peer mutation remains boundedly stale before TTL"
         );
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let previous_refreshes = expire_fresh();
         assert!(
             !manager
                 .has_eligible_pool_for_model(Platform::Claude, &config, &model)
                 .await,
             "round {round}: the first expired read returns same-generation stale while refreshing"
         );
-        wait_for_static_pool_background_idle(&manager, Duration::from_millis(750)).await;
+        assert_eq!(
+            manager.static_pool_snapshot_background_refreshes_for_test(),
+            previous_refreshes + 1
+        );
+        wait_for_static_pool_background_idle(&manager, Duration::from_secs(6)).await;
         assert!(
             manager
                 .has_eligible_pool_for_model(Platform::Claude, &config, &model)
@@ -2451,14 +2385,18 @@ async fn account_static_eligibility_ttl_recovers_cross_instance_changes_for_thre
                 .await,
             "round {round}: the cached snapshot remains stable inside its TTL"
         );
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let previous_refreshes = expire_fresh();
         assert!(
             manager
                 .has_eligible_pool_for_model(Platform::Claude, &config, &model)
                 .await,
             "round {round}: the first expired read returns same-generation stale while refreshing"
         );
-        wait_for_static_pool_background_idle(&manager, Duration::from_millis(750)).await;
+        assert_eq!(
+            manager.static_pool_snapshot_background_refreshes_for_test(),
+            previous_refreshes + 1
+        );
+        wait_for_static_pool_background_idle(&manager, Duration::from_secs(6)).await;
         assert!(
             !manager
                 .has_eligible_pool_for_model(Platform::Claude, &config, &model)
@@ -2805,50 +2743,53 @@ async fn malformed_account_rows_are_isolated_and_fail_closed_for_five_rounds() {
     let Some((manager, postgres)) = test_account_manager().await else {
         return;
     };
-    // This isolated schema bypasses the write guard to exercise corrupt-row decoding.
-    sqlx::query("ALTER TABLE accounts DROP CONSTRAINT accounts_platform_auth_check")
-        .execute(postgres.pool())
-        .await
-        .unwrap();
+    // Bypass the write guards in this isolated schema to exercise corrupt-row decoding.
+    sqlx::raw_sql(
+        "ALTER TABLE upstream_targets DROP CONSTRAINT upstream_targets_positive_concurrency;
+         ALTER TABLE target_model_rules DROP CONSTRAINT target_model_rules_pattern_nonempty;
+         ALTER TABLE target_model_mappings DROP CONSTRAINT target_model_mappings_source_nonempty,
+             DROP CONSTRAINT target_model_mappings_target_nonempty;",
+    )
+    .execute(postgres.pool())
+    .await
+    .unwrap();
     let mut healthy_request = create_pool_request("malformed-row-healthy", 1, true);
     healthy_request.supported_models = vec!["model-healthy-only".to_string()];
     let healthy = postgres.create_account(healthy_request).await.unwrap();
-    let mut candidate_request = create_pool_request("malformed-row-candidate", 2, true);
-    candidate_request.supported_models = vec!["model-corrupt-only".to_string()];
-    let candidate_base_url = candidate_request.base_url.clone();
-    let candidate_api_key = candidate_request.api_key.clone();
-    let candidate = postgres.create_account(candidate_request).await.unwrap();
     let config = AccountsConfig {
         enabled: true,
         ..AccountsConfig::default()
     };
     let corrupt_cases = [
-        "base_url",
-        "base_url_without_host",
-        "api_key",
-        "auth_type",
-        "max_concurrent_requests",
-        "usage_projection_mode",
-        "stream_response_mode",
-        "auto_disable_policy",
-        "model_mapping_mode",
-        "model_mapping_rules",
-        "model_mapping_rules_blank",
-        "supported_models",
-        "supported_models_blank",
+        "UPDATE upstream_targets SET base_url = 'ftp://invalid.example' WHERE target_id = $1",
+        "UPDATE upstream_targets SET base_url = 'http://' WHERE target_id = $1",
+        "UPDATE target_credentials SET secret_value = '' WHERE target_id = $1",
+        "UPDATE target_credentials SET auth_type = 'corrupt' WHERE target_id = $1",
+        "UPDATE upstream_targets SET max_concurrent_requests = 0 WHERE target_id = $1",
+        "UPDATE target_usage_defaults SET usage_projection_mode = 'corrupt' WHERE target_id = $1",
+        "UPDATE target_usage_defaults SET stream_response_mode = 'corrupt' WHERE target_id = $1",
+        "UPDATE target_retry_settings SET auto_disable_policy = 'corrupt' WHERE target_id = $1",
+        "UPDATE target_model_settings SET mapping_mode = 'corrupt' WHERE target_id = $1",
+        "INSERT INTO target_model_mappings (target_id, position, source_model, target_model, rule_kind)
+         VALUES ($1, 0, 'source', 'target', 'corrupt')",
+        "INSERT INTO target_model_mappings (target_id, position, source_model, target_model)
+         VALUES ($1, 0, '', '')",
+        "UPDATE target_model_settings SET filter_mode = 'corrupt' WHERE target_id = $1",
+        "UPDATE target_model_rules SET pattern = '' WHERE target_id = $1",
+        "DELETE FROM target_identity_defaults WHERE target_id = $1",
     ];
-
     for round in 1..=5 {
         for case in corrupt_cases {
-            restore_dispatch_pool_configuration(
-                &postgres,
-                candidate.id,
-                &candidate_base_url,
-                &candidate_api_key,
-                "model-corrupt-only",
-            )
-            .await;
-            corrupt_dispatch_pool_configuration(&postgres, candidate.id, case).await;
+            let mut request = create_pool_request("malformed-row-candidate", 2, true);
+            request.supported_models = vec!["model-corrupt-only".to_string()];
+            let candidate = postgres.create_account(request).await.unwrap();
+            let affected = sqlx::query(case)
+                .bind(candidate.id as i64)
+                .execute(postgres.pool())
+                .await
+                .unwrap()
+                .rows_affected();
+            assert_eq!(affected, 1, "round {round}, case {case}");
             manager.invalidate_static_pool_snapshot();
 
             assert!(
@@ -2877,6 +2818,11 @@ async fn malformed_account_rows_are_isolated_and_fail_closed_for_five_rounds() {
                 authoritative.iter().all(|pool| pool.id != candidate.id),
                 "round {round}, case {case}: malformed row entered authoritative dispatch snapshot"
             );
+            sqlx::query("DELETE FROM accounts WHERE id = $1")
+                .bind(candidate.id as i64)
+                .execute(postgres.pool())
+                .await
+                .unwrap();
         }
     }
 

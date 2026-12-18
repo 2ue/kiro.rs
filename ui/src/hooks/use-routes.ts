@@ -1,4 +1,4 @@
-import { getCacheStrategyCatalog, getRouteEffective, getRoutes, updateRoutes } from "@/api/routes";
+import { getCacheStrategyCatalog, getRouteEffective, getRoutes, getRouteSnapshot, updateRoutes } from "@/api/routes";
 import { FALLBACK_CACHE_STRATEGY_CATALOG } from "@/features/cache-policies/platform-strategies";
 import type { CacheStrategyCatalog } from "@/types/routes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,12 +25,20 @@ export function useCacheStrategyCatalog(): CacheStrategyCatalog {
   });
   return query.data ?? FALLBACK_CACHE_STRATEGY_CATALOG;
 }
+const editableRoutes = ["routes", "editable"] as const;
+
+export function useRouteSnapshot() {
+  return useQuery({ queryKey: editableRoutes, queryFn: getRouteSnapshot });
+}
+
 export function useUpdateRoutes() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: updateRoutes,
-    onSuccess: (routes) => {
-      client.setQueryData(["routes"], routes);
+    onSuccess: async (snapshot) => {
+      await client.cancelQueries({ queryKey: ["routes"] });
+      client.setQueryData(editableRoutes, snapshot);
+      client.setQueryData(["routes"], snapshot.routes);
       client.invalidateQueries({ queryKey: ["route-effective"] });
       client.invalidateQueries({ queryKey: ["route-scenario-options"] });
     },

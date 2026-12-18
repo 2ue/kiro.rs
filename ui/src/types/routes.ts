@@ -106,6 +106,7 @@ export interface RouteConfig {
   prefix: string;
   name: string;
   enabled: boolean;
+  retryMaxAttempts?: number;
   cachePolicy: CacheRoutePolicyPatch;
   reportedUsage?: ReportedUsagePathPolicy | null;
   features: RouteFeatureOverride;

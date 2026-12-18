@@ -42,6 +42,18 @@ pub enum MaintenanceCommand {
     Migrate,
     /// 低峰期并发补齐 usage/rollup 相关索引
     UsageIndexes,
+    /// 停止并排空所有网关实例后，分批回填历史用量结构化字段与明细
+    UsageStructuredBackfill {
+        /// 每个事务处理的记录数，最大 1000
+        #[arg(long, default_value_t = 500)]
+        batch_size: usize,
+    },
+    /// 分批回填审计事件的结构化检索字段
+    AuditStructuredBackfill {
+        /// 每个事务处理的记录数，最大 1000
+        #[arg(long, default_value_t = 500)]
+        batch_size: usize,
+    },
     /// 显式回填旧 usage 成本字段；必须先停止并排空所有网关实例
     UsageLegacyCostBackfill,
     /// 显式压缩历史 usage rollup 小桶到小时桶；必须先停止并排空所有网关实例

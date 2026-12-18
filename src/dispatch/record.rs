@@ -874,6 +874,13 @@ impl DispatchManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         route.services.recorder.record(UsageRecord {
+            route_id: route
+                .ctx
+                .compiled_routes
+                .routes
+                .get(route.ctx.route_index)
+                .map(|route| route.config.id),
+            config_generation: route.ctx.compiled_routes.generation,
             platform: route.ctx.facts.platform,
             account_cost_usd: if status == UsageRecordStatus::Success {
                 billing

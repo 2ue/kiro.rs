@@ -1,27 +1,10 @@
 #[allow(unused_imports)]
+use super::account_storage::import::{AccountBatch, ImportFormat};
 use super::*;
 
 impl PostgresStore {
     pub async fn load_runtime_config(&self) -> anyhow::Result<Option<Config>> {
-        let row = sqlx::query("SELECT config FROM runtime_config WHERE id = 'default'")
-            .fetch_optional(&self.pool)
-            .await?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let mut value: serde_json::Value = row.try_get("config")?;
-        let previous_migration = value
-            .get("runtimeConfigMigrationVersion")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0) as u32;
-        let migrated = crate::config::routes::migrate_path_overrides_to_routes(&mut value);
-        let mut config: Config = serde_json::from_value(value)?;
-        if migrated {
-            config.runtime_config_migration_version = previous_migration.min(1);
-        }
-        config.set_config_path_for_runtime(None);
-        // 升级过程中旧版本实例可能写回旧的提示词字段；每次加载都转换，热加载也能拿到新结构。
-        Ok(Some(config))
+        super::configuration_fields::load_config(self).await
     }
 
     pub async fn save_runtime_config(&self, config: &Config) -> anyhow::Result<()> {
@@ -41,22 +24,10 @@ impl PostgresStore {
         for route in &mut normalized.routes.routes {
             route.prefix = crate::config::routes::normalize_route_prefix(&route.prefix);
         }
-        let value = serde_json::to_value(normalized)?;
-        let row = sqlx::query(
-            r#"
-            INSERT INTO runtime_config (id, config, updated_at)
-            VALUES ('default', $1, now())
-            ON CONFLICT (id) DO UPDATE
-            SET config = EXCLUDED.config,
-                version = runtime_config.version + 1,
-                updated_at = now()
-            RETURNING version
-            "#,
-        )
-        .bind(value)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(row.try_get("version")?)
+        let mut tx = self.pool.begin().await?;
+        let version = super::configuration_fields::save_config_in_tx(&mut tx, &normalized).await?;
+        tx.commit().await?;
+        Ok(version)
     }
 
     pub async fn replace_configuration_transaction(
@@ -71,161 +42,17 @@ impl PostgresStore {
             .routes
             .validate_with_config(config)
             .map_err(anyhow::Error::msg)?;
+        let mut config = config.clone();
+        let mut scenarios = scenarios.to_vec();
         validate_configuration_catalog_rows(pricing, capabilities)?;
+        let accounts = AccountBatch::decode(accounts, ImportFormat::Legacy)?;
         let mut tx = self.pool.begin().await?;
+        super::configuration_fields::lock_revision(&mut tx, None).await?;
         sqlx::query("LOCK TABLE accounts, runtime_config, route_scenarios, model_pricing, model_capabilities IN EXCLUSIVE MODE")
             .execute(&mut *tx).await?;
-        let mut account_ids = Vec::new();
-        for value in accounts {
-            if let Some(platform) = value.get("platform") {
-                serde_json::from_value::<Platform>(platform.clone())?;
-            }
-            let request: CreateAccountRequest = serde_json::from_value(serde_json::Value::Object(
-                value
-                    .as_object()
-                    .ok_or_else(|| anyhow::anyhow!("账号必须为对象"))?
-                    .iter()
-                    .map(|(key, value)| {
-                        let mut parts = key.split('_');
-                        let mut name = parts.next().unwrap_or_default().to_string();
-                        for part in parts {
-                            let mut chars = part.chars();
-                            if let Some(first) = chars.next() {
-                                name.extend(first.to_uppercase());
-                                name.extend(chars);
-                            }
-                        }
-                        (name, value.clone())
-                    })
-                    .collect(),
-            ))?;
-            validate_account_input(
-                &request.name,
-                &request.base_url,
-                request.max_concurrent_requests,
-            )?;
-            crate::accounts::platform_rules::validate(
-                request.platform,
-                request.auth_type,
-                request.header_profile,
-                request.append_beta_query,
-            )?;
-            validate_account_route_rules(&request.route_rules)?;
-            normalize_account_header_overrides(request.header_overrides.clone())?;
-            crate::accounts::validate_account_fields(
-                request.proxy_url.as_deref(),
-                request.cost_multiplier,
-                &request.overrides,
-            )
-            .map_err(anyhow::Error::msg)?;
-            let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, platform FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
-                .bind(&request.name).fetch_optional(&mut *tx).await?;
-            let id = match existing {
-                Some((id, platform)) => {
-                    anyhow::ensure!(
-                        platform == request.platform.as_str(),
-                        "账号 {} 的平台创建后不可修改",
-                        request.name
-                    );
-                    id
-                }
-                None => {
-                    sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('accounts', 'id'))")
-                        .fetch_one(&mut *tx)
-                        .await?
-                }
-            };
-            let mut record = value.clone();
-            let fields = record.as_object_mut().unwrap();
-            fields.insert("id".into(), serde_json::json!(id));
-            fields.insert("platform".into(), serde_json::to_value(request.platform)?);
-            fields.insert("auth_type".into(), serde_json::to_value(request.auth_type)?);
-            fields.insert(
-                "header_profile".into(),
-                serde_json::to_value(request.header_profile)?,
-            );
-            fields.insert(
-                "append_beta_query".into(),
-                serde_json::json!(request.append_beta_query),
-            );
-            fields.insert(
-                "model_filter_mode".into(),
-                serde_json::to_value(request.model_filter_mode)?,
-            );
-            fields.insert(
-                "raw_usage_source".into(),
-                serde_json::to_value(request.raw_usage_source)?,
-            );
-            // 只写明确允许的列；不导入旧表的状态、主键和机器配置。
-            sqlx::query(r#"
-                INSERT INTO accounts (
-                    id, platform, name, base_url, api_key, auth_type, header_profile, append_beta_query,
-                    header_overrides, wire_profile, tls_profile, enabled, priority,
-                    max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                    auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
-                    model_mapping_mode, model_mapping_require_match, model_mapping_rules,
-                    supported_models, route_mode, route_rules, notes
-                ) SELECT id, COALESCE(platform, 'claude'), name, base_url, api_key, auth_type, header_profile, append_beta_query,
-                    header_overrides, wire_profile, tls_profile, enabled, priority,
-                    max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                    auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
-                    model_mapping_mode, model_mapping_require_match, model_mapping_rules,
-                    supported_models, route_mode, route_rules, notes
-                  FROM jsonb_populate_record(NULL::accounts, $1)
-                ON CONFLICT (id) DO UPDATE SET
-                    name=EXCLUDED.name, base_url=EXCLUDED.base_url, api_key=EXCLUDED.api_key,
-                    auth_type=EXCLUDED.auth_type, header_profile=EXCLUDED.header_profile,
-                    append_beta_query=EXCLUDED.append_beta_query, header_overrides=EXCLUDED.header_overrides,
-                    wire_profile=EXCLUDED.wire_profile, tls_profile=EXCLUDED.tls_profile,
-                    enabled=EXCLUDED.enabled, priority=EXCLUDED.priority,
-                    max_concurrent_requests=EXCLUDED.max_concurrent_requests,
-                    usage_projection_mode=EXCLUDED.usage_projection_mode,
-                    raw_usage_source=EXCLUDED.raw_usage_source,
-                    stream_response_mode=EXCLUDED.stream_response_mode,
-                    auto_disable_policy=EXCLUDED.auto_disable_policy,
-                    pre_output_stream_retry_mode=EXCLUDED.pre_output_stream_retry_mode,
-                    normalize_model_version_dots=EXCLUDED.normalize_model_version_dots,
-                    model_mapping_mode=EXCLUDED.model_mapping_mode,
-                    model_mapping_require_match=EXCLUDED.model_mapping_require_match,
-                    model_mapping_rules=EXCLUDED.model_mapping_rules, supported_models=EXCLUDED.supported_models,
-                    model_filter_mode=EXCLUDED.model_filter_mode,
-                    route_mode=EXCLUDED.route_mode, route_rules=EXCLUDED.route_rules, notes=EXCLUDED.notes,
-                    tags='{}', proxy_url=NULL, cost_multiplier=1, overrides='{}',
-                    auto_disabled=false, auto_disabled_reason=NULL, auto_disabled_at=NULL,
-                    auto_disabled_until=NULL, auto_disabled_last_error=NULL, deleted_at=NULL,
-                    revision=accounts.revision+1, updated_at=now()
-            "#).bind(record).execute(&mut *tx).await?;
-            account_ids.push(id);
-        }
-        sqlx::query("DELETE FROM accounts WHERE id <> ALL($1::bigint[])")
-            .bind(&account_ids)
-            .execute(&mut *tx)
-            .await?;
-        let mut scenario_ids = Vec::new();
-        for value in scenarios {
-            let name = value["name"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("场景缺少 name"))?;
-            let existing: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM route_scenarios WHERE name=$1 ORDER BY id LIMIT 1",
-            )
-            .bind(name)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let id = if let Some(id) = existing {
-                sqlx::query("UPDATE route_scenarios SET description=$2, content=$3, revision=revision+1, updated_at=now() WHERE id=$1")
-                    .bind(id).bind(value["description"].as_str()).bind(&value["content"]).execute(&mut *tx).await?;
-                id
-            } else {
-                sqlx::query_scalar("INSERT INTO route_scenarios (name,description,content) VALUES ($1,$2,$3) RETURNING id")
-                    .bind(name).bind(value["description"].as_str()).bind(&value["content"]).fetch_one(&mut *tx).await?
-            };
-            scenario_ids.push(id);
-        }
-        sqlx::query("DELETE FROM route_scenarios WHERE id <> ALL($1::bigint[])")
-            .bind(&scenario_ids)
-            .execute(&mut *tx)
-            .await?;
+        let id_map = accounts.replace_in_tx(&mut tx).await?;
+        remap_configuration_account_ids(&mut config, &mut scenarios, &id_map)?;
+        super::scenario_storage::replace_imported_in_tx(&mut tx, &scenarios).await?;
         sqlx::query("DELETE FROM model_pricing")
             .execute(&mut *tx)
             .await?;
@@ -264,16 +91,7 @@ impl PostgresStore {
                     listed=true,updated_at=EXCLUDED.updated_at
             "#).bind(value).execute(&mut *tx).await?;
         }
-        let version = sqlx::query_scalar(
-            r#"
-            INSERT INTO runtime_config (id,config,updated_at) VALUES ('default',$1,now())
-            ON CONFLICT (id) DO UPDATE SET config=EXCLUDED.config,
-                version=runtime_config.version+1,updated_at=now() RETURNING version
-        "#,
-        )
-        .bind(serde_json::to_value(config)?)
-        .fetch_one(&mut *tx)
-        .await?;
+        let version = super::configuration_fields::replace_config_in_tx(&mut tx, &config).await?;
         tx.commit().await?;
         Ok(version)
     }
@@ -292,196 +110,15 @@ impl PostgresStore {
             .map_err(anyhow::Error::msg)?;
         let mut config = config.clone();
         let mut scenarios = scenarios.to_vec();
-        let mut id_map = std::collections::BTreeMap::new();
         validate_configuration_catalog_rows(pricing, capabilities)?;
+        let accounts = AccountBatch::decode(accounts, ImportFormat::Current)?;
         let mut tx = self.pool.begin().await?;
+        super::configuration_fields::lock_revision(&mut tx, None).await?;
         sqlx::query("LOCK TABLE accounts, runtime_config, route_scenarios, model_pricing, model_capabilities IN EXCLUSIVE MODE")
             .execute(&mut *tx).await?;
-        let mut account_ids = Vec::new();
-        for value in accounts {
-            if let Some(platform) = value.get("platform") {
-                serde_json::from_value::<Platform>(platform.clone())?;
-            }
-            let request: CreateAccountRequest = serde_json::from_value(serde_json::Value::Object(
-                value
-                    .as_object()
-                    .ok_or_else(|| anyhow::anyhow!("账号必须为对象"))?
-                    .iter()
-                    .map(|(key, value)| {
-                        let mut parts = key.split('_');
-                        let mut name = parts.next().unwrap_or_default().to_string();
-                        for part in parts {
-                            let mut chars = part.chars();
-                            if let Some(first) = chars.next() {
-                                name.extend(first.to_uppercase());
-                                name.extend(chars);
-                            }
-                        }
-                        (name, value.clone())
-                    })
-                    .collect(),
-            ))?;
-            validate_account_input(
-                &request.name,
-                &request.base_url,
-                request.max_concurrent_requests,
-            )?;
-            crate::accounts::platform_rules::validate(
-                request.platform,
-                request.auth_type,
-                request.header_profile,
-                request.append_beta_query,
-            )?;
-            validate_account_route_rules(&request.route_rules)?;
-            normalize_account_header_overrides(request.header_overrides.clone())?;
-            crate::accounts::validate_account_fields(
-                request.proxy_url.as_deref(),
-                request.cost_multiplier,
-                &request.overrides,
-            )
-            .map_err(anyhow::Error::msg)?;
-            let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, platform FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
-                .bind(&request.name).fetch_optional(&mut *tx).await?;
-            let id = match existing {
-                Some((id, platform)) => {
-                    anyhow::ensure!(
-                        platform == request.platform.as_str(),
-                        "账号 {} 的平台创建后不可修改",
-                        request.name
-                    );
-                    id
-                }
-                None => {
-                    sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('accounts', 'id'))")
-                        .fetch_one(&mut *tx)
-                        .await?
-                }
-            };
-            if let Some(old) = value["id"].as_u64() {
-                id_map.insert(old, id as u64);
-            }
-            let mut record = serde_json::json!({
-                "tags": request.tags,
-                "proxy_url": request.proxy_url,
-                "cost_multiplier": request.cost_multiplier,
-                "overrides": request.overrides,
-                "name": request.name,
-                "base_url": request.base_url,
-                "api_key": request.api_key,
-                "auth_type": request.auth_type,
-                "header_profile": request.header_profile,
-                "append_beta_query": request.append_beta_query,
-                "header_overrides": request.header_overrides,
-                "wire_profile": request.wire_profile,
-                "tls_profile": request.tls_profile,
-                "enabled": request.enabled,
-                "priority": request.priority,
-                "max_concurrent_requests": request.max_concurrent_requests,
-                "usage_projection_mode": request.usage_projection_mode,
-                "stream_response_mode": request.stream_response_mode,
-                "auto_disable_policy": request.auto_disable_policy,
-                "pre_output_stream_retry_mode": request.pre_output_stream_retry_mode,
-                "normalize_model_version_dots": false,
-                "model_mapping_mode": request.model_mapping_mode,
-                "model_mapping_require_match": request.model_mapping_require_match,
-                "model_mapping_rules": request.model_mapping_rules,
-                "supported_models": request.supported_models,
-                "model_filter_mode": request.model_filter_mode,
-                "route_mode": request.route_mode,
-                "route_rules": request.route_rules,
-                "notes": request.notes
-            });
-            let fields = record.as_object_mut().unwrap();
-            fields.insert("id".into(), serde_json::json!(id));
-            fields.insert("platform".into(), serde_json::to_value(request.platform)?);
-            fields.insert("auth_type".into(), serde_json::to_value(request.auth_type)?);
-            fields.insert(
-                "header_profile".into(),
-                serde_json::to_value(request.header_profile)?,
-            );
-            fields.insert(
-                "append_beta_query".into(),
-                serde_json::json!(request.append_beta_query),
-            );
-            fields.insert(
-                "model_filter_mode".into(),
-                serde_json::to_value(request.model_filter_mode)?,
-            );
-            fields.insert(
-                "raw_usage_source".into(),
-                serde_json::to_value(request.raw_usage_source)?,
-            );
-            // 只写明确允许的列；不导入旧表的状态、主键和机器配置。
-            sqlx::query(r#"
-                INSERT INTO accounts (
-                    id, platform, name, base_url, api_key, auth_type, header_profile, append_beta_query,
-                    header_overrides, wire_profile, tls_profile, enabled, priority,
-                    max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                    auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
-                    model_mapping_mode, model_mapping_require_match, model_mapping_rules,
-                    supported_models, route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides
-                ) SELECT id, COALESCE(platform, 'claude'), name, base_url, api_key, auth_type, header_profile, append_beta_query,
-                    header_overrides, wire_profile, tls_profile, enabled, priority,
-                    max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
-                    auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
-                    model_mapping_mode, model_mapping_require_match, model_mapping_rules,
-                    supported_models, route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides
-                  FROM jsonb_populate_record(NULL::accounts, $1)
-                ON CONFLICT (id) DO UPDATE SET
-                    name=EXCLUDED.name, base_url=EXCLUDED.base_url, api_key=EXCLUDED.api_key,
-                    auth_type=EXCLUDED.auth_type, header_profile=EXCLUDED.header_profile,
-                    append_beta_query=EXCLUDED.append_beta_query, header_overrides=EXCLUDED.header_overrides,
-                    wire_profile=EXCLUDED.wire_profile, tls_profile=EXCLUDED.tls_profile,
-                    enabled=EXCLUDED.enabled, priority=EXCLUDED.priority,
-                    max_concurrent_requests=EXCLUDED.max_concurrent_requests,
-                    usage_projection_mode=EXCLUDED.usage_projection_mode,
-                    raw_usage_source=EXCLUDED.raw_usage_source,
-                    stream_response_mode=EXCLUDED.stream_response_mode,
-                    auto_disable_policy=EXCLUDED.auto_disable_policy,
-                    pre_output_stream_retry_mode=EXCLUDED.pre_output_stream_retry_mode,
-                    normalize_model_version_dots=EXCLUDED.normalize_model_version_dots,
-                    model_mapping_mode=EXCLUDED.model_mapping_mode,
-                    model_mapping_require_match=EXCLUDED.model_mapping_require_match,
-                    model_mapping_rules=EXCLUDED.model_mapping_rules, supported_models=EXCLUDED.supported_models,
-                    model_filter_mode=EXCLUDED.model_filter_mode,
-                    route_mode=EXCLUDED.route_mode, route_rules=EXCLUDED.route_rules, notes=EXCLUDED.notes,
-                    tags=EXCLUDED.tags, proxy_url=EXCLUDED.proxy_url, cost_multiplier=EXCLUDED.cost_multiplier, overrides=EXCLUDED.overrides,
-                    auto_disabled=false, auto_disabled_reason=NULL, auto_disabled_at=NULL,
-                    auto_disabled_until=NULL, auto_disabled_last_error=NULL, deleted_at=NULL,
-                    revision=accounts.revision+1, updated_at=now()
-            "#).bind(record).execute(&mut *tx).await?;
-            account_ids.push(id);
-        }
-        sqlx::query("DELETE FROM accounts WHERE id <> ALL($1::bigint[])")
-            .bind(&account_ids)
-            .execute(&mut *tx)
-            .await?;
+        let id_map = accounts.replace_in_tx(&mut tx).await?;
         remap_configuration_account_ids(&mut config, &mut scenarios, &id_map)?;
-        let mut scenario_ids = Vec::new();
-        for value in &scenarios {
-            let name = value["name"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("场景缺少 name"))?;
-            let existing: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM route_scenarios WHERE name=$1 ORDER BY id LIMIT 1",
-            )
-            .bind(name)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let id = if let Some(id) = existing {
-                sqlx::query("UPDATE route_scenarios SET description=$2, content=$3, revision=revision+1, updated_at=now() WHERE id=$1")
-                    .bind(id).bind(value["description"].as_str()).bind(&value["content"]).execute(&mut *tx).await?;
-                id
-            } else {
-                sqlx::query_scalar("INSERT INTO route_scenarios (name,description,content) VALUES ($1,$2,$3) RETURNING id")
-                    .bind(name).bind(value["description"].as_str()).bind(&value["content"]).fetch_one(&mut *tx).await?
-            };
-            scenario_ids.push(id);
-        }
-        sqlx::query("DELETE FROM route_scenarios WHERE id <> ALL($1::bigint[])")
-            .bind(&scenario_ids)
-            .execute(&mut *tx)
-            .await?;
+        super::scenario_storage::replace_imported_in_tx(&mut tx, &scenarios).await?;
         sqlx::query("DELETE FROM model_pricing")
             .execute(&mut *tx)
             .await?;
@@ -522,16 +159,7 @@ impl PostgresStore {
                     listed=EXCLUDED.listed,updated_at=EXCLUDED.updated_at
             "#).bind(value).execute(&mut *tx).await?;
         }
-        let version = sqlx::query_scalar(
-            r#"
-            INSERT INTO runtime_config (id,config,updated_at) VALUES ('default',$1,now())
-            ON CONFLICT (id) DO UPDATE SET config=EXCLUDED.config,
-                version=runtime_config.version+1,updated_at=now() RETURNING version
-        "#,
-        )
-        .bind(serde_json::to_value(&config)?)
-        .fetch_one(&mut *tx)
-        .await?;
+        let version = super::configuration_fields::replace_config_in_tx(&mut tx, &config).await?;
         tx.commit().await?;
         Ok(version)
     }
@@ -541,15 +169,20 @@ impl PostgresStore {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
+        let accounts_without_credentials: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM account_export_projection WHERE deleted_at IS NULL AND btrim(api_key) = ''",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(
+            accounts_without_credentials == 0,
+            "无法导出账号配置：{accounts_without_credentials} 个账号缺少关系化凭据"
+        );
         let mut result = serde_json::Map::new();
         for (key, query) in [
             (
                 "accounts",
-                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.name), '[]'::jsonb) FROM accounts t WHERE deleted_at IS NULL",
-            ),
-            (
-                "routeScenarios",
-                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.name), '[]'::jsonb) FROM route_scenarios t",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.name), '[]'::jsonb) FROM account_export_projection t WHERE t.deleted_at IS NULL",
             ),
             (
                 "modelPricing",
@@ -563,10 +196,9 @@ impl PostgresStore {
             let value: serde_json::Value = sqlx::query_scalar(query).fetch_one(&mut *tx).await?;
             result.insert(key.to_string(), value);
         }
-        let config: Option<serde_json::Value> =
-            sqlx::query_scalar("SELECT config FROM runtime_config WHERE id='default'")
-                .fetch_optional(&mut *tx)
-                .await?;
+        let scenarios = super::scenario_storage::list_in_tx(&mut tx).await?;
+        result.insert("routeScenarios".into(), serde_json::to_value(scenarios)?);
+        let config = super::configuration_fields::load_config_value_in_tx(&mut tx).await?;
         result.insert(
             "runtimeConfig".into(),
             config.unwrap_or(serde_json::to_value(Config::default())?),
@@ -631,10 +263,16 @@ pub(super) fn remap_configuration_account_ids(
     }
     remap_routes(&mut config.routes, ids)?;
     for value in scenarios {
-        let mut routes: crate::config::routes::RoutesConfig =
-            serde_json::from_value(value["content"]["routes"].clone())?;
-        remap_routes(&mut routes, ids)?;
-        value["content"]["routes"] = serde_json::to_value(routes)?;
+        if let Some(routes_value) = value
+            .get_mut("content")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|content| content.get_mut("routes"))
+        {
+            let mut routes: crate::config::routes::RoutesConfig =
+                serde_json::from_value(routes_value.clone())?;
+            remap_routes(&mut routes, ids)?;
+            *routes_value = serde_json::to_value(routes)?;
+        }
         if let Some(accounts) = value["content"]["externalAccounts"].as_array_mut() {
             for account in accounts {
                 let id = account["id"]
@@ -655,8 +293,37 @@ impl crate::config::runtime::RuntimeConfigPersistence for PostgresStore {
         Box::pin(self.load_runtime_config())
     }
 
+    fn load_if_changed(
+        &self,
+        revision: Option<i64>,
+    ) -> futures::future::BoxFuture<'_, anyhow::Result<Option<Config>>> {
+        Box::pin(super::configuration_fields::load_if_changed(self, revision))
+    }
+
     fn save(&self, config: Config) -> futures::future::BoxFuture<'_, anyhow::Result<i64>> {
         Box::pin(async move { self.save_runtime_config_returning_version(&config).await })
+    }
+
+    fn save_routes(
+        &self,
+        previous: Arc<Config>,
+        next: Config,
+    ) -> futures::future::BoxFuture<'_, anyhow::Result<i64>> {
+        Box::pin(async move {
+            let Some(revision) = previous.storage_revision else {
+                return self.save_runtime_config_returning_version(&next).await;
+            };
+            let mut tx = self.pool.begin().await?;
+            let new_revision = super::configuration_fields::save_routes_in_tx(
+                &mut tx,
+                revision,
+                &previous.routes,
+                &next.routes.assign_route_ids(),
+            )
+            .await?;
+            tx.commit().await?;
+            Ok(new_revision)
+        })
     }
 }
 

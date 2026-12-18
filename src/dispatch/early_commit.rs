@@ -430,7 +430,11 @@ mod tests {
             .map(|bytes| sse::parse(Bytes::copy_from_slice(bytes)))
             .collect::<Vec<_>>();
         let bytes = render_batch(&mut events);
-        StreamBatch { events, bytes }
+        StreamBatch {
+            events,
+            bytes,
+            terminate_after_error: false,
+        }
     }
 
     #[test]

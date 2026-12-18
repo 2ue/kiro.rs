@@ -141,12 +141,22 @@ async fn assert_coordinator_local_lease_admission(breaker_open: bool) {
     })
     .await
     .expect("requests must exercise coordinator admission");
+    let local_in_flight = || {
+        manager.local_account_concurrency_gates[local_account_gate_shard(pool.id)]
+            .lock()
+            .get(&pool.id)
+            .map_or(0, |gate| gate.in_flight())
+    };
     if breaker_open {
-        assert!(!manager.degraded_fallback_local_leases.lock().is_empty());
+        assert!(local_in_flight() > 0);
     } else {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(upstream.snapshot(), 0);
-        assert!(manager.degraded_fallback_local_leases.lock().is_empty());
+        assert_eq!(
+            local_in_flight(),
+            1,
+            "the held Redis lease keeps its local slot"
+        );
         assert!(tasks.iter().all(|task| !task.is_finished()));
         assert!(
             manager
@@ -163,6 +173,16 @@ async fn assert_coordinator_local_lease_admission(breaker_open: bool) {
             "existing Redis lease must still reserve the account slot"
         );
         drop(redis_lease);
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if local_in_flight() == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the Redis release worker returns the local account slot");
     }
     timeout(Duration::from_secs(10), async {
         for task in tasks {
@@ -176,10 +196,227 @@ async fn assert_coordinator_local_lease_admission(breaker_open: bool) {
         upstream.concurrency.max_in_flight.load(Ordering::Acquire),
         1
     );
-    assert_eq!(
-        manager.degraded_fallback_local_leases.lock().is_empty(),
-        !breaker_open
+    assert_eq!(local_in_flight(), 0);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
     );
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[test]
+fn local_concurrency_gate_obeys_limit_changes_and_releases_permits() {
+    let gate = Arc::new(LocalConcurrencyGate::default());
+    let first = gate.try_acquire(2).unwrap();
+    let second = gate.try_acquire(2).unwrap();
+    assert_eq!(gate.in_flight(), 2);
+    assert!(gate.try_acquire(2).is_none());
+    assert!(gate.try_acquire(1).is_none());
+    drop(first);
+    assert!(gate.try_acquire(1).is_none());
+    drop(second);
+    assert_eq!(gate.in_flight(), 0);
+    let permit = gate.try_acquire(1).unwrap();
+    assert_eq!(gate.in_flight(), 1);
+    drop(permit);
+    assert_eq!(gate.in_flight(), 0);
+}
+
+#[tokio::test]
+async fn redis_and_degraded_leases_share_local_account_and_global_limits() {
+    let Some((mut manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let mut first_request = create_pool_request("shared-local-account-gate-a", 1, true);
+    first_request.max_concurrent_requests = 1;
+    let first_pool = postgres.create_account(first_request).await.unwrap();
+    let mut second_request = create_pool_request("shared-local-account-gate-b", 1, true);
+    second_request.max_concurrent_requests = 1;
+    let second_pool = postgres.create_account(second_request).await.unwrap();
+    let account_limited = AccountsConfig {
+        global_max_concurrent_requests: 0,
+        ..AccountsConfig::default()
+    };
+
+    let redis_lease = match manager.acquire_pool(&first_pool, &account_limited).await {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    match manager.acquire_degraded_fallback_local_pool(&first_pool, &account_limited) {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_account_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("Redis and fallback leases must share one account gate")
+        }
+    }
+    drop(redis_lease);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+    let fallback_lease =
+        match manager.acquire_degraded_fallback_local_pool(&first_pool, &account_limited) {
+            PoolAcquireResult::Acquired(lease) => lease,
+            PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+        };
+    match manager.acquire_pool(&first_pool, &account_limited).await {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_account_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("fallback and Redis leases must share one account gate")
+        }
+    }
+    drop(fallback_lease);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+
+    let global_limited = AccountsConfig {
+        global_max_concurrent_requests: 1,
+        ..AccountsConfig::default()
+    };
+    let redis_lease = match manager.acquire_pool(&first_pool, &account_limited).await {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    match manager.acquire_degraded_fallback_local_pool(&second_pool, &global_limited) {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_global_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("an active lease created with no global cap remains counted after a cap change")
+        }
+    }
+    drop(redis_lease);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+
+    let redis_lease = match manager.acquire_pool(&first_pool, &global_limited).await {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    match manager.acquire_degraded_fallback_local_pool(&second_pool, &global_limited) {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_global_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("Redis and fallback leases must share one global gate")
+        }
+    }
+    drop(redis_lease);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+    let fallback_lease =
+        match manager.acquire_degraded_fallback_local_pool(&first_pool, &global_limited) {
+            PoolAcquireResult::Acquired(lease) => lease,
+            PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+        };
+    match manager.acquire_pool(&second_pool, &global_limited).await {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_global_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("fallback and Redis leases must share one global gate")
+        }
+    }
+    drop(fallback_lease);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_capacity_rejection_does_not_complete_a_coordinator_recovery_probe() {
+    let Some((mut manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let mut request = create_pool_request("local-capacity-keeps-recovery-probe-honest", 1, true);
+    request.max_concurrent_requests = 1;
+    let pool = postgres.create_account(request).await.unwrap();
+    let config = AccountsConfig {
+        global_max_concurrent_requests: 0,
+        ..AccountsConfig::default()
+    };
+    let held = match manager.acquire_pool(&pool, &config).await {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+
+    manager.coordinator_breaker =
+        Arc::new(AccountCoordinatorBreaker::new(vec![Duration::from_millis(
+            1,
+        )]));
+    manager
+        .coordinator_breaker
+        .try_begin()
+        .unwrap()
+        .failure(AccountCoordinatorFailureKind::Timeout);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    match manager.acquire_pool(&pool, &config).await {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "local_account_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => {
+            panic!("local capacity rejection must keep the account slot reserved")
+        }
+    }
+    {
+        let state = manager.coordinator_breaker.state.lock();
+        assert!(state.open_until.is_some());
+        assert!(!state.recovery_probe_in_flight);
+    }
+    assert_eq!(
+        manager
+            .coordinator_breaker
+            .stats
+            .recoveries
+            .load(Ordering::Acquire),
+        0
+    );
+
+    drop(held);
+    assert!(
+        manager
+            .drain_release_intents(Duration::from_secs(5))
+            .await
+            .drained
+    );
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let recovered = match manager.acquire_pool(&pool, &config).await {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    assert_eq!(
+        manager
+            .coordinator_breaker
+            .stats
+            .recoveries
+            .load(Ordering::Acquire),
+        1
+    );
+    drop(recovered);
     assert!(
         manager
             .drain_release_intents(Duration::from_secs(5))
@@ -806,7 +1043,7 @@ async fn legacy_zero_external_wait_reaches_a_bounded_final_error() {
 }
 
 #[test]
-fn deleting_an_account_drops_its_dispatch_counter_and_degraded_semaphores() {
+fn deleting_an_account_drops_its_dispatch_counter() {
     let counters = DispatchCounters::default();
     counters.record(7);
     counters.record(8);
@@ -886,7 +1123,7 @@ async fn platform_degraded_capacity_override_releases_permits_and_wakes_waiters(
     };
     match manager.acquire_degraded_fallback_local_pool(&other_pool, &config) {
         PoolAcquireResult::Unavailable(unavailable) => {
-            assert_eq!(unavailable.detail, "degraded_global_capacity_full");
+            assert_eq!(unavailable.detail, "local_global_capacity_full");
         }
         PoolAcquireResult::Acquired(_) => panic!("platform override must bound degraded capacity"),
     }
@@ -903,6 +1140,12 @@ async fn platform_degraded_capacity_override_releases_permits_and_wakes_waiters(
         expires_at: Instant::now() + Duration::from_secs(30),
     });
     drop(lease);
+    assert!(
+        !manager.local_account_concurrency_gates[local_account_gate_shard(pool.id)]
+            .lock()
+            .contains_key(&pool.id),
+        "idle account gates should be reclaimed before waiters are notified"
+    );
     assert!(manager.selection_runtime_snapshot.lock().is_none());
     assert!(signal.capacity_epoch() > epoch);
     timeout(Duration::from_secs(1), waiter.wait_for_change())

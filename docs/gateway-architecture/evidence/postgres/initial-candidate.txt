@@ -1,0 +1,8 @@
+round=1
+METRIC replay n=8 first_us=810260 p50=562784 p95=810260 p99=810260 ops=1.62 wal=1856560 rows=7104 bytes_delta=811008 locks_at_end=0 alloc_n=171797 alloc_bytes=159225005 errors=0
+METRIC correct n=8 first_us=570517 p50=605171 p95=659334 p99=659334 ops=1.65 wal=2219808 rows=8216 bytes_delta=548864 locks_at_end=0 alloc_n=187504 alloc_bytes=178363624 errors=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1828 filtered out; finished in 104.65s
+round=2
+METRIC replay n=8 first_us=795539 p50=735830 p95=856832 p99=856832 ops=1.32 wal=1856560 rows=7104 bytes_delta=811008 locks_at_end=0 alloc_n=171796 alloc_bytes=159213885 errors=0
+METRIC correct n=8 first_us=874138 p50=837684 p95=930453 p99=930453 ops=1.17 wal=2219808 rows=8216 bytes_delta=548864 locks_at_end=0 alloc_n=187504 alloc_bytes=178363624 errors=0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1828 filtered out; finished in 113.54s

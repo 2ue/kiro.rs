@@ -10,6 +10,7 @@
 //          --scenario NAME [--path /claude/cc/v1/messages] [--out file.json]
 
 import http from "node:http";
+import { observeResponse, metrics } from "./lib/response-metrics.mjs";
 import { writeFileSync } from "node:fs";
 import { fdLeakProblems, processSample, resourceSummary } from "./lib/process-sample.mjs";
 
@@ -39,12 +40,24 @@ const agent = new http.Agent({ keepAlive: true, maxSockets: 2048 });
 const samplePorts = { downstreamPort: baseUrl.port, upstreamPort: new URL(poolMock).port };
 const sample = () => processSample(args.targetPid, samplePorts);
 
-const QUIET = { errorRate: 0, errorStatus: 500, headerDelayMs: 300, jitterMs: 0, streamChunks: 0,
+const QUIET = { scenario: "success", errorRate: 0, errorStatus: 500, headerDelayMs: 300, jitterMs: 0, streamChunks: 0,
   chunkDelayMs: 0, failTokens: [], slowTokens: [], midStreamResetRate: 0, hangRate: 0, trickleRate: 0, retryAfter: "1" };
 
 // Every scenario is a list of phases. `pool` patches the mock at the phase start.
 const SCENARIOS = {
   normal: [{ name: "normal", concurrency: 6, durationMs: 10000, pool: QUIET }],
+  thinking_stream: [{ name: "thinking", concurrency: 8, durationMs: 6000, stream: true,
+    expect: { ok_rate_min: 1, require_terminal: true },
+    pool: { ...QUIET, scenario: "thinking", headerDelayMs: 50 } }],
+  tool_stream: [{ name: "tool", concurrency: 8, durationMs: 6000, stream: true,
+    expect: { ok_rate_min: 1, require_terminal: true },
+    pool: { ...QUIET, scenario: "tool-flow", headerDelayMs: 50 } }],
+  error_event_200: [{ name: "error_event", concurrency: 8, durationMs: 6000, stream: true,
+    expect: { ok_rate_min: 0, require_terminal: false, allowed_errors: ["api_error"] },
+    pool: { ...QUIET, scenario: "error-200", headerDelayMs: 50 } }],
+  malformed_upstream_sse: [{ name: "malformed_sse", concurrency: 8, durationMs: 6000, stream: true,
+    expect: { ok_rate_min: 0, require_terminal: false, allowed_errors: ["api_error"] },
+    pool: { ...QUIET, scenario: "malformed", headerDelayMs: 50 } }],
   sudden_burst: [
     { name: "baseline", concurrency: 3, durationMs: 6000, pool: QUIET },
     { name: "burst", concurrency: 60, durationMs: 15000 },
@@ -179,9 +192,9 @@ const SCENARIOS = {
   // 同时 20 并发短请求必须仍能在剩余槽位上推进，且长流结束后槽位全部回收。
   long_streams_hold_slots: [
     { name: "baseline", concurrency: 6, durationMs: 6000, pool: QUIET },
-    { name: "long_plus_short", concurrency: 50, durationMs: 90000, stream: true,
+    { name: "long_plus_short", concurrency: 50, durationMs: 90000, streamShare: 0.6,
       expect: { ok_rate_min: 0.97, require_terminal: true },
-      pool: { ...QUIET, trickleRate: 0.6, trickleIntervalMs: 2000, trickleChunks: 30 } },
+      pool: { ...QUIET, trickleRate: 1, trickleIntervalMs: 2000, trickleChunks: 30 } },
     { name: "after", concurrency: 6, durationMs: 15000, stream: true, pool: QUIET },
   ],
   // 账号在负载中途被禁用再恢复（管理端会怎样在真实场景发生：风控/人工）：用 mock 的
@@ -229,13 +242,14 @@ for (const phases of Object.values(SCENARIOS)) {
 }
 
 async function patchMock(target, patch) {
-  if (!target || !patch) return null;
+  if (!target) return null;
   const response = await fetch(`${target}/__control`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...patch, resetCounters: true }),
     signal: AbortSignal.timeout(5000),
   });
+  if (!response.ok) throw new Error("mock control update failed");
   return response.json();
 }
 
@@ -270,33 +284,10 @@ function sendOne(stream, marker, phase = {}) {
         headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), "x-api-key": apiKey },
       },
       (res) => {
-        // Keep the head (error envelopes) and the tail (terminal events) of the body.
-        let head = "";
-        let tail = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk) => {
-          if (head.length < 4096) head += chunk;
-          tail = (tail + chunk).slice(-4096);
-        });
+        const finish = observeResponse(res, stream, started);
         res.on("end", () => {
-          const text = head + tail;
-          let status = String(res.statusCode);
-          let errorType = null;
-          if (stream && res.statusCode === 200) {
-            const match = text.match(/"type"\s*:\s*"(overloaded_error|api_error|rate_limit_error|[a-z_]+_error)"/);
-            if (/event: error|response\.failed|"error"\s*:\s*\{/.test(text)) {
-              status = "stream_error";
-              errorType = match ? match[1] : "unknown";
-            } else if (!/event:\s*message_stop(?:\r?\n|$)/.test(text)) {
-              status = "stream_cut";
-            }
-          } else if (res.statusCode !== 200) {
-            const match = head.match(/"type"\s*:\s*"([a-z_]+_error)"/);
-            errorType = match ? match[1] : null;
-          }
           resolve({
-            status,
-            errorType,
+            ...finish(),
             ms: performance.now() - started,
             retryAfter: res.headers["retry-after"] || null,
             shouldRetry: res.headers["x-should-retry"] || null,
@@ -326,12 +317,15 @@ async function runPhase(phase, startedAt, timeline, resources) {
   const end = phaseStarted + durationMs;
   const results = [];
   const rounds = Array(phase.concurrency).fill(0);
-  let sampling = true;
+  let sampling = true, sampleCursor = 0;
   const worker = async (id) => {
     while ((phase.rounds ? rounds[id] < phase.rounds : Date.now() < end)) {
       const round = rounds[id]++;
       const marker = `${phase.name}-${id}-${round}`;
-      const result = await sendOne(Boolean(phase.stream), marker, {
+      const stream = phase.streamShare === undefined
+        ? Boolean(phase.stream)
+        : id < Math.round(phase.concurrency * phase.streamShare);
+      const result = await sendOne(stream, marker, {
         ...phase, session: phase.stableSessions ? `long-session-${id}` : marker,
       });
       result.at = Date.now();
@@ -341,14 +335,15 @@ async function runPhase(phase, startedAt, timeline, resources) {
   };
   const sampler = (async () => {
     while (sampling) {
-      await sleep(1000);
+      await sleep(Math.max(1, 1000 - (Date.now() - phaseStarted) % 1000));
       let ready;
       try {
         const response = await fetch(`${baseUrl.origin}/readyz`, { signal: AbortSignal.timeout(3000) });
         const data = await response.json();
         ready = { status: response.status, dispatch: data.dispatch };
       } catch { ready = { status: "down" }; }
-      const lastSecond = results.filter((result) => result.at > Date.now() - 1000);
+      const lastSecond = results.slice(sampleCursor);
+      sampleCursor = results.length;
       resources.push(sample());
       timeline.push({ t: Math.round((Date.now() - startedAt) / 1000), phase: phase.name,
         ok: lastSecond.filter((result) => result.status === "200").length,
@@ -380,6 +375,15 @@ async function runPhase(phase, startedAt, timeline, resources) {
   if (stalls > expect.max_stall_secs) problems.push(`stall ${stalls}s > ${expect.max_stall_secs}s`);
   if (samples.some((sample) => sample.ready.status !== 200)) problems.push("/readyz did not stay 200");
   if (byStatus.conn_error || byStatus.read_error || (byStatus.client_timeout && !expect.allowed_statuses?.includes("client_timeout"))) problems.push("unexpected client transport failure");
+  const evidence = await upstreamSummary();
+  const hits = evidence.upstream;
+  if (!hits) problems.push("missing mock counters");
+  if ((phase.pool?.errorRate || phase.pool?.failTokens?.length) && !hits?.failed) problems.push("fault did not fire");
+  for (const [rate, key] of [["trickleRate", "trickles"], ["midStreamResetRate", "midStreamResets"], ["hangRate", "hangs"]]) {
+    if (phase.pool?.[rate] && !hits?.[key]) problems.push(`no mock ${key} observed`);
+  }
+  if (phase.pool?.errorRate === 1 && byStatus["200"]) problems.push("unexpected success during outage");
+  if (byStatus.malformed_stream || byStatus.invalid_message) problems.push("invalid success payload");
   if (byStatus.stream_cut) problems.push("stream_cut without terminal event or error envelope");
   if (expect.require_terminal && (byStatus.stream_cut || byStatus.stream_error)) problems.push("stream missing message_stop");
   if (expect.allowed_errors && results.some((r) => r.status !== "200" && !expect.allowed_errors.includes(r.errorType))) problems.push("unexpected error envelope or connection failure");
@@ -387,7 +391,7 @@ async function runPhase(phase, startedAt, timeline, resources) {
   if (expect.error_only && results.some((r) => r.status === "200")) problems.push("unexpected success during complete outage");
   if (expect.require_rounds && rounds.some((round) => round !== expect.require_rounds)) problems.push("incomplete session rounds");
   if (expect.require_all_accounts_used) {
-    const used = Object.keys((await mockCounters(poolMock))?.perToken || {}).length;
+    const used = Object.values((await mockCounters(poolMock))?.perToken || {}).filter((stats) => stats.calls > 0).length;
     const total = Number(args.accounts || 10);
     if (used < total) problems.push(`only ${used}/${total} accounts were dispatched to after restore`);
   }
@@ -395,13 +399,16 @@ async function runPhase(phase, startedAt, timeline, resources) {
   if (expect.bounded_p95 && p95 >= (Number(args.dispatchMaxWaitSecs || 60) + 10) * 1000) problems.push("p95 exceeds dispatch wait + 10s");
   const recovery = results.filter((r) => r.elapsedMs <= (expect.recovery_within_secs || 0) * 1000);
   if (expect.recovery_within_secs && (!recovery.length || recovery.filter((r) => r.status === "200").length / recovery.length <= 0.9)) problems.push("first 10s recovery ok rate <= 90%");
-  return { phase: phase.name, concurrency: phase.concurrency, durationMs: Date.now() - phaseStarted,
+  const early = results.filter((r) => r.elapsedMs <= 10000);
+  return { metrics: metrics(results), first10s: { completed: early.length, ok: early.filter((r) => r.status === "200").length },
+    firstSuccessMs: results.find((r) => r.status === "200")?.elapsedMs ?? null,
+    phase: phase.name, concurrency: phase.concurrency, durationMs: Date.now() - phaseStarted,
     expect, total: results.length, byStatus, errorTypes, okRate: Math.round(rate * 1000) / 10,
     okP50: pct(results.filter((r) => r.status === "200").map((r) => r.ms), 50),
     okP95: pct(results.filter((r) => r.status === "200").map((r) => r.ms), 95), p95,
     rejectP50: pct(results.filter((r) => ["429", "529"].includes(r.status)).map((r) => r.ms), 50),
     retryAfters, stallSecs: stalls, rounds: phase.rounds ? rounds : undefined,
-    verdict: problems.length ? "FAIL" : "PASS", problems, ...(await upstreamSummary()) };
+    verdict: problems.length ? "FAIL" : "PASS", problems, ...evidence };
 }
 
 // Mock counters plus, from the recorded conversation identities, how often a call that followed
@@ -418,6 +425,14 @@ async function upstreamSummary() {
     return earlier.some((prior) => prior.conversationId === call.conversationId);
   }).length;
   const retryIdentity = failedIds.size ? { failedCalls: failedIds.size, callsReusingAnEarlierConversationId: reused } : null;
+  const perToken = upstream.perToken || {};
+  const tokenNames = Object.keys(perToken).sort();
+  upstream.perToken = Object.fromEntries(tokenNames.map((_, index) =>
+    [`mock_account_${index + 1}`, perToken[tokenNames[index]]]));
+  for (const call of conversations) {
+    if (call.token) call.token = `mock_account_${Math.max(1, tokenNames.indexOf(call.token) + 1)}`;
+    if (call.conversationId) call.conversationId = `conv_${call.conversationId.length}`;
+  }
   return { upstream, retryIdentity };
 }
 

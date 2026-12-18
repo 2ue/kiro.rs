@@ -1,0 +1,17 @@
+{
+  "base": "3ec5801f0ce06ec0119a6e2db30a717da1d593f3",
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "redis": "Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=97c9b7ac751c8f00",
+  "runner_sha256": "10cba65da2717ec50c5adda1907606301fab1dbd03ccb467d3849febaff08b28",
+  "probe_sha256": "66509f71a55030b615e6d50483741b6d59e24510f418b931fc11d7dc0494573e",
+  "rounds": 3,
+  "profile": "test debug=0 incremental=1 jobs=1",
+  "before": {
+    "module_sha256": "e17aae708527db2c033a23ca636add40f1fed14b97bc5bd92b1fa814c192dec1",
+    "exe_sha256": "7c51ec24f78e87ef1daf56cfb65f64e36d7bbad6d01d3c0157d2bc809e6ac8a3"
+  },
+  "after": {
+    "module_sha256": "c08c1f47b84cd24c9c593bb1236386dc126f84c1f71f54152fe8d297c00a91f0",
+    "exe_sha256": "d24babd4e86c0bc680e3e1a011d4f09050e2bbd7d4c242020249bf3af2e8c39d"
+  }
+}

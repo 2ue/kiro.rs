@@ -1,0 +1,23 @@
+running 1 test
+test storage::redis::usage_cleanup_platform_tests::redis_bench::redis_storage_comparison ... INPUT legacy=true records=256 attempts=3 diag_bytes=16384 page=5 reads=100 ttl_secs=3024000 max_cached=100000
+METRIC write_first n=1 ops=150.31 p50=6603 p95=6603 p99=6603 alloc_n=1421 alloc_b=401220 cpu_us=2248.00 redis_in=55503.00 redis_out=16.00 cmds=166.00 scripts=1.00 script_us=1344.00 page_decodes=0.00 errors=0
+METRIC write n=255 ops=147.74 p50=6581 p95=8192 p99=9345 alloc_n=1419 alloc_b=345529 cpu_us=2064.53 redis_in=55495.75 redis_out=16.00 cmds=160.00 scripts=1.00 script_us=1572.62 page_decodes=0.00 errors=0
+MEMORY usage=20680 global_index=40864 platform_index=0
+METRIC sparse_first n=1 ops=4.53 p50=220655 p95=220655 p99=220655 alloc_n=7063 alloc_b=9288212 cpu_us=22257.00 redis_in=50829.00 redis_out=4359881.00 cmds=303.00 scripts=0.00 script_us=0.00 page_decodes=251.00 errors=0
+METRIC sparse n=100 ops=5.13 p50=186691 p95=246918 p99=257397 alloc_n=7059 alloc_b=9238996 cpu_us=27275.38 redis_in=50829.00 redis_out=4359881.00 cmds=303.00 scripts=0.00 script_us=0.00 page_decodes=251.00 errors=0
+METRIC text_first n=1 ops=3.26 p50=306546 p95=306546 p99=306546 alloc_n=10818 alloc_b=13387225 cpu_us=31290.00 redis_in=50829.00 redis_out=4359881.00 cmds=303.00 scripts=0.00 script_us=0.00 page_decodes=251.00 errors=0
+METRIC text n=100 ops=2.84 p50=332719 p95=434984 p99=456797 alloc_n=10818 alloc_b=13387225 cpu_us=29753.54 redis_in=50829.00 redis_out=4359881.00 cmds=303.00 scripts=0.00 script_us=0.00 page_decodes=251.00 errors=0
+METRIC dispatch_cold n=128 ops=323.87 p50=2991 p95=3645 p99=5005 alloc_n=354 alloc_b=87016 cpu_us=910.73 redis_in=13965.00 redis_out=777.00 cmds=150.00 scripts=1.00 script_us=623.23 page_decodes=0.00 errors=0
+METRIC quality_cold n=128 ops=834.33 p50=1118 p95=1889 p99=2332 alloc_n=24 alloc_b=19269 cpu_us=309.69 redis_in=4219.41 redis_out=143.50 cmds=5.00 scripts=1.00 script_us=96.61 page_decodes=0.00 errors=0
+METRIC quality_hot n=512 ops=817.12 p50=1202 p95=1465 p99=1853 alloc_n=25 alloc_b=19289 cpu_us=268.87 redis_in=4218.25 redis_out=172.31 cmds=5.00 scripts=1.00 script_us=93.58 page_decodes=0.00 errors=0
+METRIC probation n=128 ops=850.44 p50=1162 p95=1385 p99=1739 alloc_n=13 alloc_b=6342 cpu_us=302.12 redis_in=1404.00 redis_out=4.00 cmds=3.00 scripts=1.00 script_us=97.13 page_decodes=0.00 errors=0
+METRIC cooldown_cold n=128 ops=888.14 p50=1080 p95=1372 p99=1787 alloc_n=22 alloc_b=2413 cpu_us=210.76 redis_in=191.16 redis_out=5.00 cmds=1.00 scripts=0.00 script_us=0.00 page_decodes=0.00 errors=0
+METRIC cooldown_hot n=256 ops=877.33 p50=1091 p95=1429 p99=2117 alloc_n=22 alloc_b=2399 cpu_us=216.04 redis_in=191.16 redis_out=5.00 cmds=1.00 scripts=0.00 script_us=0.00 page_decodes=0.00 errors=0
+MEMORY quality=456 cooldown=216
+METRIC dispatch_hot n=256 ops=234.98 p50=4150 p95=5340 p99=6359 alloc_n=578 alloc_b=115867 cpu_us=1093.25 redis_in=13965.00 redis_out=4219.00 cmds=150.00 scripts=1.00 script_us=715.68 page_decodes=0.00 errors=0
+CONCURRENT_DISPATCH n=100 p50=4240 p95=5500 p99=6787 max=7086 cleanup_us=1058377 deleted=256 delete_cmds=256
+METRIC clean_and_dispatch n=1 ops=0.94 p50=1058569 p95=1058569 p99=1058569 alloc_n=67898 alloc_b=39730200 cpu_us=279428.00 redis_in=6009579.00 redis_out=4874611.00 cmds=16283.00 scripts=356.00 script_us=385.62 page_decodes=0.00 errors=0
+METRIC invalidated n=100 ops=1037.78 p50=932 p95=1098 p99=1218 alloc_n=11 alloc_b=1469 cpu_us=189.31 redis_in=134.00 redis_out=4.00 cmds=1.00 scripts=0.00 script_us=0.00 page_decodes=0.00 errors=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1788 filtered out; finished in 61.16s

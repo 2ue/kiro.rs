@@ -1,0 +1,24 @@
+running 21 tests
+test config::runtime::tests::concurrent_reload_does_not_block_runtime_while_update_waits_for_persistence ... ok
+test config::runtime::tests::concurrent_updates_and_local_installs_preserve_every_mutation ... ok
+test config::runtime::tests::current_thread_persistence_keeps_independent_future_fallback ... ok
+test config::runtime::tests::invalid_route_updates_are_rejected_without_an_optional_validator ... ok
+test config::runtime::tests::snapshots_are_immutable_and_validation_failure_does_not_notify ... ok
+test config::runtime::tests::synchronous_persistence_without_caller_runtime_preserves_roundtrip_and_failed_update ... ok
+test storage::postgres::configuration_fields::tests::configuration_replacements_advance_legacy_and_relational_revisions ... ok
+test storage::postgres::configuration_fields::tests::global_domains_migrate_typed_fields_and_preserve_key_policies_and_templates ... ok
+test storage::postgres::configuration_fields::tests::nested_paths_round_trip_arrays_escaped_keys_and_exact_decimals ... ok
+test storage::postgres::configuration_fields::tests::typed_values_keep_zero_false_null_and_empty_collection_distinct ... ok
+test storage::postgres::schema::routes_relational_tests::route_edit_serializes_peers_and_publishes_only_after_commit ... ok
+test storage::postgres::schema::routes_relational_tests::route_migration_follows_inline_schema_and_preserves_overrides ... ok
+test storage::postgres::schema::routes_relational_tests::runtime_routes_use_relational_core_and_write_only_changed_route_fields ... ok
+test usage::key_limits::tests::decision_reports_the_longest_window_and_time_to_reset ... ok
+test usage::key_limits::tests::delta_reports_empty_when_nothing_was_used ... ok
+test usage::key_limits::tests::keys_without_limits_never_need_redis ... ok
+test usage::key_limits::tests::limits_count_reject_and_reset_through_redis ... ok
+test usage::key_limits::tests::period_start_is_local_midnight_or_first_of_month ... ok
+test usage::key_limits::tests::recorded_limits_replace_duplicates_across_windows_keys_and_resets ... ok
+test usage::key_limits::tests::validation_rejects_bad_limits ... ok
+test usage::key_limits::tests::windows_follow_china_time ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 1810 filtered out; finished in 40.71s

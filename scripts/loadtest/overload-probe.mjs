@@ -47,7 +47,7 @@
 // TIME_WAIT sockets (4x the first) still bounds kernel state.
 
 import http from "node:http";
-import { processSample, resourceSummary } from "./lib/process-sample.mjs";
+import { fdLeakProblems, processSample, resourceSummary } from "./lib/process-sample.mjs";
 import { createDrainWindow } from "./lib/overload-drain.mjs";
 
 function parseArgs(argv) {
@@ -56,7 +56,7 @@ function parseArgs(argv) {
     if (!argv[i].startsWith("--")) continue;
     const key = argv[i].slice(2).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
     const next = argv[i + 1];
-    if (!next || next.startsWith("--")) out[key] = "true";
+    if (next === undefined || next.startsWith("--")) out[key] = "true";
     else {
       out[key] = next;
       i += 1;
@@ -96,9 +96,16 @@ const clientTimeoutMs = Number(args.clientTimeoutMs || 300000);
 // `maxFreeSockets` defaults to 256: past that, every finished response closes its connection,
 // and the retry storm churns through sockets until TIME_WAIT has used up every local port.
 const maxSockets = Number(args.maxSockets || 300);
+const dbSocketCap = Number(args.dbSocketCap || 24);
 const maxTimeWait = Number(args.maxTimeWait || 4000);
 const upstreamPlan = args.upstreamPlan ? JSON.parse(args.upstreamPlan) : [];
 const agent = new http.Agent({ keepAlive: true, maxSockets, maxFreeSockets: maxSockets });
+const mockUrl = new URL(poolMock);
+const serviceSamplePorts = {
+  downstreamPort: Number(baseUrl.port || (baseUrl.protocol === "https:" ? 443 : 80)),
+  upstreamPort: Number(mockUrl.port || (mockUrl.protocol === "https:" ? 443 : 80)),
+};
+const sampleService = () => processSample(args.targetPid, serviceSamplePorts);
 const padding = bodyKb > 0 ? "x".repeat(bodyKb * 1024) : "";
 
 function parseProfile(text) {
@@ -278,7 +285,7 @@ const pct = (list, p) => {
 
 async function main() {
   const timeline = [];
-  const resources = [processSample(args.targetPid)];
+  const resources = [sampleService()];
   let stop = false;
   let lastMockOk = 0;
   const mockOkHistory = [];
@@ -330,7 +337,7 @@ async function main() {
       const usageBacklog = typeof w.writerAccepted === "number" ? w.writerAccepted - (w.writerFinished || 0) : null;
       const waiting = (queued || 0) > 0 || b.rejected > 0;
       const rejectP95 = pct(b.rejectMs, 95);
-      resources.push(processSample(args.targetPid));
+      resources.push(sampleService());
       const sampleCompletedAtMs = performance.now();
       timeline.push({
         t: sec,
@@ -544,9 +551,23 @@ async function main() {
     : { body: null };
   const dispatchedByToken = {};
   for (const item of runtime.body?.accounts || []) {
-    dispatchedByToken[item.account.name] = item.dispatchedTotal ?? null;
+    const name = item.account.name || '';
+    const prefix = args.accountNamePrefix || '';
+    if (prefix && !name.startsWith(prefix)) continue;
+    dispatchedByToken[prefix ? name.slice(prefix.length) : name] = item.dispatchedTotal ?? null;
   }
-  resources.push(processSample(args.targetPid));
+  // The producer owns an HTTP keep-alive agent. Close its idle downstream sockets before
+  // measuring service FDs so the sample reflects server cleanup, not this test client's pool.
+  agent.destroy();
+  await sleep(100);
+  resources.push(sampleService());
+  const resourceUsage = resourceSummary(resources);
+  const resourceProblems = resourceUsage && args.targetPid
+    ? fdLeakProblems(resourceUsage.start, resourceUsage.end, {
+        upstreamCap: accountSlots,
+        dbCap: dbSocketCap,
+      })
+    : [];
   const maxInFlights = Object.values(perToken).map((stats) => stats.maxInFlight);
   const overConcurrency = Object.entries(perToken).filter(([token, stats]) => stats.maxInFlight > limitOf(token).conc);
   const overRpm = Object.entries(perToken).filter(([token, stats]) => limitOf(token).rpm > 0 && stats.maxPerMinute > limitOf(token).rpm);
@@ -554,7 +575,9 @@ async function main() {
     abortedReason,
     accountsSummary: runtime.body?.summary ?? null,
     dispatchedByToken,
-    resources: resourceSummary(resources),
+    resources: resourceUsage,
+    resourceCaps: { upstream: accountSlots, db: dbSocketCap },
+    resourceProblems,
     accounts,
     perConcurrency,
     perRpm,
@@ -599,9 +622,8 @@ async function main() {
   }
   if (abortedReason) console.log(`ABORTED: ${abortedReason}`);
   console.log(
-    `accountsUsed=${report.accountsUsed}/${accounts} capacity=${capacity} accountMaxInFlight=${report.accountMaxInFlight} overConcurrency=${report.accountsOverConcurrency} overRpm=${report.accountsOverRpm} unfinished=${report.unfinishedArrivals}`,
+    `accountsUsed=${report.accountsUsed}/${accounts} capacity=${capacity} accountMaxInFlight=${report.accountMaxInFlight} overConcurrency=${report.accountsOverConcurrency} overRpm=${report.accountsOverRpm} unfinished=${report.unfinishedArrivals} fdProblems=${resourceProblems.length}`,
   );
-  agent.destroy();
   process.exit(0);
 }
 

@@ -256,14 +256,12 @@ pub struct DispatchManager {
     coordinator_next_probe_ms: Arc<AtomicU64>,
     coordinator_recovery_grace: Duration,
     release_dispatcher: Arc<AccountReleaseDispatcher>,
-    degraded_fallback_local_leases: Arc<SyncMutex<DegradedAccountLeases>>,
-    degraded_global_leases: Arc<SyncMutex<HashMap<(Platform, u32), Arc<Semaphore>>>>,
+    local_account_concurrency_gates: Arc<lease::LocalAccountConcurrencyGates>,
+    local_global_concurrency_gates: Arc<HashMap<Platform, Arc<lease::LocalConcurrencyGate>>>,
     local_mutation_dispatch_trust: Arc<SyncMutex<HashMap<(u64, u64), Instant>>>,
 }
 
 type DispatchFenceFlights = HashMap<(u64, u64), Arc<PoolDispatchFenceFlight>>;
-type DegradedAccountLeases = HashMap<(u64, u32), Arc<Semaphore>>;
-
 impl DispatchManager {
     pub fn new(postgres: Arc<PostgresStore>, redis: Arc<RedisStore>) -> Self {
         let capacity_signals = Arc::new(
@@ -351,8 +349,15 @@ impl DispatchManager {
                 ACCOUNT_COORDINATOR_RECOVERY_GRACE_SECS,
             ),
             release_dispatcher,
-            degraded_fallback_local_leases: Arc::new(SyncMutex::new(HashMap::new())),
-            degraded_global_leases: Arc::new(SyncMutex::new(HashMap::new())),
+            local_account_concurrency_gates: Arc::new(std::array::from_fn(|_| {
+                SyncMutex::new(HashMap::new())
+            })),
+            local_global_concurrency_gates: Arc::new(
+                Platform::ALL
+                    .into_iter()
+                    .map(|platform| (platform, Arc::new(lease::LocalConcurrencyGate::default())))
+                    .collect(),
+            ),
             local_mutation_dispatch_trust: Arc::new(SyncMutex::new(HashMap::new())),
         }
     }
@@ -1095,12 +1100,12 @@ use capture::update_external_usage_capture;
 use capture::update_external_usage_capture_output_estimate;
 use capture::update_external_usage_capture_request_input;
 use capture::update_external_usage_capture_stop_reason;
+#[cfg(test)]
+use coordination::ACCOUNT_COORDINATION_SCOPE;
 use coordination::ACCOUNT_COORDINATOR_RECOVERY_GRACE_SECS;
 use coordination::ACCOUNT_COORDINATOR_REDIS_OPERATION_TIMEOUT;
 #[cfg(test)]
 use coordination::ACCOUNT_COORDINATOR_RUN_ID_PROBE_INTERVAL_SECS;
-#[cfg(test)]
-use coordination::ACCOUNT_COORDINATOR_RUNTIME_CONFIG_ID;
 use coordination::ACCOUNT_LOCAL_MUTATION_DISPATCH_TRUST_TTL;
 use debug::ExternalUsageDebugNonStreamRecordContext;
 use debug::ExternalUsageDebugStreamCapture;
@@ -1236,6 +1241,8 @@ use lease::AccountReleaseDispatcherState;
 use lease::AccountReleaseIntent;
 #[cfg(test)]
 pub(crate) use lease::InFlightObservation;
+#[cfg(test)]
+use lease::LocalConcurrencyGate;
 use lease::PoolAcquireResult;
 use lease::PoolDispatchFenceFlight;
 use lease::PoolDispatchFenceResult;
@@ -1244,9 +1251,13 @@ use lease::account_now_ms;
 #[cfg(test)]
 use lease::account_release_fallback_semaphore;
 use lease::deterministic_duration_jitter;
+#[cfg(test)]
+use lease::local_account_gate_shard;
 use lease::release_account_queue_lease_reliably;
 #[cfg(test)]
 use lease::spawn_external_release_fallback;
+#[cfg(test)]
+use lease::try_acquire_local_concurrency;
 use record::EstimatedExternalUsage;
 use record::ExternalStreamUsageRecordContext;
 use record::account_billing_from_capture;

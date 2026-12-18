@@ -1,0 +1,150 @@
+TAP version 13
+# Subtest: drain checks persistence admissions (drained)
+ok 1 - drain checks persistence admissions (drained)
+  ---
+  duration_ms: 569.059177
+  ...
+# Subtest: drain checks persistence admissions (persist-recovers)
+ok 2 - drain checks persistence admissions (persist-recovers)
+  ---
+  duration_ms: 989.544542
+  ...
+# Subtest: drain checks persistence admissions (abandoned)
+ok 3 - drain checks persistence admissions (abandoned)
+  ---
+  duration_ms: 516.693729
+  ...
+# Subtest: probe retries 529 and maps scoped masked accounts (default)
+ok 4 - probe retries 529 and maps scoped masked accounts (default)
+  ---
+  duration_ms: 8403.439004
+  ...
+# Subtest: probe retries 529 and maps scoped masked accounts (project-run-)
+ok 5 - probe retries 529 and maps scoped masked accounts (project-run-)
+  ---
+  duration_ms: 8433.80365
+  ...
+# Subtest: process sample: liveness comes from signal-0, a failed ps/lsof only leaves rss/fd unknown
+ok 6 - process sample: liveness comes from signal-0, a failed ps/lsof only leaves rss/fd unknown
+  ---
+  duration_ms: 61.8547
+  ...
+# Subtest: project lifecycle scopes accounts, restores settings and keeps the designated service alive
+ok 7 - project lifecycle scopes accounts, restores settings and keeps the designated service alive
+  ---
+  duration_ms: 1925.824919
+  ...
+# Subtest: fd leak verdict judges per kind: pooled idle sockets under their caps are not a leak
+ok 8 - fd leak verdict judges per kind: pooled idle sockets under their caps are not a leak
+  ---
+  duration_ms: 9.943994
+  ...
+# Subtest: B2 gives each platform its own single-platform route and keeps unrelated routes untouched
+ok 9 - B2 gives each platform its own single-platform route and keeps unrelated routes untouched
+  ---
+  duration_ms: 18.338396
+  ...
+# Subtest: B2 sends each protocol its accepted downstream key header without mixing platforms
+ok 10 - B2 sends each protocol its accepted downstream key header without mixing platforms
+  ---
+  duration_ms: 2.027599
+  ...
+# Subtest: project B2 uses scoped routes and preserves every original route
+ok 11 - project B2 uses scoped routes and preserves every original route
+  ---
+  duration_ms: 1.7695
+  ...
+# Subtest: project B2 scopes account population while retaining real platform activity
+ok 12 - project B2 scopes account population while retaining real platform activity
+  ---
+  duration_ms: 2.003499
+  ...
+# Subtest: B2 validates PostgreSQL writer and actual business Redis readiness separately from optional observability
+ok 13 - B2 validates PostgreSQL writer and actual business Redis readiness separately from optional observability
+  ---
+  duration_ms: 2.0288
+  ...
+# Subtest: B2 incomplete setup drain uses real aggregate, partitions, all account activity and release evidence
+ok 14 - B2 incomplete setup drain uses real aggregate, partitions, all account activity and release evidence
+  ---
+  duration_ms: 4.319499
+  ...
+# Subtest: B2 requires actual scoped global/queue/account saturation and drain
+ok 15 - B2 requires actual scoped global/queue/account saturation and drain
+  ---
+  duration_ms: 1.221299
+  ...
+# Subtest: B2 latency and success verdict compares baseline with explicit fixed budgets
+ok 16 - B2 latency and success verdict compares baseline with explicit fixed budgets
+  ---
+  duration_ms: 5.566999
+  ...
+# Subtest: B2 arrival evidence binds exact marker and platform, duplicate/missing evidence fails
+ok 17 - B2 arrival evidence binds exact marker and platform, duplicate/missing evidence fails
+  ---
+  duration_ms: 2.3077
+  ...
+# Subtest: B2 mock control is isolated from existing Anthropic control and recognizes both request forms
+ok 18 - B2 mock control is isolated from existing Anthropic control and recognizes both request forms
+  ---
+  duration_ms: 3.592
+  ...
+# Subtest: held requests release or close without leaving mock active counters; Gemini response has thinking usage
+ok 19 - held requests release or close without leaving mock active counters; Gemini response has thinking usage
+  ---
+  duration_ms: 51.515188
+  ...
+# Subtest: overload drain requires five actual post-drain empty observations within its original deadline
+ok 20 - overload drain requires five actual post-drain empty observations within its original deadline
+  ---
+  duration_ms: 7.144899
+  ...
+# Subtest: overload drain never accepts missing evidence, live business or a completion after the deadline
+ok 21 - overload drain never accepts missing evidence, live business or a completion after the deadline
+  ---
+  duration_ms: 1.2944
+  ...
+# Subtest: B2 management logs phase and path with 30s setup/restore, while observation requests keep 5s
+ok 22 - B2 management logs phase and path with 30s setup/restore, while observation requests keep 5s
+  ---
+  duration_ms: 22.841195
+  ...
+# Subtest: B2 failed POST is attempted once and errors identify the setup step, method and path
+ok 23 - B2 failed POST is attempted once and errors identify the setup step, method and path
+  ---
+  duration_ms: 6.365399
+  ...
+# Subtest: B2 restore compares the actual active ID population both ways and keeps enabled state
+ok 24 - B2 restore compares the actual active ID population both ways and keeps enabled state
+  ---
+  duration_ms: 3.526
+  ...
+# Subtest: accepts explicit loopback and explicit remote targets for five rounds
+ok 25 - accepts explicit loopback and explicit remote targets for five rounds
+  ---
+  duration_ms: 4.980099
+  ...
+# Subtest: rejects missing, malformed, unsafe protocol, implicit remote, and missing key for five rounds
+ok 26 - rejects missing, malformed, unsafe protocol, implicit remote, and missing key for five rounds
+  ---
+  duration_ms: 3.975299
+  ...
+# Subtest: rejects protected port 9022 through every loopback spelling for five rounds
+ok 27 - rejects protected port 9022 through every loopback spelling for five rounds
+  ---
+  duration_ms: 1.3094
+  ...
+# Subtest: load runners contain no protected service or default-key fallback
+ok 28 - load runners contain no protected service or default-key fallback
+  ---
+  duration_ms: 11.488597
+  ...
+1..28
+# tests 28
+# suites 0
+# pass 28
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 21515.153464

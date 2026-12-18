@@ -1,0 +1,5 @@
+running 1 test
+test http_client::tests::json_whitespace_compression_abort_and_recovery_probe ... BODY_ABORT input_bytes=5242880 rounds=5 completed_before_abort_observed=5 cancelled_after_cpu_poll=0 abort_latency_us_p50=22452 abort_latency_us_p95=24106 abort_latency_us_p99=24106
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1834 filtered out; finished in 0.18s

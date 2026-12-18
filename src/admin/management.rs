@@ -470,32 +470,57 @@ impl AdminService {
         self.runtime.config().routes
     }
     pub fn update_routes(&self, routes: RoutesConfig) -> Result<RoutesConfig, AdminServiceError> {
-        let result = self.update_routes_inner(routes);
+        self.update_routes_checked(routes, None)
+            .map(|(routes, _)| routes)
+    }
+    fn update_routes_checked(
+        &self,
+        routes: RoutesConfig,
+        expected: Option<i64>,
+    ) -> Result<(RoutesConfig, Option<i64>), AdminServiceError> {
+        let result = self.update_routes_inner(routes, expected);
         if let Err(err) = &result {
             self.audit_failure("update_routes", "routes", None, err, json!({}));
         }
         result
     }
-    fn update_routes_inner(&self, routes: RoutesConfig) -> Result<RoutesConfig, AdminServiceError> {
-        let config = self.runtime.config();
+    fn update_routes_inner(
+        &self,
+        routes: RoutesConfig,
+        expected: Option<i64>,
+    ) -> Result<(RoutesConfig, Option<i64>), AdminServiceError> {
+        let config = self.runtime.snapshot();
+        if expected.is_some() && config.storage_revision != expected {
+            return Err(AdminServiceError::Conflict("路由已更新，请重新加载".into()));
+        }
         let routes = normalize_routes(routes, &config)?;
         reject_removing_routes_referenced_by_keys(
             &config.routes,
             &routes,
             &config.request_api_key_policies(),
         )?;
-        self.runtime
-            .update(|config| config.routes = routes.clone())
-            .map_err(invalid)?;
+        let version = self
+            .runtime
+            .update_routes(&config, routes.clone())
+            .map_err(|err| {
+                if err.is::<crate::config::runtime::ConfigConflict>() {
+                    AdminServiceError::Conflict(err.to_string())
+                } else {
+                    invalid(err)
+                }
+            })?;
+        if routes == config.routes {
+            return Ok((routes, version));
+        }
         self.audit(
             "update_routes",
             "routes",
             None,
             true,
             None,
-            json!({"prefixes": routes.routes.iter().map(|r| &r.prefix).collect::<Vec<_>>()}),
+            json!({"count": routes.routes.len(), "configGeneration": version}),
         );
-        Ok(routes)
+        Ok((routes, version))
     }
     pub async fn account_effective(&self, id: u64) -> Result<Value, AdminServiceError> {
         let account = self
@@ -692,14 +717,53 @@ pub struct PrefixQuery {
 pub struct ListedRequest {
     pub listed: bool,
 }
-pub async fn routes(State(state): State<AdminState>) -> Response {
-    Json(state.service.get_routes()).into_response()
+fn route_response(routes: &RoutesConfig, revision: Option<i64>) -> Response {
+    let mut response = Json(routes).into_response();
+    if let Some(version) = revision {
+        response.headers_mut().insert(
+            axum::http::header::ETAG,
+            format!("\"{version}\"").parse().unwrap(),
+        );
+    }
+    response
 }
+
+pub async fn routes(State(state): State<AdminState>) -> Response {
+    let snapshot = state.service.runtime.snapshot();
+    route_response(&snapshot.routes, snapshot.storage_revision)
+}
+
 pub async fn put_routes(
     State(state): State<AdminState>,
+    headers: axum::http::HeaderMap,
     Json(routes): Json<RoutesConfig>,
 ) -> Response {
-    respond(state.service.update_routes(routes))
+    let conflict =
+        || {
+            (
+        axum::http::StatusCode::PRECONDITION_FAILED,
+        Json(json!({"error":{"message":"配置已更新，当前草稿尚未保存。请重新加载后核对修改。"}})),
+    ).into_response()
+        };
+    let expected = if let Some(tag) = headers.get(axum::http::header::IF_MATCH) {
+        let tag = tag.to_str().unwrap_or_default().trim();
+        let Some(version) = tag
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|v| format!("\"{v}\"") == tag)
+        else {
+            return conflict();
+        };
+        Some(version)
+    } else {
+        None
+    };
+    match state.service.update_routes_checked(routes, expected) {
+        Ok((routes, revision)) => route_response(&routes, revision),
+        Err(AdminServiceError::Conflict(_)) if expected.is_some() => conflict(),
+        Err(err) => respond::<Value>(Err(err)),
+    }
 }
 pub async fn route_effective(
     State(state): State<AdminState>,

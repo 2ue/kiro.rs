@@ -9,13 +9,15 @@
 //! closed) rather than allowed to run without accounting.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use parking_lot::RwLock;
 
-use super::ports::{KeyUsageCounterStore, KeyUsageHistory};
+use super::ports::{KeyUsageCounterStore, KeyUsageHistory, KeyUsageUpdate};
+use crate::common::storage_task::{block_on_storage, spawn_critical_storage_task};
 #[cfg(test)]
 use crate::storage::redis::RedisStore;
 
@@ -122,6 +124,7 @@ fn counter_ttl_secs(period: KeyLimitPeriod) -> Option<u64> {
 }
 
 const REDIS_TIMEOUT: Duration = Duration::from_millis(500);
+const HISTORY_SEED_TIMEOUT: Duration = Duration::from_secs(4);
 const ALL_METRICS: [KeyLimitMetric; 3] = [
     KeyLimitMetric::CostUsd,
     KeyLimitMetric::Credits,
@@ -142,36 +145,58 @@ pub fn spawn_seed_from_history(
     if keys.is_empty() {
         return;
     }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    runtime.spawn(async move {
-        let now = Utc::now();
-        for (key_id, periods) in keys {
-            for period in periods {
-                let result = async {
-                    let totals = store
-                        .request_key_usage_since(&key_id, period_start(period, now))
-                        .await?;
-                    limiter
-                        .seed_from_history(
-                            &key_id,
-                            period,
-                            KeyUsageDelta {
-                                cost_usd: totals.cost_usd,
-                                credits: totals.credits,
-                                tokens: totals.tokens,
-                            },
-                        )
-                        .await
+    let now = Utc::now();
+    for (key_id, periods) in keys {
+        for period in periods {
+            let limiter = limiter.clone();
+            let store = store.clone();
+            let key_id = key_id.clone();
+            submit_key_storage_task("初始化 Key 历史用量", move || {
+                let limiter = limiter.clone();
+                let store = store.clone();
+                let key_id = key_id.clone();
+                async move {
+                    tokio::time::timeout(HISTORY_SEED_TIMEOUT, async {
+                        let totals = store
+                            .request_key_usage_since(&key_id, period_start(period, now))
+                            .await?;
+                        limiter
+                            .seed_from_history_at(&key_id, period, totals, now)
+                            .await?;
+                        Ok(())
+                    })
+                    .await
+                    .map_err(|_| anyhow::anyhow!("Key 历史用量初始化超时"))?
+                    .map_err(|err: anyhow::Error| {
+                        anyhow::anyhow!("Key {key_id} {} 历史初始化失败: {err}", period.as_str())
+                    })
                 }
-                .await;
-                if let Err(err) = result {
-                    tracing::warn!(key_id = %key_id, period = period.as_str(), "按历史用量初始化 Key 限额计数失败: {}", err);
-                }
-            }
+            });
         }
+    }
+}
+
+fn submit_key_storage_task<F>(operation: &'static str, make_future: impl Fn() -> F)
+where
+    F: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    submit_key_storage_task_with(operation, make_future, |future| {
+        spawn_critical_storage_task(operation, future)
     });
+}
+
+fn submit_key_storage_task_with<F>(
+    operation: &'static str,
+    make_future: impl Fn() -> F,
+    submit: impl FnOnce(F) -> bool,
+) where
+    F: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    if !submit(make_future()) {
+        if let Err(err) = block_on_storage(operation, make_future()) {
+            tracing::error!(operation, error = %err, "Key 存储任务同步降级失败");
+        }
+    }
 }
 
 /// Limited key ids with the periods they are limited on, for seeding.
@@ -297,51 +322,65 @@ impl RequestKeyLimiter {
         }
     }
 
-    /// Adds a finished request's usage to every window the key is limited on. Runs on its own
-    /// task; a failure is logged and the usage is not retried.
-    pub fn spawn_record(self: &Arc<Self>, key_id: String, delta: KeyUsageDelta) {
-        if delta.is_empty() {
-            return;
-        }
-        let Some(limits) = self.limits_for(&key_id) else {
-            return;
-        };
+    // Assign order before spawning. A slow task must not undo a later correction.
+    fn usage_update(
+        &self,
+        request_id: &str,
+        key_id: &str,
+        created_at: DateTime<Utc>,
+        usage: KeyUsageDelta,
+    ) -> Option<KeyUsageUpdate> {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let limits = self.limits_for(key_id)?;
+        let now = Utc::now().timestamp_micros();
+        let previous = LAST
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                Some(now.max(n + 1))
+            })
+            .unwrap();
+        let mut periods: Vec<_> = limits.iter().map(|limit| limit.period).collect();
+        periods.sort_by_key(|period| period.as_str());
+        periods.dedup();
+        let windows = periods
+            .into_iter()
+            .map(|period| {
+                let (window, _) = period_window(period, created_at);
+                (
+                    counter_key(key_id, period, &window),
+                    counter_ttl_secs(period),
+                )
+            })
+            .collect();
+        Some(KeyUsageUpdate {
+            request_id: request_id.to_owned(),
+            created_micros: created_at.timestamp_micros(),
+            sequence: now.max(previous + 1),
+            windows,
+            usage,
+        })
+    }
+
+    pub(super) fn spawn_record(
+        &self,
+        request_id: &str,
+        key_id: &str,
+        created_at: DateTime<Utc>,
+        usage: KeyUsageDelta,
+    ) {
         let Some(redis) = self.redis.clone() else {
             return;
         };
-        // Usage is recorded from request handlers; outside a runtime there is nothing to count.
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        let Some(update) = self.usage_update(request_id, key_id, created_at, usage) else {
             return;
         };
-        runtime.spawn(async move {
-            let now = Utc::now();
-            // Every window the key is limited on tracks all three metrics, so a limit added
-            // later on another metric of the same period already has its live count.
-            let mut periods: Vec<KeyLimitPeriod> = limits.iter().map(|limit| limit.period).collect();
-            periods.sort_by_key(|period| period.as_str());
-            periods.dedup();
-            let fields: Vec<(&'static str, f64)> = ALL_METRICS
-                .into_iter()
-                .map(|metric| (metric.as_str(), delta.get(metric)))
-                .filter(|(_, value)| value.is_finite() && *value > 0.0)
-                .collect();
-            for period in periods {
-                let (window, _) = period_window(period, now);
-                let key = counter_key(&key_id, period, &window);
-                let result = tokio::time::timeout(
-                    REDIS_TIMEOUT,
-                    redis.hash_incr_by_float(&key, COUNTED_MARKER, &fields, counter_ttl_secs(period)),
-                )
-                .await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(err)) => {
-                        tracing::warn!(key_id = %key_id, period = period.as_str(), "累计 Key 用量失败: {}", err)
-                    }
-                    Err(_) => {
-                        tracing::warn!(key_id = %key_id, period = period.as_str(), "累计 Key 用量超时")
-                    }
-                }
+        submit_key_storage_task("累计 Key 用量", move || {
+            let redis = redis.clone();
+            let update = update.clone();
+            async move {
+                tokio::time::timeout(REDIS_TIMEOUT, redis.apply_key_usage(update))
+                    .await
+                    .map_err(|_| anyhow::anyhow!("累计 Key 用量超时"))?
             }
         });
     }
@@ -355,11 +394,22 @@ impl RequestKeyLimiter {
         period: KeyLimitPeriod,
         totals: KeyUsageDelta,
     ) -> anyhow::Result<bool> {
+        self.seed_from_history_at(key_id, period, totals, Utc::now())
+            .await
+    }
+
+    async fn seed_from_history_at(
+        &self,
+        key_id: &str,
+        period: KeyLimitPeriod,
+        totals: KeyUsageDelta,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<bool> {
         let redis = self
             .redis
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("未配置 Redis"))?;
-        let (window, _) = period_window(period, Utc::now());
+        let (window, _) = period_window(period, now);
         let key = counter_key(key_id, period, &window);
         let fields: Vec<(&'static str, f64)> = ALL_METRICS
             .into_iter()
@@ -379,10 +429,11 @@ impl RequestKeyLimiter {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("未配置 Redis"))?;
         let (window, _) = period_window(period, Utc::now());
-        let zeros: Vec<(&'static str, f64)> = ALL_METRICS
+        let mut zeros: Vec<(&'static str, f64)> = ALL_METRICS
             .into_iter()
             .map(|metric| (metric.as_str(), 0.0))
             .collect();
+        zeros.push(("_reset_us", Utc::now().timestamp_micros() as f64));
         redis
             .hash_replace(
                 &counter_key(key_id, period, &window),
@@ -543,6 +594,168 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct MemoryKeyStore {
+        updates: parking_lot::Mutex<Vec<KeyUsageUpdate>>,
+        seeds: parking_lot::Mutex<Vec<String>>,
+    }
+
+    impl KeyUsageCounterStore for MemoryKeyStore {
+        fn hash_get_f64<'a>(
+            &'a self,
+            _key: &'a str,
+            _field: &'a str,
+        ) -> super::super::ports::UsageFuture<'a, anyhow::Result<Option<f64>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn apply_key_usage(
+            &self,
+            update: KeyUsageUpdate,
+        ) -> super::super::ports::UsageFuture<'_, anyhow::Result<()>> {
+            Box::pin(async move {
+                self.updates.lock().push(update);
+                Ok(())
+            })
+        }
+
+        fn hash_init_if_absent<'a>(
+            &'a self,
+            key: &'a str,
+            _marker: &'a str,
+            _fields: &'a [(&'a str, f64)],
+            _ttl_secs: Option<u64>,
+        ) -> super::super::ports::UsageFuture<'a, anyhow::Result<bool>> {
+            Box::pin(async move {
+                self.seeds.lock().push(key.to_owned());
+                Ok(true)
+            })
+        }
+
+        fn hash_replace<'a>(
+            &'a self,
+            _key: &'a str,
+            _marker: &'a str,
+            _fields: &'a [(&'a str, f64)],
+            _ttl_secs: Option<u64>,
+        ) -> super::super::ports::UsageFuture<'a, anyhow::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    impl KeyUsageHistory for MemoryKeyStore {
+        fn request_key_usage_since<'a>(
+            &'a self,
+            _key_id: &'a str,
+            _since: Option<DateTime<Utc>>,
+        ) -> super::super::ports::UsageFuture<'a, anyhow::Result<KeyUsageDelta>> {
+            Box::pin(async {
+                Ok(KeyUsageDelta {
+                    tokens: 7.0,
+                    ..Default::default()
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn key_counter_and_history_work_without_a_caller_runtime_and_are_drained() {
+        let store = Arc::new(MemoryKeyStore::default());
+        let limiter = Arc::new(RequestKeyLimiter::new(Some(store.clone())));
+        limiter.update_limits([(
+            "limited".into(),
+            vec![KeyUsageLimit {
+                metric: KeyLimitMetric::Tokens,
+                period: KeyLimitPeriod::Total,
+                limit: 100.0,
+            }],
+        )]);
+        limiter.spawn_record(
+            "runtime-free",
+            "limited",
+            Utc::now(),
+            KeyUsageDelta {
+                tokens: 3.0,
+                ..Default::default()
+            },
+        );
+        spawn_seed_from_history(
+            limiter,
+            store.clone(),
+            vec![(
+                "seed".into(),
+                vec![
+                    KeyLimitPeriod::Daily,
+                    KeyLimitPeriod::Monthly,
+                    KeyLimitPeriod::Total,
+                ],
+            )],
+        );
+        let report = block_on_storage("测试 Key 排空", async {
+            Ok(
+                crate::common::storage_task::drain_best_effort_storage_tasks(Duration::from_secs(
+                    5,
+                ))
+                .await,
+            )
+        })
+        .unwrap();
+        assert!(report.drained, "{report:?}");
+        assert_eq!(store.updates.lock().len(), 1);
+        assert_eq!(store.updates.lock()[0].request_id, "runtime-free");
+        assert_eq!(store.seeds.lock().len(), 3);
+    }
+
+    #[test]
+    fn rejected_key_task_runs_bounded_fallback_exactly_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let completed = Arc::new(AtomicUsize::new(0));
+        let factory = || {
+            let completed = completed.clone();
+            async move {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                completed.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        };
+        submit_key_storage_task_with("测试队列拒绝", factory, |_| false);
+        assert_eq!(completed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn rejected_key_task_current_thread_fallback_handles_failure() {
+        submit_key_storage_task_with(
+            "测试失败降级",
+            || async {
+                tokio::time::timeout(Duration::from_millis(5), std::future::pending::<()>())
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                Ok(())
+            },
+            |_| false,
+        );
+    }
+
+    #[tokio::test]
+    async fn history_seed_keeps_the_queried_window_across_date_changes() {
+        let store = Arc::new(MemoryKeyStore::default());
+        let limiter = RequestKeyLimiter::new(Some(store.clone()));
+        let snapshot = at("2026-10-23T15:59:59Z");
+        limiter
+            .seed_from_history_at(
+                "seed",
+                KeyLimitPeriod::Daily,
+                KeyUsageDelta::default(),
+                snapshot,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            *store.seeds.lock(),
+            vec!["request_key_limits:seed:daily:20261023"]
+        );
+    }
+
     async fn redis_limiter() -> Option<(Arc<RedisStore>, Arc<RequestKeyLimiter>)> {
         let url = crate::storage::integration_test_url("CLAUDE_POOL_TEST_REDIS_URL")?;
         let mut config = crate::config::Config::default();
@@ -606,7 +819,9 @@ mod tests {
         assert_eq!(limiter.check(key).await, KeyLimitDecision::Allowed);
 
         limiter.spawn_record(
-            key.to_string(),
+            "req-0",
+            key,
+            Utc::now(),
             KeyUsageDelta {
                 cost_usd: 0.6,
                 credits: 2.5,
@@ -656,7 +871,9 @@ mod tests {
 
         // Crossing the daily billed-amount cap rejects with time to the next local midnight.
         limiter.spawn_record(
-            key.to_string(),
+            "req-1",
+            key,
+            Utc::now(),
             KeyUsageDelta {
                 cost_usd: 0.5,
                 credits: 0.0,
@@ -780,7 +997,9 @@ mod tests {
 
         // Each window tracks every metric, even ones without a limit on it.
         limiter.spawn_record(
-            key.to_string(),
+            "req-2",
+            key,
+            Utc::now(),
             KeyUsageDelta {
                 cost_usd: 0.0,
                 credits: 0.0,
@@ -818,6 +1037,117 @@ mod tests {
             .unwrap();
         assert_eq!(total_ttl, -1);
 
+        redis.delete_pattern_bounded("*", None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recorded_limits_replace_duplicates_across_windows_keys_and_resets() {
+        use crate::usage::{UsageRecorder, UsageSource};
+        let Some((redis, limiter)) = redis_limiter().await else {
+            return;
+        };
+        let limits = [
+            KeyLimitPeriod::Daily,
+            KeyLimitPeriod::Monthly,
+            KeyLimitPeriod::Total,
+        ]
+        .map(|period| KeyUsageLimit {
+            metric: KeyLimitMetric::CostUsd,
+            period,
+            limit: 99.0,
+        });
+        limiter.update_limits(["a", "b"].map(|key| (key.to_owned(), limits.to_vec())));
+        let recorder = UsageRecorder::new(2);
+        recorder.set_key_limits(limiter.clone());
+        let mut row = crate::usage::tests::record("repeat", 0, UsageSource::None);
+        let created = Utc::now();
+        row.created_at = created.to_rfc3339();
+        row.request_api_key_id = Some("a".into());
+        row.estimated_cost_usd = 2.5;
+        for _ in 0..8 {
+            recorder.record(row.clone());
+        }
+        row.estimated_cost_usd = 1.25;
+        recorder.record(row);
+        let total = KeyLimitPeriod::Total;
+        let day = KeyLimitPeriod::Daily;
+        let month = KeyLimitPeriod::Monthly;
+        assert_eq!(
+            used(&limiter, "a", KeyLimitMetric::CostUsd, total, 1.25).await,
+            1.25
+        );
+        let ttl = redis
+            .ttl_secs_for_test("request_key_usage:repeat")
+            .await
+            .unwrap();
+        assert!((1..=3600).contains(&ttl));
+
+        let change = |key: &str, at: DateTime<Utc>, cost_usd: f64| {
+            limiter
+                .usage_update(
+                    "repeat",
+                    key,
+                    at,
+                    KeyUsageDelta {
+                        cost_usd,
+                        credits: cost_usd * 2.0,
+                        tokens: cost_usd * 10.0,
+                    },
+                )
+                .unwrap()
+        };
+        let read = |key: &str, period, at| {
+            let name = counter_key(key, period, &period_window(period, at).0);
+            redis.hash_get_f64(name, "cost_usd")
+        };
+        let stale = change("a", created, 9.0);
+        let corrected = change("a", created, 3.0);
+        redis.apply_key_usage(corrected).await.unwrap();
+        redis.apply_key_usage(stale).await.unwrap();
+        assert_eq!(read("a", total, created).await.unwrap(), Some(3.0));
+        limiter.reset("a", day).await.unwrap();
+        redis
+            .apply_key_usage(change("a", created, 4.0))
+            .await
+            .unwrap();
+        assert_eq!(read("a", day, created).await.unwrap(), Some(0.0));
+        assert_eq!(read("a", month, created).await.unwrap(), Some(4.0));
+
+        let earlier = created - chrono::Duration::days(40);
+        redis
+            .apply_key_usage(change("b", earlier, 6.0))
+            .await
+            .unwrap();
+        for period in [day, month, total] {
+            assert_eq!(read("a", period, created).await.unwrap(), Some(0.0));
+            assert_eq!(read("b", period, earlier).await.unwrap(), Some(6.0));
+        }
+        assert_eq!(read("b", day, created).await.unwrap(), None);
+        redis
+            .apply_key_usage(change("b", created, 7.0))
+            .await
+            .unwrap();
+        assert_eq!(read("b", day, earlier).await.unwrap(), Some(0.0));
+        assert_eq!(read("b", month, earlier).await.unwrap(), Some(0.0));
+        assert_eq!(read("b", day, created).await.unwrap(), Some(7.0));
+        redis
+            .apply_key_usage(change("b", created, 0.0))
+            .await
+            .unwrap();
+        for metric in ALL_METRICS {
+            assert_eq!(
+                redis
+                    .hash_get_f64(counter_key("b", total, "all"), metric.as_str())
+                    .await
+                    .unwrap(),
+                Some(0.0)
+            );
+        }
+        assert!(
+            limiter
+                .usage_update("free", "free", created, KeyUsageDelta::default())
+                .is_none()
+        );
         redis.delete_pattern_bounded("*", None).await.unwrap();
     }
 

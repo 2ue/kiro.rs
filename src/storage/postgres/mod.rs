@@ -42,21 +42,30 @@ use crate::usage::{
     UsageOverviewSeriesGroups, UsageOverviewSeriesMetrics, UsageOverviewSeriesPoint,
     UsageOverviewSpec, UsageOverviewTotals, UsageRealtimeStats, UsageRecord, UsageRecordQuery,
     UsageRecordStatus, UsageRecordsPageResult, UsageRecordsResult, UsageRouteKind,
-    UsageRouteLatencyResponse, UsageRouteLatencyRow, UsageSeriesPoint, UsageSource, UsageSummary,
-    UsageTopAggregate, normalize_usage_route_filter, usage_dashboard_daily_windows,
-    usage_dashboard_hourly_windows, usage_dashboard_timezone, usage_dashboard_window_spec_for_key,
-    usage_dashboard_windows, usage_route_prefix_for_endpoint,
+    UsageRouteLatencyResponse, UsageRouteLatencyRow, UsageRouteSubtype, UsageSeriesPoint,
+    UsageSource, UsageSummary, UsageTopAggregate, normalize_usage_route_filter,
+    usage_dashboard_daily_windows, usage_dashboard_hourly_windows, usage_dashboard_timezone,
+    usage_dashboard_window_spec_for_key, usage_dashboard_windows, usage_route_prefix_for_endpoint,
 };
 
+mod account_storage;
+mod account_storage_read;
+#[cfg(test)]
+mod account_storage_tests;
 mod accounts;
 mod audit;
 mod catalog;
 mod config;
+mod configuration_fields;
+mod route_relational;
+mod scenario_storage;
 mod schema;
 mod usage_cleanup;
 mod usage_cleanup_platform;
 mod usage_platform;
 mod usage_query;
+mod usage_rollup;
+mod usage_storage;
 mod usage_write;
 
 #[allow(unused_imports)]
@@ -75,6 +84,7 @@ pub use usage_cleanup::*;
 pub use usage_platform::*;
 #[allow(unused_imports)]
 pub use usage_query::*;
+use usage_rollup::*;
 #[allow(unused_imports)]
 pub use usage_write::*;
 
@@ -1043,7 +1053,7 @@ mod tests {
             "TRUNCATE TABLE usage_cache_read_totals",
             "TRUNCATE TABLE usage_rollup_time_buckets",
             "TRUNCATE TABLE usage_rollup_totals",
-            "TRUNCATE TABLE usage_records",
+            "TRUNCATE TABLE usage_records CASCADE",
             "TRUNCATE TABLE model_pricing_sync_status",
             "TRUNCATE TABLE model_pricing",
             "TRUNCATE TABLE accounts CASCADE",
@@ -1263,6 +1273,8 @@ mod tests {
 
     fn usage_record(id: &str, cache_read: i32) -> UsageRecord {
         UsageRecord {
+            route_id: None,
+            config_generation: None,
             platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
@@ -4686,6 +4698,8 @@ mod tests {
         };
         let profit_usd = uplifted_cost_usd - raw_cost_usd;
         UsageRecord {
+            route_id: None,
+            config_generation: None,
             platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
@@ -4735,6 +4749,9 @@ mod tests {
             external_attempts: Vec::new(),
             usage_projection_applied: Some(true),
             account_billing: Some(AccountBilling {
+                raw_cost_present: true,
+                reported_cost_present: true,
+                raw_cost_usage_present: true,
                 request_input_tokens: None,
                 upstream_response_model: None,
                 raw_upstream_usage: None,
@@ -5176,7 +5193,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .model_filter_mode,
-            ModelFilterMode::Allowlist
+            ModelFilterMode::Denylist
         );
         store.drop_test_schema().await.unwrap();
     }
@@ -5211,7 +5228,6 @@ mod tests {
             item.raw_upstream_usage = (platform == Platform::Gemini).then(|| raw.clone());
             usage_store.record(item).await.unwrap();
         }
-        sqlx::query("UPDATE usage_records SET data = data - 'platform' - 'rawUpstreamUsage' WHERE id = 'g5-0'").execute(store.pool()).await.unwrap();
         let query = |platform| UsageRecordQuery {
             platform,
             limit: 1,
@@ -5246,6 +5262,9 @@ mod tests {
         store.drop_test_schema().await.unwrap();
     }
 }
+
+#[cfg(test)]
+mod audit_structured_tests;
 
 #[cfg(test)]
 mod usage_cleanup_platform_tests;

@@ -1,6 +1,6 @@
 //! 账号领域类型与字段规范化。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -19,6 +19,7 @@ use crate::config::{
 };
 mod quality;
 pub use quality::AccountQualityState;
+mod storage;
 
 pub(crate) mod platform_rules;
 mod requests;
@@ -242,7 +243,7 @@ impl StreamRetryMode {
 pub use crate::common::contracts::models::ModelMappingMode;
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AccountOverrides {
     pub request_timeout_secs: Option<u64>,
     pub stream_request_timeout_secs: Option<u64>,
@@ -294,6 +295,8 @@ pub struct AccountOverrides {
     /// 不设时按全局开关；显式关掉的上游保持原文。
     #[serde(default)]
     pub seed_identity_prompt: Option<bool>,
+    #[serde(flatten)]
+    pub legacy_fields: BTreeMap<String, serde_json::Value>,
 }
 impl AccountOverrides {
     pub fn merge(&self, config: &AccountsConfig) -> AccountsConfig {

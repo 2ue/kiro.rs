@@ -11,7 +11,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 一条路由只属于一个平台，平台由前缀决定：Claude 流量走已有的 /claude/cc，Gemini 流量走本次运行临时建在 /gemini 下的路由。
  * 路由键（配置里的 prefix）就是请求地址的前缀。
  */
-export function b2RoutePrefixes(runId) {
+export function b2RoutePrefixes(runId, instanceMode = 'disposable') {
+  if (instanceMode === 'project') return { claude: `/claude/b2-${runId}`, gemini: `/gemini/b2-${runId}` };
   return { claude: '/claude/cc', gemini: `/gemini/b2-${runId}` };
 }
 export function b2RequestPath(platform, prefixes, model) {
@@ -21,7 +22,17 @@ export function b2RequestPath(platform, prefixes, model) {
     : `${prefixes.claude}/v1/messages`;
 }
 /** 测试期间的路由表：/claude/cc 改成无缓存的 Claude 路由，另在 /gemini 下加一条无缓存的 Gemini 路由；其余路由原样保留。 */
-export function b2Routes(originalRoutes, prefixes, runId) {
+export function b2Routes(originalRoutes, prefixes, runId, testAccounts) {
+  if (testAccounts) {
+    if (PLATFORMS.some((p) => !testAccounts[p]?.id)) throw new Error('B2 requires scoped account IDs');
+    if (originalRoutes.some((r) => Object.values(prefixes).includes(r.prefix))) throw new Error('B2 route already exists');
+    return [...originalRoutes, ...PLATFORMS.map((platform) => ({
+      prefix: prefixes[platform], name: `B2 ${runId} ${platform}`, enabled: true,
+      cachePolicy: { cacheType: 'no_cache' }, features: {}, promptInjection: {},
+      accountRule: { mode: 'allow_list', rules: [String(testAccounts[platform].id)] },
+      modelRule: { mode: 'allow_all', rules: [] },
+    }))];
+  }
   const cc = originalRoutes.find((r) => r.prefix === prefixes.claude);
   if (!cc) throw new Error('matrix requires existing /claude/cc route');
   const policy = { enabled: true, cachePolicy: { cacheType: 'no_cache' }, features: {}, promptInjection: {},
@@ -84,7 +95,8 @@ export async function runMixedPlatformIsolation(args) {
   const base = localUrl(args.baseUrl), mock = localUrl(args.poolMock);
   if (!args.adminKey) throw new Error('B2 requires --admin-key');
   const runId = randomUUID().replaceAll('-', '').slice(0, 16);
-  const prefixes = b2RoutePrefixes(runId);
+  const projectMode = args.instanceMode === 'project';
+  const prefixes = b2RoutePrefixes(runId, args.instanceMode);
   const stable = (value) => JSON.stringify(value, (_, node) => node && typeof node === 'object' && !Array.isArray(node)
     ? Object.fromEntries(Object.entries(node).sort(([a], [b]) => a.localeCompare(b))) : node);
   const agent = new http.Agent({ keepAlive: true, maxSockets: 16 });
@@ -105,7 +117,7 @@ export async function runMixedPlatformIsolation(args) {
   async function observe(label) {
     managementStep = label;
     const [body, ready, upstream] = await Promise.all([admin('accounts/status'), json(base, '/readyz'), control()]);
-    const partitions = Object.fromEntries(PLATFORMS.map((p) => [p, partitionSnapshot(body, p, accounts[p].id)]));
+    const partitions = Object.fromEntries(PLATFORMS.map((p) => [p, partitionSnapshot(body, p, accounts[p].id, { scoped: projectMode })]));
     const row = { atMs: Date.now(), label, partitions, pendingRedisReleases: ready.dispatch?.pendingRedisReleases, upstreamActive: upstream.active, held: upstream.held };
     evidence.observations.push(row);
     return row;
@@ -227,7 +239,7 @@ export async function runMixedPlatformIsolation(args) {
     managementStep = 'idle_before_setup';
     const before = await admin('accounts/status');
     if (before.summary.globalInFlight !== 0 || before.summary.queuedRequests !== 0) throw new Error('service must be idle before B2 setup');
-    for (const account of originalAccounts.accounts) {
+    for (const account of projectMode ? [] : originalAccounts.accounts) {
       managementStep = `disable_account_${account.id}`;
       if (account.enabled) { await admin(`accounts/${account.id}/enabled`, 'POST', { enabled: false }); disabledIds.push(account.id); }
     }
@@ -240,7 +252,7 @@ export async function runMixedPlatformIsolation(args) {
       accounts[platform] = response; temporaryIds.push(response.id);
     }
     managementStep = 'configure_routes';
-    await admin('routes', 'PUT', b2Routes(originalRoutes, prefixes, runId));
+    await admin('routes', 'PUT', b2Routes(originalRoutes, prefixes, runId, projectMode ? accounts : undefined));
     managementStep = 'configure_runtime';
     const configured = await admin('config/runtime', 'PUT', { accounts: { ...originalRuntime.accounts, enabled: true, capacityMode: 'wait',
       globalMaxConcurrentRequests: 1, maxQueuedRequests: 2, dispatchMaxWaitSecs: 60,

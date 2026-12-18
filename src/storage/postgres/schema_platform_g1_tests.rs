@@ -96,7 +96,13 @@ async fn platform_schema_upgrade_preserves_legacy_json_catalog_data_and_old_chec
     let mut tx = store.pool().begin().await.unwrap();
     upsert_usage_record_in_tx(&mut tx, &usage).await.unwrap();
     tx.commit().await.unwrap();
-    sqlx::query("UPDATE usage_records SET data = data - 'platform' WHERE id = 'g1-legacy'")
+    sqlx::query("UPDATE usage_records SET data=$2, structured_version=0 WHERE id='g1-legacy'")
+        .bind(&usage.id)
+        .bind(serde_json::to_value(&usage).unwrap())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE usage_records SET legacy_platform_present=false WHERE id = 'g1-legacy'")
         .execute(store.pool())
         .await
         .unwrap();
@@ -233,5 +239,60 @@ async fn platform_schema_guard_rejects_partial_keys_types_defaults_and_stale_che
             .await
             .unwrap();
     }
+    store.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn frozen_migrations_accept_old_windows_checksums_but_reject_content_changes() {
+    let Some(store) = store().await else { return };
+    let scripts = [
+        (
+            PLATFORM_GEMINI_CATALOG_V1_VERSION,
+            PLATFORM_GEMINI_CATALOG_V1_SQL,
+        ),
+        (
+            "usage-platform-cleanup-v1",
+            include_str!("sql/migrations/usage_platform_cleanup_v1.sql"),
+        ),
+        (
+            "usage-platform-rollups-v1",
+            include_str!("sql/migrations/usage_platform_rollups_v1.sql"),
+        ),
+    ];
+    for (version, sql) in scripts {
+        assert!(!sql.contains('\r'));
+        let checksum = sha256_hex(&sql.replace('\n', "\r\n"));
+        assert!(!legacy_crlf_checksum_matches(
+            "another-migration",
+            sql,
+            &checksum
+        ));
+        let changed = sqlx::query("UPDATE schema_migrations SET checksum=$2 WHERE version=$1")
+            .bind(version)
+            .bind(checksum)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    }
+    store.migrate_with_options(false).await.unwrap();
+    for (version, sql) in scripts {
+        let recorded: String =
+            sqlx::query_scalar("SELECT checksum FROM schema_migrations WHERE version=$1")
+                .bind(version)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(recorded, sha256_hex(&sql.replace('\n', "\r\n")));
+    }
+    let altered = format!("{PLATFORM_GEMINI_CATALOG_V1_SQL}\nSELECT 1;");
+    sqlx::query("UPDATE schema_migrations SET checksum=$2 WHERE version=$1")
+        .bind(PLATFORM_GEMINI_CATALOG_V1_VERSION)
+        .bind(sha256_hex(&altered))
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let err = store.migrate_with_options(false).await.unwrap_err();
+    assert!(err.to_string().contains("checksum mismatch"), "{err}");
     store.drop_test_schema().await.unwrap();
 }

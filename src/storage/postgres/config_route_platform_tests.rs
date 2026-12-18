@@ -21,6 +21,14 @@ async fn store() -> Option<PostgresStore> {
 
 /// 直接把 JSON 写进库，不经过当前版本的序列化：模拟别的版本留下的配置。
 async fn write_raw(store: &PostgresStore, value: &Value) {
+    sqlx::query("DELETE FROM configuration_resources")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE configuration_storage_state SET migrated=false WHERE singleton=true")
+        .execute(&store.pool)
+        .await
+        .unwrap();
     sqlx::query(
         r#"
         INSERT INTO runtime_config (id, config, updated_at) VALUES ('default', $1, now())
@@ -35,14 +43,97 @@ async fn write_raw(store: &PostgresStore, value: &Value) {
 }
 
 async fn read_raw(store: &PostgresStore) -> (Value, i64) {
+    let mut tx = store.pool.begin().await.unwrap();
     let row = sqlx::query("SELECT config, version FROM runtime_config WHERE id = 'default'")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let legacy: Option<Value> = row.try_get("config").unwrap();
+    let value = match legacy {
+        Some(value) => value,
+        None => super::configuration_fields::load_config_value_in_tx(&mut tx)
+            .await
+            .unwrap()
+            .unwrap_or(Value::Null),
+    };
+    let version = row.try_get("version").unwrap();
+    tx.commit().await.unwrap();
+    (value, version)
+}
+
+async fn insert_legacy_route_scenario(store: &PostgresStore, name: &str, content: &Value) {
+    let scenario_id: i64 = sqlx::query_scalar(
+        "INSERT INTO route_scenarios (name, revision) VALUES ($1, 1) RETURNING id",
+    )
+    .bind(name)
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
+    let set_id: i64 = sqlx::query_scalar("SELECT nextval('route_scenario_set_ids')")
         .fetch_one(&store.pool)
         .await
         .unwrap();
-    (
-        row.try_get("config").unwrap(),
-        row.try_get("version").unwrap(),
+    sqlx::query("INSERT INTO route_sets (set_id, kind, revision) VALUES ($1, 'scenario', 1)")
+        .bind(set_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO route_scenario_versions (scenario_id, revision, set_id) VALUES ($1, 1, $2)",
     )
+    .bind(scenario_id)
+    .bind(set_id)
+    .execute(&store.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        WITH RECURSIVE nodes(field_path, value) AS (
+            SELECT ''::text, $1::jsonb
+            UNION ALL
+            SELECT nodes.field_path || '/' || child.field_key, child.field_value
+            FROM nodes
+            CROSS JOIN LATERAL (
+                SELECT replace(replace(entry.key, '~', '~0'), '/', '~1') AS field_key,
+                       entry.value AS field_value
+                FROM jsonb_each(CASE WHEN jsonb_typeof(nodes.value) = 'object'
+                    THEN nodes.value ELSE '{}'::jsonb END) AS entry(key, value)
+                UNION ALL
+                SELECT (entry.ordinality - 1)::text, entry.value
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(nodes.value) = 'array'
+                    THEN nodes.value ELSE '[]'::jsonb END)
+                    WITH ORDINALITY AS entry(value, ordinality)
+            ) AS child
+        )
+        INSERT INTO route_scenario_fields
+            (set_id, field_path, value_kind, boolean_value, integer_value, numeric_value, text_value)
+        SELECT $2, field_path,
+               CASE
+                   WHEN jsonb_typeof(value) = 'number' THEN
+                       CASE WHEN value #>> '{}' ~ '^-?(0|[1-9][0-9]*)$'
+                                  AND (value #>> '{}')::numeric BETWEEN -9223372036854775808 AND 9223372036854775807
+                            THEN 'integer' ELSE 'numeric' END
+                   WHEN jsonb_typeof(value) = 'string' THEN 'text'
+                   ELSE jsonb_typeof(value)
+               END,
+               CASE WHEN jsonb_typeof(value) = 'boolean' THEN (value #>> '{}')::boolean END,
+               CASE WHEN jsonb_typeof(value) = 'number'
+                         AND value #>> '{}' ~ '^-?(0|[1-9][0-9]*)$'
+                         AND (value #>> '{}')::numeric BETWEEN -9223372036854775808 AND 9223372036854775807
+                    THEN (value #>> '{}')::bigint END,
+               CASE WHEN jsonb_typeof(value) = 'number'
+                         AND NOT (value #>> '{}' ~ '^-?(0|[1-9][0-9]*)$'
+                             AND (value #>> '{}')::numeric BETWEEN -9223372036854775808 AND 9223372036854775807)
+                    THEN value #>> '{}' END,
+               CASE WHEN jsonb_typeof(value) = 'string' THEN value #>> '{}' END
+        FROM nodes
+        "#,
+    )
+    .bind(content)
+    .bind(set_id)
+    .execute(&store.pool)
+    .await
+    .unwrap();
 }
 
 fn raw_route<'a>(config: &'a Value, prefix: &str) -> &'a Value {
@@ -67,13 +158,21 @@ fn sorted_strings(value: &Value) -> Vec<String> {
 }
 
 async fn account_rules(store: &PostgresStore, name: &str) -> (Vec<String>, i64) {
-    let row = sqlx::query("SELECT route_rules, revision FROM accounts WHERE name = $1")
+    let row = sqlx::query(
+        "SELECT COALESCE(array_agg(r.route_pattern ORDER BY r.position) FILTER (WHERE r.enabled), ARRAY[]::text[]) AS route_rules, t.revision \
+         FROM accounts a \
+         JOIN upstream_targets t ON t.target_id = a.id \
+         LEFT JOIN target_route_rules r ON r.target_id = t.target_id \
+         WHERE a.name = $1 \
+         GROUP BY t.revision",
+    )
         .bind(name)
         .fetch_one(&store.pool)
         .await
         .unwrap();
-    let rules: Value = row.try_get("route_rules").unwrap();
-    (sorted_strings(&rules), row.try_get("revision").unwrap())
+    let mut rules: Vec<String> = row.try_get("route_rules").unwrap();
+    rules.sort();
+    (rules, row.try_get("revision").unwrap())
 }
 
 /// 把当前写法的 Claude 路由键换回升级前的写法，用来构造单平台 Claude 时期留在库里的数据。
@@ -142,6 +241,8 @@ async fn platform_prefixed_config_loads_and_is_not_rewritten() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/refactor_snapshots/config_default.json"
         )))?;
+        value["runtimeConfigMigrationVersion"] =
+            json!(crate::config::CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION);
         let mut team = raw_route(&value, "/claude/na").clone();
         team["id"] = json!(30);
         team["prefix"] = json!("/claude/team");
@@ -164,8 +265,14 @@ async fn platform_prefixed_config_loads_and_is_not_rewritten() {
             .bootstrap_runtime_config_from_file(&Config::default())
             .await?;
         let (after, after_version) = read_raw(&store).await;
-        assert_eq!(after_version, version, "已经是当前写法就不回写");
+        assert_eq!(after_version, version + 1, "首次启动将旧配置行迁入关系表");
         assert_eq!(after, before);
+        store
+            .bootstrap_runtime_config_from_file(&Config::default())
+            .await?;
+        let (stable, stable_version) = read_raw(&store).await;
+        assert_eq!(stable_version, after_version, "当前关系化配置不重复写入");
+        assert_eq!(stable, after);
 
         let config = store.load_runtime_config().await?.unwrap();
         assert_eq!(
@@ -228,19 +335,18 @@ async fn route_keys_without_a_platform_block_startup_until_the_migration_script_
             .execute(&store.pool)
             .await?;
         }
-        store
-            .insert_route_scenario(
-                "旧场景",
-                None,
-                &json!({
-                    "routes": old_config["routes"],
-                    "externalAccounts": [
-                        {"id": 1, "routeMode": "allow_list", "routeRules": ["/cc", "/dfcache"]},
-                        {"id": 2, "routeMode": "allow_all", "routeRules": []}
-                    ]
-                }),
-            )
-            .await?;
+        insert_legacy_route_scenario(
+            &store,
+            "旧场景",
+            &json!({
+                "routes": old_config["routes"],
+                "externalAccounts": [
+                    {"id": 1, "routeMode": "allow_list", "routeRules": ["/cc", "/dfcache"]},
+                    {"id": 2, "routeMode": "allow_all", "routeRules": []}
+                ]
+            }),
+        )
+        .await;
         let (before, version) = read_raw(&store).await;
 
         // 1. 不迁移：启动失败，报错指向迁移文档；库里的配置原样不动。
@@ -321,6 +427,9 @@ async fn route_keys_without_a_platform_block_startup_until_the_migration_script_
             ["/claude", "/claude/cc", "/claude/team"]
         );
 
+        // 旧账号规则先由平台键脚本改写，再回填到关系表。后续运行时查询只读关系表。
+        assert_eq!(store.sync_accounts_to_normalized_storage().await?, 6);
+
         // 账号路由规则：片段换成路由键，/dfcache 展开成已有的命名路由，* 与 / 换成 *，不认识的保留。
         for (name, expected, revision) in [
             (
@@ -358,8 +467,14 @@ async fn route_keys_without_a_platform_block_startup_until_the_migration_script_
             .bootstrap_runtime_config_from_file(&Config::default())
             .await?;
         let (after, after_version) = read_raw(&store).await;
-        assert_eq!(after_version, migrated_version);
+        assert_eq!(after_version, migrated_version + 1);
         assert_eq!(after, migrated);
+        store
+            .bootstrap_runtime_config_from_file(&Config::default())
+            .await?;
+        let (stable, stable_version) = read_raw(&store).await;
+        assert_eq!(stable_version, after_version);
+        assert_eq!(stable, after);
         let loaded = store.load_runtime_config().await?.unwrap();
         loaded
             .routes
@@ -393,7 +508,7 @@ async fn route_keys_without_a_platform_block_startup_until_the_migration_script_
         // 4. 脚本可以重复执行：第二次不改任何数据。
         sqlx::raw_sql(MIGRATION_SQL).execute(&store.pool).await?;
         let (again, again_version) = read_raw(&store).await;
-        assert_eq!(again_version, migrated_version);
+        assert_eq!(again_version, after_version);
         assert_eq!(again, migrated);
         for (name, revision) in [("old-allow", 2), ("old-deny", 2), ("old-star", 1)] {
             assert_eq!(account_rules(&store, name).await.1, revision, "{name}");
@@ -401,6 +516,92 @@ async fn route_keys_without_a_platform_block_startup_until_the_migration_script_
         let scenario_again = store.list_route_scenarios().await?.remove(0);
         assert_eq!(scenario_again.content, scenario.content);
         assert_eq!(scenario_again.updated_at, scenario.updated_at);
+        Ok(())
+    }
+    .await;
+    store.drop_test_schema().await.unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn platform_route_key_migration_updates_normalized_account_rules_after_account_migration() {
+    let Some(store) = store().await else {
+        return;
+    };
+    let result: anyhow::Result<()> = async {
+        let old_config = config_with_old_route_keys();
+        write_raw(&store, &old_config).await;
+        for (name, mode, rules) in [
+            (
+                "normalized-old-allow",
+                "allow_list",
+                json!(["/cc", "/dfcache/team", "/v1"]),
+            ),
+            (
+                "normalized-old-deny",
+                "deny_list",
+                json!(["/dfcache", "/ha/v1"]),
+            ),
+            ("normalized-old-star", "allow_list", json!(["*"])),
+        ] {
+            sqlx::query(
+                "INSERT INTO accounts (name, base_url, api_key, route_mode, route_rules) \
+                 VALUES ($1, 'https://example.com', 'sk-test', $2, $3)",
+            )
+            .bind(name)
+            .bind(mode)
+            .bind(rules)
+            .execute(&store.pool)
+            .await?;
+        }
+
+        // 模拟真实升级顺序：账号先关系化，平台键脚本随后执行。
+        assert_eq!(store.sync_accounts_to_normalized_storage().await?, 3);
+        let (before, version) = read_raw(&store).await;
+        assert_eq!(before["routes"][0]["prefix"], "");
+
+        sqlx::raw_sql(MIGRATION_SQL).execute(&store.pool).await?;
+        let (after, after_version) = read_raw(&store).await;
+        assert_eq!(after_version, version + 1);
+        assert_eq!(
+            account_rules(&store, "normalized-old-allow").await,
+            (
+                vec![
+                    "/claude".to_string(),
+                    "/claude/cc".to_string(),
+                    "/claude/team".to_string(),
+                ],
+                2,
+            )
+        );
+        assert_eq!(
+            account_rules(&store, "normalized-old-deny").await,
+            (
+                vec![
+                    "/claude/ha".to_string(),
+                    "/claude/plain".to_string(),
+                    "/claude/team".to_string(),
+                ],
+                2,
+            )
+        );
+        assert_eq!(
+            account_rules(&store, "normalized-old-star").await,
+            (vec!["*".to_string()], 1)
+        );
+        let cleared: Vec<(String, serde_json::Value)> = sqlx::query_as(
+            "SELECT name, route_rules FROM accounts WHERE name LIKE 'normalized-old-%' ORDER BY name",
+        )
+        .fetch_all(&store.pool)
+        .await?;
+        assert!(cleared.iter().all(|(_, rules)| rules == &json!([])));
+
+        // 第二次执行不重复增加 revision，也不重复写关系明细。
+        sqlx::raw_sql(MIGRATION_SQL).execute(&store.pool).await?;
+        let (repeated, repeated_version) = read_raw(&store).await;
+        assert_eq!(repeated, after);
+        assert_eq!(repeated_version, after_version);
+        assert_eq!(account_rules(&store, "normalized-old-allow").await.1, 2);
         Ok(())
     }
     .await;

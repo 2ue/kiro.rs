@@ -40,6 +40,15 @@ pub(crate) struct RequestRuntimeConfig {
 }
 
 impl RequestRuntimeConfig {
+    pub(crate) fn attempt_limit_for(&self, endpoint: &str) -> u32 {
+        self.compiled_routes
+            .match_endpoint(endpoint)
+            .and_then(|route| route.config.retry_max_attempts)
+            .map_or(self.inference_upstream_max_attempts, |limit| {
+                limit.min(self.inference_upstream_max_attempts)
+            })
+    }
+
     pub(crate) fn compiled_route(&self, endpoint: &str) -> (Arc<CompiledRoutes>, usize) {
         let route_index = self
             .compiled_routes
@@ -316,4 +325,28 @@ pub async fn route_middleware(
         );
     }
     next.run(request).await
+}
+
+#[test]
+fn route_retry_budget_uses_the_request_snapshot_and_never_raises_the_global_cap() {
+    let mut config = Config::default();
+    config.inference_upstream_max_attempts = 4;
+    let before = RequestRuntimeConfig::from_config(&config);
+    config
+        .routes
+        .routes
+        .iter_mut()
+        .find(|r| r.prefix == "/claude/cc")
+        .unwrap()
+        .retry_max_attempts = Some(2);
+    let limited = RequestRuntimeConfig::from_config(&config);
+    let endpoint = "/claude/cc/v1/messages";
+    assert_eq!(before.attempt_limit_for(endpoint), 4);
+    assert_eq!(limited.attempt_limit_for(endpoint), 2);
+    assert_eq!(limited.attempt_limit_for("/claude/v1/messages"), 4);
+    config.inference_upstream_max_attempts = 1;
+    assert_eq!(
+        RequestRuntimeConfig::from_config(&config).attempt_limit_for(endpoint),
+        1
+    );
 }

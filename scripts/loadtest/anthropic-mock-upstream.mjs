@@ -101,7 +101,7 @@ function nowIso() {
 }
 
 function pickScenario(url) {
-  return url.searchParams.get("scenario") || process.env.CLAUDE_POOL_MOCK_SCENARIO || DEFAULT_SCENARIO;
+  return url.searchParams.get("scenario") || control.scenario || DEFAULT_SCENARIO;
 }
 
 function json(res, status, body, headers = {}) {
@@ -224,6 +224,23 @@ function logRequest(req, url, scenario, raw, body) {
 
 function buildStreamFrames({ body, scenario }) {
   const message = messageForScenario(body, scenario);
+  if (scenario === "error-200" || scenario === "malformed") {
+    return [...startFrames(body, scenario), { delayMs: 0, frame: textFrame("prefix") },
+      { delayMs: 50, frame: scenario === "error-200"
+        ? event("error", { error: { type: "api_error", message: "mock interrupted" } })
+        : Buffer.from("event: content_block_delta\ndata: {broken\n\n") }];
+  }
+  if (scenario === "thinking") {
+    return [startFrames(body, scenario)[0],
+      { delayMs: 0, frame: event("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } }) },
+      { delayMs: 200, frame: event("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: "mock reasoning" } }) },
+      { delayMs: 250, frame: event("content_block_delta", { index: 0, delta: { type: "signature_delta", signature: "mock_signature" } }) },
+      { delayMs: 0, frame: event("content_block_stop", { index: 0 }) },
+      { delayMs: 0, frame: event("content_block_start", { index: 1, content_block: { type: "text", text: "" } }) },
+      { delayMs: 200, frame: event("content_block_delta", { index: 1, delta: { type: "text_delta", text: "answer" } }) },
+      { delayMs: 0, frame: event("content_block_stop", { index: 1 }) },
+      ...endFrames(scenario, 20).slice(1)];
+  }
   if (message.stop_reason === "tool_use") {
     const block = message.content[0];
     return [{ delayMs: 0, frame: event("message_start", { message: { ...message, content: [], stop_reason: null } }) },
@@ -381,7 +398,7 @@ async function handleMessages(req, res, url, scenario, body) {
     json(res, 200, messageForScenario(body, scenario));
     return;
   }
-  if (control.streamChunks > 0) {
+  if (control.streamChunks > 0 || control.trickleRate > 0 || control.hangRate > 0) {
     const frames = startFrames(body, scenario);
     for (let index = 0; index < control.streamChunks; index += 1) {
       frames.push({
@@ -417,6 +434,7 @@ async function handleMessages(req, res, url, scenario, body) {
       writeStream(req, res, frames.slice(0, Math.max(1, Math.floor(frames.length / 2))), 0, true);
       return;
     }
+    if (!control.streamChunks) return writeStream(req, res, buildStreamFrames({ body, scenario }));
     frames.push(...endFrames(scenario, control.streamChunks * 3));
     writeStream(req, res, frames);
     return;
@@ -482,7 +500,7 @@ const server = http.createServer(async (req, res) => {
         const { json: patch } = await parseJsonBody(req);
         Object.assign(control, patch || {});
         if (patch && patch.resetCounters) {
-          Object.assign(counters, emptyCounters(), { maxInFlight: counters.inFlight });
+          Object.assign(counters, emptyCounters(), { maxInFlight: counters.inFlight, loopLagMaxMs: 0 });
           for (const stats of perToken.values()) {
             stats.maxInFlight = stats.inFlight;
             stats.maxPerMinute = 0;

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 
 // Liveness comes from a signal-0 probe, not from `ps`/`lsof` succeeding: on a loaded host those
 // commands can time out or be killed while the service keeps running, and that must not be
@@ -26,6 +27,7 @@ export function classifyLsof(text, { downstreamPort, upstreamPort } = {}) {
   const lines = text.trim().split("\n").slice(1).filter(Boolean);
   for (const line of lines) {
     const columns = line.trim().split(/\s+/);
+    if (!/^\d/.test(columns[3])) continue; // cwd, exe and memory mappings have no FD.
     const type = columns[4];
     if (type !== "IPv4" && type !== "IPv6") { kinds.other += 1; continue; }
     // NAME is `local->remote (STATE)` for connections and `local (LISTEN)` for listeners.
@@ -35,13 +37,53 @@ export function classifyLsof(text, { downstreamPort, upstreamPort } = {}) {
     else if (downstreamPort && local.endsWith(`:${downstreamPort}`)) kinds.downstream += 1;
     else kinds.db += 1;
   }
-  return { total: lines.length, ...kinds };
+  return { total: Object.values(kinds).reduce((sum, count) => sum + count, 0), ...kinds };
+}
+
+// lsof can block the request producer for a whole second on Linux hosts with many mounts.
+function linuxSample(pid, { downstreamPort, upstreamPort }) {
+  const root = `/proc/${Number(pid)}`;
+  const rssMb = Number(readFileSync(`${root}/status`, "utf8").match(/^VmRSS:\s+(\d+)/m)?.[1]) / 1024;
+  if (!(rssMb > 0)) throw new Error("no RSS");
+  const files = readdirSync(`${root}/fd`);
+  const sockets = new Map();
+  for (const file of files) {
+    try {
+      const inode = readlinkSync(`${root}/fd/${file}`).match(/^socket:\[(\d+)\]$/)?.[1];
+      if (inode) sockets.set(inode, 1 + (sockets.get(inode) || 0));
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+  const kinds = { total: files.length, downstream: 0, upstream: 0, db: 0, other: files.length };
+  for (const net of ["tcp", "tcp6"]) {
+    let table;
+    try { table = readFileSync(`${root}/net/${net}`, "utf8"); }
+    catch (err) {
+      if (net === "tcp6" && err.code === "ENOENT") continue;
+      throw err;
+    }
+    for (const line of table.trim().split("\n").slice(1)) {
+      const fields = line.trim().split(/\s+/);
+      const count = sockets.get(fields[9]);
+      if (!count) continue;
+      const port = (value) => parseInt(value.split(":")[1], 16);
+      if (port(fields[1]) === Number(downstreamPort)) kinds.downstream += count;
+      else if (port(fields[2]) === Number(upstreamPort)) kinds.upstream += count;
+      else kinds.db += count;
+      kinds.other -= count;
+    }
+  }
+  return { rssMb, fd: files.length, fdByKind: kinds, alive: true, sampled: true };
 }
 
 export function processSample(pid, ports = {}) {
   if (!pid) return null;
   const alive = processAlive(pid);
   if (!alive) return { rssMb: null, fd: null, fdByKind: null, alive: false };
+  if (process.platform === "linux") {
+    try { return linuxSample(pid, ports); } catch {}
+  }
   let rssMb = null;
   let fd = null;
   let fdByKind = null;
@@ -50,7 +92,7 @@ export function processSample(pid, ports = {}) {
     if (Number.isFinite(rssKb) && rssKb > 0) rssMb = rssKb / 1024;
   } catch {}
   try {
-    const text = execFileSync("lsof", ["-nP", "-p", String(pid)], { encoding: "utf8", timeout: 10000 });
+    const text = execFileSync("lsof", ["-w", "-nP", "-p", String(pid)], { encoding: "utf8", timeout: 10000 });
     fdByKind = classifyLsof(text, ports);
     fd = fdByKind.total;
   } catch {}

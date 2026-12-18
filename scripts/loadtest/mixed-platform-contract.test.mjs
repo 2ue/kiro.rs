@@ -46,6 +46,36 @@ test('B2 sends each protocol its accepted downstream key header without mixing p
   assert.throws(() => b2RequestHeaders('unknown', key, body), /known platform/);
 });
 
+test('project B2 uses scoped routes and preserves every original route', () => {
+  const prefixes = b2RoutePrefixes('project-run', 'project');
+  assert.deepEqual(prefixes, { claude: '/claude/b2-project-run', gemini: '/gemini/b2-project-run' });
+  const original = [{ id: 4, prefix: '/claude/cc', enabled: true }];
+  const accounts = { claude: { id: 11 }, gemini: { id: 12 } };
+  const routes = b2Routes(original, prefixes, 'project-run', accounts);
+  assert.deepEqual(routes.slice(0, 1), original);
+  assert.equal(routes.length, 3);
+  assert.deepEqual(routes[1].accountRule, { mode: 'allow_list', rules: ['11'] });
+  assert.deepEqual(routes[2].accountRule, { mode: 'allow_list', rules: ['12'] });
+  assert.throws(() => b2Routes(original, prefixes, 'project-run', { claude: accounts.claude }), /scoped account IDs/);
+  assert.throws(() => b2Routes(routes, prefixes, 'project-run', accounts), /already exists/);
+});
+
+test('project B2 scopes account population while retaining real platform activity', () => {
+  const body = { accounts: [
+    { account: { id: 7, platform: 'gemini', enabled: true }, inFlight: 1 },
+    { account: { id: 9, platform: 'gemini', enabled: true }, inFlight: 0 },
+  ], byPlatform: { gemini: { globalInFlight: 1, queuedRequests: 2, inFlightTotal: 1 } } };
+  assert.throws(() => partitionSnapshot(body, 'gemini', 7), /unexpected enabled/);
+  assert.equal(saturated(partitionSnapshot(body, 'gemini', 7, { scoped: true })), true);
+  body.byPlatform.gemini.globalInFlight = 2;
+  body.byPlatform.gemini.inFlightTotal = 2;
+  const busy = partitionSnapshot(body, 'gemini', 7, { scoped: true });
+  assert.equal(busy.globalInFlight, 2);
+  assert.equal(saturated(busy), false);
+  assert.equal(drained(busy), false);
+  assert.throws(() => partitionSnapshot(body, 'gemini', 8, { scoped: true }), /unexpected enabled/);
+});
+
 test('B2 validates PostgreSQL writer and actual business Redis readiness separately from optional observability', () => {
   const writer = { accepting: true, postgresEnabled: true, redisEnabled: false };
   const ready = { status: 'ready', checks: { postgres: true, redis: true, redisRuntimeEvents: true } };
