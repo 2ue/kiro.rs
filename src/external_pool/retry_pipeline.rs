@@ -94,6 +94,15 @@ pub(super) fn should_retry_cross_pool(
     config: &ExternalPoolsConfig,
     err: &ExternalPoolError,
 ) -> bool {
+    // A single downstream channel can explicitly report that its account pool
+    // is exhausted. Skip same-pool replay, but still let another configured
+    // channel handle the request before exposing the terminal marker.
+    if err.protocol_error == Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON) {
+        return retry_status_matches(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &config.retry_status_codes(),
+        );
+    }
     if !err.retryable {
         return false;
     }

@@ -8040,6 +8040,11 @@ fn map_provider_error(
     }
 }
 
+#[derive(Clone, Copy)]
+struct NoLocalCandidate {
+    scheduler_kind: LocalSchedulerErrorKind,
+}
+
 fn map_provider_error_inner(
     err: Error,
     request_id: Option<&str>,
@@ -8119,7 +8124,7 @@ fn map_provider_error_inner(
             | LocalSchedulerErrorKind::ProxyBlocked
             | LocalSchedulerErrorKind::TokenUnavailable => {
                 log_provider_error_with_hint(&err_str, "没有可调度账号", error_id);
-                return public_error_response(
+                let mut response = public_error_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "api_error",
                     envelope::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE,
@@ -8127,6 +8132,19 @@ fn map_provider_error_inner(
                     error_id,
                     std::iter::empty::<(&'static str, String)>(),
                 );
+                if matches!(
+                    kind,
+                    LocalSchedulerErrorKind::AllDisabled
+                        | LocalSchedulerErrorKind::NoModelCompatible
+                ) && err
+                    .downcast_ref::<crate::kiro::call_trace::KiroCallError>()
+                    .is_none_or(|call| call.attempts().is_empty())
+                {
+                    response.extensions_mut().insert(NoLocalCandidate {
+                        scheduler_kind: kind,
+                    });
+                }
+                return response;
             }
             LocalSchedulerErrorKind::RequestExcludedAll => {
                 log_provider_error_with_hint(&err_str, "Kiro API 调用失败", error_id);
@@ -10003,11 +10021,19 @@ async fn post_messages_inner_impl(
                 return response;
             }
         }
-        let response = envelope::error_response(
+        let mut response = envelope::error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "api_error",
             "request route is blocked by local pool route policy",
         );
+        let pools = &runtime_config.external_pools;
+        if !pools.local_pool_route_allowed(&endpoint)
+            && !external_pool_enabled_for_endpoint(pools, &endpoint)
+            && inference_attempt_budget.snapshot().consumed == 0
+            && inference_attempt_budget.auxiliary_snapshot().consumed == 0
+        {
+            envelope::GatewayRetryStop::Route.apply(response.headers_mut());
+        }
         record_pre_usage_rejection_for_request(
             attribution.as_ref(),
             RequestRejectionReason::LocalRouteBlocked,
@@ -10745,13 +10771,13 @@ async fn post_messages_inner_impl(
         usage_context.clone(),
         inference_attempt_budget.attribution(),
     );
-    let response = if payload.stream {
+    let mut response = if payload.stream {
         let claude_code_noop_delta_keepalive =
             should_use_claude_code_noop_delta_keepalive(request_user_agent(&headers));
         // 流式响应。Boxed: the stream and non-stream handlers each hold a large future; inlined,
         // both would sit in this handler's future (and overflow small debug-build stacks).
         Box::pin(handle_stream_request(
-            provider,
+            provider.clone(),
             &request_body,
             kiro_request,
             &payload.model,
@@ -10792,7 +10818,7 @@ async fn post_messages_inner_impl(
         let extract_thinking = should_extract_unsigned_thinking(&runtime_config, thinking_enabled)
             || usage_context.force_hide_thinking;
         Box::pin(handle_non_stream_request(
-            provider,
+            provider.clone(),
             &request_body,
             &kiro_request,
             &payload.model,
@@ -10822,7 +10848,55 @@ async fn post_messages_inner_impl(
         .await
     };
     pre_response_usage_guard.disarm();
+    if let Some(no_local_candidate) = response.extensions_mut().remove::<NoLocalCandidate>()
+        && response.status() == StatusCode::SERVICE_UNAVAILABLE
+        && inference_attempt_budget.snapshot().consumed == 0
+        && inference_attempt_budget.auxiliary_snapshot().consumed == 0
+    {
+        let external = &runtime_config.external_pools;
+        let fallback_allowed = match no_local_candidate.scheduler_kind {
+            LocalSchedulerErrorKind::AllDisabled => external.fallback_on_no_available_credentials,
+            LocalSchedulerErrorKind::NoModelCompatible => external.fallback_on_unsupported_model,
+            _ => false,
+        };
+        // Other paths can force a different local model or require direct external
+        // dispatch even when this route's normal fallback is disabled.
+        let dispatch_model = model_resolution
+            .upstream_model
+            .as_deref()
+            .unwrap_or(&payload.model);
+        let no_local = !runtime_config.forced_model_mapping.any_route_enabled()
+            && local_pool_has_no_model_candidate_on_any_route(provider.as_ref(), dispatch_model);
+        let external_stop = if external.external_pools_enabled
+            && let Some(manager) = state.external_pool_manager.as_ref()
+        {
+            manager
+                .confirm_external_retry_stop(&client_model, &endpoint)
+                .await
+        } else {
+            Some(envelope::GatewayRetryStop::Source)
+        };
+        if no_local && external_stop == Some(envelope::GatewayRetryStop::Source) {
+            envelope::GatewayRetryStop::Source.apply(response.headers_mut());
+        } else if external_stop.is_some()
+            || !fallback_allowed
+            || !external.external_pool_route_allowed(&endpoint)
+        {
+            envelope::GatewayRetryStop::Route.apply(response.headers_mut());
+        }
+    }
     response
+}
+
+fn local_pool_has_no_model_candidate_on_any_route(provider: &KiroProvider, model: &str) -> bool {
+    matches!(
+        provider
+            .local_pool_route_state_cached_for_route(Some(model), None)
+            .kind,
+        LocalPoolRouteStateKind::NoCredentials
+            | LocalPoolRouteStateKind::AllDisabled
+            | LocalPoolRouteStateKind::NoModelCompatible
+    )
 }
 
 async fn call_api_stream_maybe_fail_fast(

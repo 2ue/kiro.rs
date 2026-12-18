@@ -1791,11 +1791,32 @@ fn websearch_handler_test_router_with_external_options(
     local_pool_preflight_enabled: bool,
     external_direct_policy_enabled: bool,
 ) -> (Router, Arc<UsageRecorder>) {
+    websearch_handler_test_router_with_external_options_and_model_fallback(
+        kiro_base_url,
+        external_pool_manager,
+        credentials,
+        local_pool_preflight_enabled,
+        external_direct_policy_enabled,
+        |_| {},
+    )
+}
+
+fn websearch_handler_test_router_with_external_options_and_model_fallback(
+    kiro_base_url: &str,
+    external_pool_manager: Arc<ExternalPoolManager>,
+    credentials: Vec<KiroCredentials>,
+    local_pool_preflight_enabled: bool,
+    external_direct_policy_enabled: bool,
+    configure: impl FnOnce(&mut ExternalPoolsConfig),
+) -> (Router, Arc<UsageRecorder>) {
     let mut config = Config::default();
     config.kiro_upstream_base_url = Some(kiro_base_url.to_string());
     config.kiro_upstream_response_timeout_secs = 1;
     config.credential_retry_max_attempts = 0;
     config.external_pools.external_pools_enabled = true;
+    config.defined_cache_routes = vec!["/dfcache/demo".to_string()];
+    config.external_pools.fallback_on_unsupported_model = true;
+    configure(&mut config.external_pools);
     config.external_pools.external_direct_policy_enabled = external_direct_policy_enabled;
     config.external_pools.local_pool_preflight_enabled = local_pool_preflight_enabled;
     config.external_pools.fallback_on_no_available_credentials = true;
@@ -1843,6 +1864,430 @@ fn websearch_handler_test_router_with_external_options(
         AnthropicRouterConfig::from_runtime_config(&config),
     );
     (router, usage_recorder)
+}
+
+#[test]
+fn empty_external_pool_with_no_local_model_stops_gateway_replay_and_recovers() {
+    run_handler_fixture_on_large_stack_thread("empty-pool-gateway", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((manager, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool_id = postgres.list_external_pools(true).await.unwrap()[0].id;
+        let credential = KiroCredentials {
+            id: Some(1),
+            access_token: Some("model-filter-test-token".into()),
+            expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+            auth_method: Some("social".into()),
+            profile_arn: Some("arn:aws:codewhisperer:us-east-1:123456789012:profile/LOCAL".into()),
+            supported_models: vec!["claude-opus-4.6".into()],
+            ..Default::default()
+        };
+        let (router, recorder) = websearch_handler_test_router_with_external_options(
+            &local.base_url,
+            manager.clone(),
+            vec![credential],
+            true,
+            false,
+        );
+        let request = |path: &str, model: &str, stream: bool| {
+            let body = json!({
+                "model": model,
+                "max_tokens": 32,
+                "stream": stream,
+                "messages": [{"role": "user", "content": "empty pool test"}]
+            });
+            router
+                .clone()
+                .oneshot(multimodal_handler_request(path, body.to_string()))
+        };
+        let path = "/dfcache/demo/v1/messages";
+        let unsupported = "claude-sonnet-4-20250514";
+        let disabled = postgres
+            .set_external_pool_enabled_unmasked(pool_id, false)
+            .await
+            .unwrap()
+            .unwrap();
+        manager.notify_external_pool_data_changed_with_local_pool("disable", &disabled);
+        for (endpoint, stream) in [
+            (path, false),
+            (path, true),
+            ("/ha/v1/messages", false),
+            ("/ha/v1/messages", true),
+        ] {
+            let response = request(endpoint, unsupported, stream).await.unwrap();
+            let id = response_request_id(&response);
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(
+                response
+                    .headers()
+                    .get(envelope::SHOULD_RETRY_HEADER)
+                    .and_then(|header| header.to_str().ok()),
+                Some("false"),
+                "stream={stream}"
+            );
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(
+                record.route_subtype,
+                Some(UsageRouteSubtype::LocalErrorNoFallback),
+                "stream={stream}"
+            );
+            let trace = record.latency_trace.unwrap();
+            let attempts = trace.inference_attempts.unwrap();
+            assert_eq!(attempts.consumed, 0);
+            assert_eq!(attempts.local_attempts, 0);
+            assert_eq!(attempts.external_attempts, 0);
+            assert_eq!(attempts.mcp_attempts, 0);
+            assert_eq!(trace.auxiliary_attempts.unwrap().consumed, 0);
+        }
+        assert_eq!(local.state.normal_hits(), 0);
+        assert_eq!(local.state.mcp_hits(), 0);
+        assert_eq!(external.state.hits(), 0);
+
+        for stream in [false, true] {
+            let response = request(path, "claude-opus-4-6", stream).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
+            let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&body).contains("normal-tool-path"));
+        }
+        assert_eq!(local.state.normal_hits(), 2);
+        assert_eq!(external.state.hits(), 0);
+
+        let enabled = postgres
+            .set_external_pool_enabled_unmasked(pool_id, true)
+            .await
+            .unwrap()
+            .unwrap();
+        manager.notify_external_pool_data_changed_with_local_pool("enable", &enabled);
+        for stream in [false, true] {
+            let response = request(path, unsupported, stream).await.unwrap();
+            let id = response_request_id(&response);
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
+            let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&body).contains("fake-normalized-external-ok"));
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(attempts.external_attempts, 1);
+            assert_eq!(attempts.local_attempts, 0);
+        }
+        assert_eq!(local.state.normal_hits(), 2);
+        assert_eq!(external.state.hits(), 2);
+        postgres.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn model_available_on_alternate_local_route_does_not_stop_gateway_replay() {
+    run_handler_fixture_on_large_stack_thread("alternate-local-route", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((manager, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool_id = postgres.list_external_pools(true).await.unwrap()[0].id;
+        let disabled = postgres
+            .set_external_pool_enabled_unmasked(pool_id, false)
+            .await
+            .unwrap()
+            .unwrap();
+        manager.notify_external_pool_data_changed_with_local_pool("disable", &disabled);
+
+        let model = "claude-sonnet-4-20250514";
+        let current_route_credential = KiroCredentials {
+            id: Some(1),
+            access_token: Some("current-route-model-filter-token".into()),
+            expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+            auth_method: Some("social".into()),
+            profile_arn: Some(
+                "arn:aws:codewhisperer:us-east-1:123456789012:profile/CURRENT".into(),
+            ),
+            supported_models: vec!["claude-opus-4.6".into()],
+            route_mode: crate::model::config::ExternalPoolRouteMode::AllowList,
+            route_rules: vec!["/v1".into()],
+            ..Default::default()
+        };
+        let alternate_route_credential = KiroCredentials {
+            id: Some(2),
+            access_token: Some("alternate-route-model-filter-token".into()),
+            expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+            auth_method: Some("social".into()),
+            profile_arn: Some(
+                "arn:aws:codewhisperer:us-east-1:123456789012:profile/ALTERNATE".into(),
+            ),
+            supported_models: vec![model.into()],
+            route_mode: crate::model::config::ExternalPoolRouteMode::AllowList,
+            route_rules: vec!["/ha".into()],
+            ..Default::default()
+        };
+        let (router, _) = websearch_handler_test_router_with_external_options(
+            &local.base_url,
+            manager,
+            vec![current_route_credential, alternate_route_credential],
+            true,
+            false,
+        );
+        let request = |path: &str| {
+            router.clone().oneshot(multimodal_handler_request(
+                path,
+                json!({
+                    "model": model,
+                    "max_tokens": 32,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "alternate local route test"}]
+                })
+                .to_string(),
+            ))
+        };
+
+        let current = request("/v1/messages").await.unwrap();
+        assert_eq!(current.status(), StatusCode::BAD_GATEWAY);
+        assert!(
+            !current
+                .headers()
+                .contains_key(envelope::SHOULD_RETRY_HEADER),
+            "the alternate route has a model-compatible local credential"
+        );
+        axum::body::to_bytes(current.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+
+        let alternate = request("/ha/v1/messages").await.unwrap();
+        assert_eq!(alternate.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(alternate.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("normal-tool-path"));
+        assert_eq!(local.state.normal_hits(), 1);
+        assert_eq!(external.state.hits(), 0);
+        postgres.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn model_available_on_alternate_external_route_does_not_stop_gateway_replay() {
+    run_handler_fixture_on_large_stack_thread("alternate-external-route", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((manager, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let pool = postgres.list_external_pools(true).await.unwrap()[0].clone();
+        let model = "claude-sonnet-4-20250514";
+        let updated = postgres
+            .update_external_pool_unmasked(
+                pool.id,
+                crate::external_pool::UpdateExternalPoolRequest {
+                    supported_models: Some(vec![model.into()]),
+                    route_mode: Some(crate::model::config::ExternalPoolRouteMode::AllowList),
+                    route_rules: Some(vec!["/ha".into()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        manager.notify_external_pool_data_changed_with_local_pool("alternate_route", &updated);
+        let (router, _) = websearch_handler_test_router_with_external_options(
+            &local.base_url,
+            manager,
+            Vec::new(),
+            true,
+            false,
+        );
+        let request = |path: &str| {
+            router.clone().oneshot(multimodal_handler_request(
+                path,
+                json!({
+                    "model": model,
+                    "max_tokens": 32,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "alternate external route test"}]
+                })
+                .to_string(),
+            ))
+        };
+
+        let current = request("/v1/messages").await.unwrap();
+        assert_eq!(current.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+        assert_eq!(current.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            !current
+                .headers()
+                .contains_key(envelope::SHOULD_RETRY_HEADER),
+            "the alternate route has an enabled model-compatible external pool"
+        );
+        axum::body::to_bytes(current.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+
+        let alternate = request("/ha/v1/messages").await.unwrap();
+        assert_eq!(alternate.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(alternate.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("fake-normalized-external-ok"));
+        assert_eq!(local.state.normal_hits(), 0);
+        assert_eq!(external.state.hits(), 1);
+        postgres.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn unsupported_model_without_external_fallback_stops_gateway_replay() {
+    run_handler_fixture_on_large_stack_thread("unsupported-model-no-fallback", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((manager, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let credential = KiroCredentials {
+            id: Some(1),
+            access_token: Some("model-filter-test-token".into()),
+            expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+            auth_method: Some("social".into()),
+            profile_arn: Some("arn:aws:codewhisperer:us-east-1:123456789012:profile/LOCAL".into()),
+            supported_models: vec!["claude-opus-4.6".into()],
+            ..Default::default()
+        };
+        let (router, recorder) =
+            websearch_handler_test_router_with_external_options_and_model_fallback(
+                &local.base_url,
+                manager.clone(),
+                vec![credential.clone()],
+                true,
+                false,
+                |config| config.fallback_on_unsupported_model = false,
+            );
+        let response = router
+            .oneshot(multimodal_handler_request(
+                "/dfcache/demo/v1/messages",
+                json!({
+                    "model": "claude-sonnet-4-20250514",
+                    "max_tokens": 32,
+                    "stream": false,
+                    "messages": [{"role": "user", "content": "unsupported model"}]
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let request_id = response_request_id(&response);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            !response
+                .headers()
+                .contains_key(envelope::SHOULD_RETRY_HEADER)
+        );
+        assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+        axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let record = usage_record_for_request(&recorder, &request_id);
+        assert_eq!(
+            record.route_subtype,
+            Some(UsageRouteSubtype::LocalErrorNoFallback)
+        );
+        let trace = record.latency_trace.unwrap();
+        let attempts = trace.inference_attempts.unwrap();
+        assert_eq!(attempts.consumed, 0);
+        assert_eq!(attempts.local_attempts, 0);
+        assert_eq!(attempts.external_attempts, 0);
+        assert_eq!(local.state.normal_hits(), 0);
+        assert_eq!(external.state.hits(), 0);
+        let (restricted, _) =
+            websearch_handler_test_router_with_external_options_and_model_fallback(
+                &local.base_url,
+                manager,
+                vec![credential],
+                true,
+                false,
+                |config| {
+                    config.external_pool_route_mode =
+                        crate::model::config::ExternalPoolRouteMode::DenyList;
+                    config.external_pool_route_rules = vec!["/dfcache/demo".into(), "/cc".into()];
+                    config.local_pool_route_mode =
+                        crate::model::config::ExternalPoolRouteMode::DenyList;
+                    config.local_pool_route_rules = vec!["/cc".into()];
+                },
+            );
+        for path in [
+            "/dfcache/demo/v1/messages",
+            "/cc/v1/messages",
+            "/ha/v1/messages",
+        ] {
+            let request = multimodal_handler_request(
+                path,
+                json!({
+                    "model": "claude-sonnet-4-20250514",
+                    "max_tokens": 32,
+                    "messages": [{"role": "user", "content": "restricted route"}]
+                })
+                .to_string(),
+            );
+            let response = restricted.clone().oneshot(request).await.unwrap();
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
+            if !path.starts_with("/ha/") {
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+                assert_eq!(external.state.hits(), 0);
+            } else {
+                assert_eq!(response.status(), StatusCode::OK);
+                assert!(
+                    !response
+                        .headers()
+                        .contains_key(envelope::NO_RETRY_SCOPE_HEADER)
+                );
+                assert_eq!(external.state.hits(), 1);
+            }
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+        }
+        postgres.drop_test_schema().await.unwrap();
+    });
 }
 
 fn websearch_messages_body(
@@ -10414,6 +10859,7 @@ fn request_body_invalid_errors_can_fallback_without_triggering_local_rescue() {
     }
 
     let err = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
@@ -13462,6 +13908,17 @@ async fn typed_scheduler_error_provider_mapping_matches_string_fallback_for_ever
             None,
         );
         assert_eq!(
+            typed_response
+                .extensions()
+                .get::<NoLocalCandidate>()
+                .is_some(),
+            matches!(
+                kind,
+                LocalSchedulerErrorKind::AllDisabled | LocalSchedulerErrorKind::NoModelCompatible
+            ),
+            "{kind:?} typed retry signal"
+        );
+        assert_eq!(
             typed_response.status(),
             string_response.status(),
             "{kind:?}"
@@ -15995,6 +16452,7 @@ fn external_fallback_classifier_gates_unsupported_model() {
 fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+            gateway_retry_stop: None,
             retry_after_secs: None,
             status: StatusCode::TOO_MANY_REQUESTS,
             response_error_type: "rate_limit_error".to_string(),
@@ -16046,6 +16504,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let timeout = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
@@ -16068,6 +16527,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let capacity = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
@@ -16090,6 +16550,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let bad_request = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
@@ -16155,6 +16616,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let server_error = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
@@ -16190,6 +16652,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
 fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
@@ -16226,6 +16689,7 @@ fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
 fn external_local_rescue_waits_for_capacity_based_local_fallbacks() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
@@ -16300,6 +16764,7 @@ fn local_rescue_requires_remaining_shared_attempt_budget_for_five_rounds() {
 
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
@@ -16368,6 +16833,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
     let cases = [
         (
             ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::TOO_MANY_REQUESTS,
                 response_error_type: "rate_limit_error".to_string(),
@@ -16383,6 +16849,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
@@ -16398,6 +16865,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "api_error".to_string(),
@@ -16413,6 +16881,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::BAD_REQUEST,
                 response_error_type: "invalid_request_error".to_string(),
@@ -16428,6 +16897,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
@@ -16510,6 +16980,7 @@ fn direct_external_route_subtype_never_rescues_into_local_even_without_global_di
         ..Default::default()
     };
     let server_error = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
@@ -16573,6 +17044,7 @@ fn preflight_external_error_can_rescue_once_then_attempt_budget_blocks_cycle_fiv
 
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
@@ -23679,6 +24151,7 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
     };
     for status in [StatusCode::OK, StatusCode::BAD_REQUEST] {
         let refusal = ExternalPoolFinalError {
+            gateway_retry_stop: None,
             retry_after_secs: None,
             status,
             response_error_type: "invalid_request_error".into(),
@@ -23703,6 +24176,7 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
         }
     }
     let generic = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".into(),
