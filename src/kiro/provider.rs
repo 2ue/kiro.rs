@@ -35,11 +35,11 @@ use crate::kiro::call_trace::{
     KiroCallError, KiroCallFailureKind, KiroCredentialAttempt, McpCallAttributionSink,
     SelectionFailureSummary, summarize_attempts,
 };
+use crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
 use crate::kiro::endpoint::{
     EndpointOperation, EndpointRoutingPlan, KiroEndpoint, RequestContext, configured_upstream_url,
     resolve_endpoint_candidates,
 };
-use crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
 use crate::kiro::machine_id;
 use crate::kiro::model::available_models::{
     KiroAvailableModel, KiroAvailableModelCatalog, KiroAvailableModelsResponse,
@@ -2528,14 +2528,20 @@ mod tests {
             plan.preferred_endpoint(),
             crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME
         );
-        assert_eq!(plan.fallback_order(), ["ide".to_string(), "cli".to_string()]);
+        assert_eq!(
+            plan.fallback_order(),
+            ["ide".to_string(), "cli".to_string()]
+        );
     }
 
     #[test]
     fn legacy_endpoints_keep_the_configured_routing_plan() {
         let credentials = degrade_test_credential();
         let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
-        assert!(!plan.enabled(), "legacy default must not gain a fallback chain");
+        assert!(
+            !plan.enabled(),
+            "legacy default must not gain a fallback chain"
+        );
     }
 
     #[test]
@@ -2544,7 +2550,12 @@ mod tests {
         let eligible = KiroProvider::endpoint_route_fallback_eligible;
         let responses = crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
         let unsupported = r#"{"error":{"code":"unsupported_parameter","param":"tool_choice"}}"#;
-        assert!(eligible(responses, StatusCode::BAD_REQUEST, unsupported, json));
+        assert!(eligible(
+            responses,
+            StatusCode::BAD_REQUEST,
+            unsupported,
+            json
+        ));
         assert!(eligible(responses, StatusCode::NOT_FOUND, "{}", json));
         assert!(eligible(
             responses,
@@ -2558,7 +2569,12 @@ mod tests {
             r#"{"error":{"code":"insufficient_quota"}}"#,
             json
         ));
-        assert!(!eligible(responses, StatusCode::TOO_MANY_REQUESTS, "{}", json));
+        assert!(!eligible(
+            responses,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}",
+            json
+        ));
         assert!(!eligible(
             responses,
             StatusCode::BAD_REQUEST,
@@ -10231,7 +10247,6 @@ mod tests {
         }
     }
 
-
     fn degrade_test_manager() -> Arc<MultiTokenManager> {
         Arc::new(
             MultiTokenManager::new(
@@ -13280,7 +13295,10 @@ impl KiroProvider {
     /// `/v1/responses` 与 `generateAssistantResponse` 的请求形状不同，新通道偶尔会因为
     /// 协议差异直接 4xx/5xx。客户端不该看到这类差异，所以只要首选端点是 `responses`
     /// 且运维没有显式配置候选链，就在同一次请求内把旧端点接在后面重发。
-    fn inference_routing_plan(credentials: &KiroCredentials, config: &Config) -> EndpointRoutingPlan {
+    fn inference_routing_plan(
+        credentials: &KiroCredentials,
+        config: &Config,
+    ) -> EndpointRoutingPlan {
         let plan = EndpointRoutingPlan::from_config(config);
         let primary = credentials
             .endpoint

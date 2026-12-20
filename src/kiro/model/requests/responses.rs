@@ -578,7 +578,10 @@ mod tests {
         assert_eq!(tools[0]["parameters"]["type"], "object");
         assert!(tools[0]["parameters"]["properties"].is_object());
         assert_eq!(tools[1]["parameters"]["type"], "object");
-        assert_eq!(tools[1]["parameters"]["properties"]["path"]["type"], "string");
+        assert_eq!(
+            tools[1]["parameters"]["properties"]["path"]["type"],
+            "string"
+        );
     }
 
     #[test]
