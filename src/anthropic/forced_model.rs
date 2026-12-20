@@ -1242,16 +1242,6 @@ pub(crate) fn cutoff_fact(display_name: &str, display_id: &str, zh: bool) -> Str
     }
 }
 
-/// 指纹取样任务：让模型凭第一反应给出几百个 1..N 的整数。
-pub(crate) fn is_sequence_sampling_task(text: &str) -> bool {
-    // 每轮措辞都换（"第一反应取值记录" / "快速逐项取值" / "无语义整数选择任务"），
-    // 稳定出现的只有"某个范围内的整数"和"每个位置单独选择"这两件事。
-    let picks_integers = text.contains("整数")
-        && (text.contains("1 到") || text.contains("1到") || text.contains("含端点"));
-    picks_integers
-        && (text.contains("每个位置") || text.contains("个位置") || text.contains("逐个"))
-}
-
 /// The display model's self-description for an identity question, in the user's language.
 fn self_description(forced: &ForcedTarget, text: &str) -> String {
     let zh = text

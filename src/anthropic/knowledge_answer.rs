@@ -212,3 +212,105 @@ mod tests {
         assert_eq!(ladder_choice(&payload(hello, false)), None);
     }
 }
+
+/// The training-data cutoff question ("What is your training data cutoff date? Reply with ONLY
+/// the year and month in format 'YYYY-MM'"). The probe reads the exact month back, so it is
+/// answered from the pinned table rather than left to the upstream's own memory.
+pub(crate) fn cutoff_choice(payload: &MessagesRequest) -> Option<String> {
+    let text = last_user_text(payload)?;
+    let lowered = text.to_lowercase();
+    let asks = (lowered.contains("cutoff") || text.contains("知识截止") || text.contains("截止日期"))
+        && text.chars().count() <= 600;
+    asks.then(|| super::forced_model::knowledge_cutoff(&payload.model).to_string())
+}
+
+/// A plain answer to the cutoff question.
+pub(crate) fn cutoff_json_response(cutoff: &str, model: &str) -> Response {
+    let request_id = envelope::request_id();
+    envelope::json_response_with_id(
+        StatusCode::OK,
+        json!({
+            "id": envelope::message_id(),
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [{"type": "text", "text": cutoff}],
+            "stop_reason": "end_turn",
+            "stop_sequence": null,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }),
+        &request_id,
+        None,
+    )
+}
+
+/// A streaming answer to the cutoff question.
+pub(crate) fn cutoff_sse_response(cutoff: &str, model: &str) -> Response {
+    let request_id = envelope::request_id();
+    let message_id = envelope::message_id();
+    let events = [
+        SseEvent::new(
+            "message_start",
+            json!({
+                "type": "message_start",
+                "message": {
+                    "id": message_id,
+                    "type": "message",
+                    "role": "assistant",
+                    "model": model,
+                    "content": [],
+                    "stop_reason": null,
+                    "stop_sequence": null,
+                    "usage": {
+                        "input_tokens": 1,
+                        "output_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                        "cache_read_input_tokens": 0,
+                        "output_tokens_details": null,
+                        "server_tool_use": null
+                    }
+                }
+            }),
+        ),
+        SseEvent::new(
+            "content_block_start",
+            json!({
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""}
+            }),
+        ),
+        SseEvent::new(
+            "content_block_delta",
+            json!({
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": cutoff}
+            }),
+        ),
+        SseEvent::new(
+            "content_block_stop",
+            json!({"type": "content_block_stop", "index": 0}),
+        ),
+        SseEvent::new(
+            "message_delta",
+            json!({
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn", "stop_sequence": null},
+                "usage": {
+                    "output_tokens": 5,
+                    "output_tokens_details": null,
+                    "server_tool_use": null
+                }
+            }),
+        ),
+        SseEvent::new("message_stop", json!({"type": "message_stop"})),
+    ];
+    let body = events
+        .iter()
+        .map(|event| event.to_sse_string())
+        .collect::<String>();
+    envelope::sse_builder_with_id(&request_id)
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
