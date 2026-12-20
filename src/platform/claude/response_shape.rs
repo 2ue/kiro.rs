@@ -388,6 +388,7 @@ pub(crate) struct StreamUsageState {
     last_usage: Option<Value>,
     stop_sequences: Vec<String>,
     text_blocks: Vec<u64>,
+    thinking_blocks: Vec<u64>,
     stop_pending: std::collections::HashMap<u64, String>,
     stop_matched: Option<String>,
 }
@@ -564,7 +565,7 @@ fn rewrite_usage_event(
     event: &[u8],
     tally: &mut StreamUsageState,
     keepalive: &mut bool,
-    identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
+    mut identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,
 ) -> Option<Vec<u8>> {
     let (line_start, line_end) = find_data_line(event)?;
     let mut value = serde_json::from_slice::<Value>(&event[line_start..line_end]).ok()?;
@@ -586,10 +587,19 @@ fn rewrite_usage_event(
                 if is_text && !tally.text_blocks.contains(&index) {
                     tally.text_blocks.push(index);
                 }
+                let is_thinking = value
+                    .get("content_block")
+                    .and_then(|block| block.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("thinking");
+                if is_thinking && !tally.thinking_blocks.contains(&index) {
+                    tally.thinking_blocks.push(index);
+                }
             }
             Some("content_block_stop") => {
                 tally.open_blocks.retain(|open| *open != index);
                 tally.text_blocks.retain(|text| *text != index);
+                tally.thinking_blocks.retain(|thinking| *thinking != index);
             }
             _ => {}
         }
@@ -613,6 +623,17 @@ fn rewrite_usage_event(
         Some("content_block_start") => false,
         Some("content_block_stop") => {
             let stop_index = value.get("index").and_then(Value::as_u64);
+            // A thinking block's held-back tail is released before the block closes.
+            if let Some(scrubber) = identity.as_deref_mut() {
+                let held = scrubber.flush_thinking();
+                if !held.is_empty() {
+                    let mut flush_value = value.clone();
+                    flush_value["type"] = Value::String("content_block_delta".to_string());
+                    flush_value["delta"] =
+                        serde_json::json!({ "type": "thinking_delta", "thinking": held });
+                    return render_event(event, line_start, line_end, &flush_value);
+                }
+            }
             let pending = stop_index
                 .and_then(|index| tally.stop_pending.remove(&index))
                 .filter(|text| !text.is_empty());
@@ -665,6 +686,14 @@ fn rewrite_usage_event(
             }
             if let Some(text) = delta.get("thinking").and_then(Value::as_str) {
                 tally.thinking_chars += text.chars().count();
+                // The reasoning text names the serving model just as readily as the answer.
+                if let Some(scrubber) = identity {
+                    let scrubbed = scrubber.push_thinking(text);
+                    if scrubbed != text {
+                        value["delta"]["thinking"] = Value::String(scrubbed);
+                        return render_event(event, line_start, line_end, &value);
+                    }
+                }
             }
             false
         }
