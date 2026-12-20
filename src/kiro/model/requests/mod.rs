@@ -4,6 +4,7 @@
 
 pub mod conversation;
 pub mod kiro;
+pub mod responses;
 pub mod tool;
 
 pub use conversation::{ConversationState, CurrentMessage, UserInputMessage};

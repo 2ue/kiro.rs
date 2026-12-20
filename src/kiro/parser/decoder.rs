@@ -32,6 +32,7 @@
 
 use super::error::{ParseError, ParseResult};
 use super::frame::{Frame, PRELUDE_SIZE, parse_frame};
+use super::sse::{self, SseState};
 use bytes::{Buf, BytesMut};
 
 /// 默认最大缓冲区大小 (16 MB)
@@ -99,6 +100,8 @@ pub struct EventStreamDecoder {
     max_buffer_size: usize,
     /// 跳过的字节数（用于调试）
     bytes_skipped: usize,
+    /// SSE 模式下的翻译状态。存在即为 SSE wire（Kiro `/v1/responses`）。
+    sse_state: Option<Box<SseState>>,
 }
 
 impl Default for EventStreamDecoder {
@@ -123,7 +126,18 @@ impl EventStreamDecoder {
             max_errors: DEFAULT_MAX_ERRORS,
             max_buffer_size: DEFAULT_MAX_BUFFER_SIZE,
             bytes_skipped: 0,
+            sse_state: None,
         }
+    }
+
+    /// 创建用于 Kiro `/v1/responses` 的 text/event-stream 解码器。
+    ///
+    /// 它把 OpenAI Responses 事件翻译成旧版高层事件帧，因此调用方的
+    /// `Frame`/`Event` 消费逻辑保持不变。
+    pub fn new_sse() -> Self {
+        let mut decoder = Self::new();
+        decoder.sse_state = Some(Box::new(SseState::new()));
+        decoder
     }
 
     /// 向解码器提供数据
@@ -158,6 +172,9 @@ impl EventStreamDecoder {
     /// - `Ok(None)` - 数据不足，需要更多数据
     /// - `Err(e)` - 解码错误
     pub fn decode(&mut self) -> ParseResult<Option<Frame>> {
+        if self.sse_state.is_some() {
+            return self.decode_sse();
+        }
         // 如果已停止，直接返回错误
         if self.state == DecoderState::Stopped {
             return Err(ParseError::TooManyErrors {
@@ -211,6 +228,51 @@ impl EventStreamDecoder {
                 self.try_recover(&e);
                 self.state = DecoderState::Recovering;
                 Err(e)
+            }
+        }
+    }
+
+    fn decode_sse(&mut self) -> ParseResult<Option<Frame>> {
+        if self.state == DecoderState::Stopped {
+            return Err(ParseError::TooManyErrors {
+                count: self.error_count,
+                last_error: "解码器已停止".to_string(),
+            });
+        }
+        if self.buffer.is_empty() {
+            self.state = DecoderState::Ready;
+            return Ok(None);
+        }
+        self.state = DecoderState::Parsing;
+        let state = self.sse_state.as_mut().expect("sse state checked");
+        match sse::decode_next(&mut self.buffer, state) {
+            Ok(Some(frame)) => {
+                self.state = DecoderState::Ready;
+                self.frames_decoded += 1;
+                self.error_count = 0;
+                Ok(Some(frame))
+            }
+            Ok(None) => {
+                self.state = DecoderState::Ready;
+                Ok(None)
+            }
+            Err(error) => {
+                self.error_count += 1;
+                let message = error.to_string();
+                if self.error_count >= self.max_errors {
+                    self.state = DecoderState::Stopped;
+                    tracing::error!(
+                        "SSE 解码器停止: 连续 {} 次错误，最后错误: {}",
+                        self.error_count,
+                        message
+                    );
+                    return Err(ParseError::TooManyErrors {
+                        count: self.error_count,
+                        last_error: message,
+                    });
+                }
+                self.state = DecoderState::Recovering;
+                Err(error)
             }
         }
     }

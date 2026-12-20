@@ -17,6 +17,22 @@ use std::{
 use crate::kiro::model::events::Event;
 use crate::kiro::model::requests::kiro::KiroRequest;
 use crate::kiro::parser::decoder::EventStreamDecoder;
+
+/// Kiro `/v1/responses` answers with `text/event-stream`; every other endpoint
+/// answers with the binary AWS Event Stream. Pick the matching decoder so the
+/// frame/event consumers above stay protocol-agnostic.
+fn upstream_decoder(content_type: Option<&str>) -> EventStreamDecoder {
+    let is_sse = content_type
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .is_some_and(|media| media.eq_ignore_ascii_case("text/event-stream"));
+    if is_sse {
+        EventStreamDecoder::new_sse()
+    } else {
+        EventStreamDecoder::new()
+    }
+}
+
 use crate::model::config::{
     BodyConversionConfig, CacheBoundsPolicy, CachePointPolicy, CachePolicyConfig, CacheRoutePolicy,
     CacheSimulationPolicy, CodeExecutionConfig, CompatProfile, Config, ExternalPoolsConfig,
@@ -11854,7 +11870,7 @@ impl SseStreamState {
         Self {
             body_stream: response.bytes_stream().boxed(),
             ctx,
-            decoder: EventStreamDecoder::new(),
+            decoder: upstream_decoder(upstream_content_type.as_deref()),
             json_sniffer: JsonStreamErrorSniffer::new(upstream_content_type.as_deref()),
             finished: false,
             completion,
@@ -11906,7 +11922,7 @@ impl SseStreamState {
 
         self.body_stream = response.bytes_stream().boxed();
         self.ctx = ctx;
-        self.decoder = EventStreamDecoder::new();
+        self.decoder = upstream_decoder(upstream_content_type.as_deref());
         self.json_sniffer = JsonStreamErrorSniffer::new(upstream_content_type.as_deref());
         self.finished = false;
         self.completion = completion;
@@ -13012,11 +13028,24 @@ async fn read_non_stream_body_with_first_output_deadline(
     );
     let max_duration_deadline =
         (max_duration_secs > 0).then(|| started + Duration::from_secs(max_duration_secs));
+    let upstream_is_sse = response
+        .headers()
+        .get(REQWEST_CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| {
+            content_type
+                .split(';')
+                .next()
+                .map(str::trim)
+                .is_some_and(|media| media.eq_ignore_ascii_case("text/event-stream"))
+        });
     let mut idle_deadline = started + idle_timeout;
     let mut stream = response.bytes_stream();
     let mut body = bytes::BytesMut::with_capacity(max_bytes.min(16 * 1024));
     let mut saw_content = false;
-    let mut policy_decoder = Some(EventStreamDecoder::new());
+    let mut policy_decoder = Some(upstream_decoder(
+        upstream_is_sse.then_some("text/event-stream"),
+    ));
     loop {
         let first_output_pending = first_output_deadline.filter(|_| !saw_content);
         let deadline = first_output_pending
@@ -13657,7 +13686,12 @@ fn inspect_complete_upstream_body(
 
 /// LLM 明文采集：非流式上游响应逐帧记录；无法按 EventStream 解码的部分整体记录。
 fn capture_complete_upstream_body(request_id: &str, credential_id: Option<u64>, body: &[u8]) {
-    let mut decoder = EventStreamDecoder::new();
+    let is_sse = body
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .map(|start| &body[start..])
+        .is_some_and(|head| head.starts_with(b"data:") || head.starts_with(b"event:"));
+    let mut decoder = upstream_decoder(is_sse.then_some("text/event-stream"));
     let mut decoded_any = false;
     let mut failure = decoder.feed(body).err().map(|error| error.to_string());
     if failure.is_none() {
@@ -13698,7 +13732,18 @@ fn capture_complete_upstream_body(request_id: &str, credential_id: Option<u64>, 
 }
 
 fn decode_complete_eventstream(body: &[u8]) -> Result<Vec<Event>, String> {
-    let mut decoder = EventStreamDecoder::new();
+    let is_sse = body
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .map(|start| &body[start..])
+        .is_some_and(|head| {
+            head.starts_with(b"data:") || head.starts_with(b"event:") || head.starts_with(b":")
+        });
+    let mut decoder = if is_sse {
+        EventStreamDecoder::new_sse()
+    } else {
+        EventStreamDecoder::new()
+    };
     decoder
         .feed(body)
         .map_err(|error| format!("upstream eventstream buffer error: {}", error))?;

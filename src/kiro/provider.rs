@@ -39,6 +39,7 @@ use crate::kiro::endpoint::{
     EndpointOperation, EndpointRoutingPlan, KiroEndpoint, RequestContext, configured_upstream_url,
     resolve_endpoint_candidates,
 };
+use crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
 use crate::kiro::machine_id;
 use crate::kiro::model::available_models::{
     KiroAvailableModel, KiroAvailableModelCatalog, KiroAvailableModelsResponse,
@@ -270,6 +271,7 @@ impl ApiUpstreamFailureKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpstreamContentKind {
     EventStream,
+    Sse,
     Json,
     Other,
     Missing,
@@ -279,6 +281,7 @@ impl UpstreamContentKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::EventStream => "eventstream",
+            Self::Sse => "sse",
             Self::Json => "json",
             Self::Other => "other",
             Self::Missing => "missing",
@@ -2512,6 +2515,58 @@ mod tests {
         assert_eq!(attempts[0].account, attempts[1].account);
         assert_eq!(attempts[0].region, "us-east-1");
         assert_eq!(attempts[1].region, "eu-central-1");
+    }
+
+    #[test]
+    fn responses_endpoint_gets_implicit_legacy_fallback_chain() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint =
+            Some(crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME.to_string());
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        assert!(plan.enabled());
+        assert_eq!(
+            plan.preferred_endpoint(),
+            crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME
+        );
+        assert_eq!(plan.fallback_order(), ["ide".to_string(), "cli".to_string()]);
+    }
+
+    #[test]
+    fn legacy_endpoints_keep_the_configured_routing_plan() {
+        let credentials = degrade_test_credential();
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        assert!(!plan.enabled(), "legacy default must not gain a fallback chain");
+    }
+
+    #[test]
+    fn endpoint_fallback_eligibility_matrix() {
+        let json = super::UpstreamContentKind::Json;
+        let eligible = KiroProvider::endpoint_route_fallback_eligible;
+        let responses = crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
+        let unsupported = r#"{"error":{"code":"unsupported_parameter","param":"tool_choice"}}"#;
+        assert!(eligible(responses, StatusCode::BAD_REQUEST, unsupported, json));
+        assert!(eligible(responses, StatusCode::NOT_FOUND, "{}", json));
+        assert!(eligible(
+            responses,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{\"message\":\"Bedrock error message: bad tool\"}",
+            json
+        ));
+        assert!(!eligible(
+            responses,
+            StatusCode::PAYMENT_REQUIRED,
+            r#"{"error":{"code":"insufficient_quota"}}"#,
+            json
+        ));
+        assert!(!eligible(responses, StatusCode::TOO_MANY_REQUESTS, "{}", json));
+        assert!(!eligible(
+            responses,
+            StatusCode::BAD_REQUEST,
+            r#"{"error":{"type":"invalid_request","code":"insufficient_quota"}}"#,
+            json
+        ));
+        assert!(!eligible("ide", StatusCode::BAD_REQUEST, unsupported, json));
+        assert!(!eligible("cli", StatusCode::TOO_MANY_REQUESTS, "{}", json));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -10176,6 +10231,7 @@ mod tests {
         }
     }
 
+
     fn degrade_test_manager() -> Arc<MultiTokenManager> {
         Arc::new(
             MultiTokenManager::new(
@@ -12670,6 +12726,8 @@ impl KiroProvider {
             .to_ascii_lowercase();
         if Self::is_event_stream_content_type(&media_type) {
             UpstreamContentKind::EventStream
+        } else if media_type == "text/event-stream" {
+            UpstreamContentKind::Sse
         } else if media_type == "application/json" || media_type.ends_with("+json") {
             UpstreamContentKind::Json
         } else {
@@ -13178,6 +13236,67 @@ impl KiroProvider {
                 Self::classify_non_eventstream_body(body, content_kind),
                 ApiUpstreamFailureKind::Protocol | ApiUpstreamFailureKind::Server
             )
+    }
+
+    /// `responses` 端点与旧端点共用同一账号配额，只有请求层面的不兼容才值得换端点重发。
+    /// 鉴权、额度、限流、风控都是账号状态，换端点只会白烧一次配额并拖慢失败路径。
+    fn endpoint_route_fallback_eligible(
+        endpoint_name: &str,
+        status: reqwest::StatusCode,
+        body: &str,
+        content_kind: UpstreamContentKind,
+    ) -> bool {
+        if Self::gateway_response_allows_endpoint_fallback(status, body, content_kind) {
+            return true;
+        }
+        if endpoint_name != RESPONSES_ENDPOINT_NAME {
+            return false;
+        }
+        matches!(
+            status.as_u16(),
+            400 | 404 | 405 | 415 | 422 | 500 | 501 | 503
+        ) && !Self::body_is_account_level_failure(body)
+    }
+
+    fn body_is_account_level_failure(body: &str) -> bool {
+        let body = body.to_ascii_lowercase();
+        [
+            "insufficient_quota",
+            "insufficient quota",
+            "unauthorized",
+            "invalid_token",
+            "throttl",
+            "too many requests",
+            "rate limit",
+            "suspended",
+            "monthly_request_count",
+        ]
+        .iter()
+        .any(|marker| body.contains(marker))
+    }
+
+    /// 新协议端点默认带旧端点做隐式降级链。
+    ///
+    /// `/v1/responses` 与 `generateAssistantResponse` 的请求形状不同，新通道偶尔会因为
+    /// 协议差异直接 4xx/5xx。客户端不该看到这类差异，所以只要首选端点是 `responses`
+    /// 且运维没有显式配置候选链，就在同一次请求内把旧端点接在后面重发。
+    fn inference_routing_plan(credentials: &KiroCredentials, config: &Config) -> EndpointRoutingPlan {
+        let plan = EndpointRoutingPlan::from_config(config);
+        let primary = credentials
+            .endpoint
+            .as_deref()
+            .unwrap_or(plan.preferred_endpoint());
+        if plan.enabled() || primary != RESPONSES_ENDPOINT_NAME {
+            return plan;
+        }
+        EndpointRoutingPlan::new(
+            primary.to_string(),
+            true,
+            vec![
+                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            ],
+        )
     }
 
     fn update_profile_arn_identity_field(hasher: &mut Sha256, label: &str, value: Option<&str>) {
@@ -17239,7 +17358,7 @@ impl KiroProvider {
             let endpoint_candidates = resolve_endpoint_candidates(
                 &ctx.credentials,
                 self.endpoints.values().map(Arc::as_ref),
-                &EndpointRoutingPlan::from_config(&config),
+                &Self::inference_routing_plan(&ctx.credentials, &config),
                 EndpointOperation::Inference,
             );
             let mut region_candidates = vec![attempt_region_override];
@@ -17687,7 +17806,9 @@ impl KiroProvider {
             if status.is_success()
                 && matches!(
                     content_kind,
-                    UpstreamContentKind::EventStream | UpstreamContentKind::Json
+                    UpstreamContentKind::EventStream
+                        | UpstreamContentKind::Sse
+                        | UpstreamContentKind::Json
                 )
             {
                 return Ok(ApiCallResponse {
@@ -17860,6 +17981,59 @@ impl KiroProvider {
             };
             let body_bytes = upstream_body.bytes;
             let body = upstream_body.text;
+            if !status.is_success()
+                && route_index + 1 < route_candidates.len()
+                && max_sends.is_none_or(|limit| total_send_attempts < limit)
+                && inference_attempt_budget
+                    .is_none_or(|budget| !budget.snapshot().downstream_committed)
+                && Self::endpoint_route_fallback_eligible(
+                    endpoint.name(),
+                    status,
+                    &body,
+                    content_kind,
+                )
+            {
+                let identity_source = refreshed_request_body.as_deref().unwrap_or(request_body);
+                if let Some(refreshed) = refresh_kiro_request_identity(identity_source) {
+                    let next_endpoint = route_candidates[route_index + 1].0.clone();
+                    let next_region = route_candidates[route_index + 1]
+                        .1
+                        .unwrap_or(&credential_region);
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        Some(status),
+                        "retry",
+                        Some("endpoint_incompatible"),
+                        Some(format!(
+                            "endpoint {} 拒绝请求（HTTP {}），切换到 endpoint {} / Region {} 重发",
+                            endpoint.name(),
+                            status.as_u16(),
+                            next_endpoint,
+                            next_region
+                        )),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    refreshed_request_body = Some(refreshed);
+                    tracing::warn!(
+                        request_id,
+                        credential_id = ctx.id,
+                        endpoint = endpoint.name(),
+                        region = route_candidates[route_index]
+                            .1
+                            .unwrap_or(&credential_region),
+                        upstream_status = status.as_u16(),
+                        next_endpoint,
+                        next_region,
+                        "Kiro endpoint rejected the request; retrying the same credential on the next endpoint"
+                    );
+                    route_index += 1;
+                    continue;
+                }
+            }
             if status.is_success() {
                 let failure_kind = Self::classify_non_eventstream_body(&body, content_kind);
                 let body_kind = if serde_json::from_str::<serde_json::Value>(&body).is_ok() {
@@ -18593,7 +18767,9 @@ impl KiroProvider {
                 if retry_status.is_success()
                     && matches!(
                         retry_content_kind,
-                        UpstreamContentKind::EventStream | UpstreamContentKind::Json
+                        UpstreamContentKind::EventStream
+                            | UpstreamContentKind::Sse
+                            | UpstreamContentKind::Json
                     )
                 {
                     Self::push_attempt(

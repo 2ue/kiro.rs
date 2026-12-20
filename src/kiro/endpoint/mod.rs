@@ -18,12 +18,14 @@ pub mod cli;
 pub mod codewhisperer;
 mod compat;
 pub mod ide;
+pub mod responses;
 pub mod runtime;
 
 pub use amazonq::AmazonqEndpoint;
 pub use cli::CliEndpoint;
 pub use codewhisperer::CodewhispererEndpoint;
 pub use ide::IdeEndpoint;
+pub use responses::ResponsesEndpoint;
 pub use runtime::RuntimeEndpoint;
 
 /// 端点候选链使用的凭据认证类型。
