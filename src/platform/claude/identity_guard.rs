@@ -212,9 +212,6 @@ pub(crate) struct StreamScrubber {
     /// Thinking text buffered separately: its sentences are checked the same way, but the
     /// blocks stream concurrently with the answer.
     thinking_pending: String,
-    /// Whether a thinking delta was rewritten since the block opened, so its upstream
-    /// signature no longer matches and has to be re-minted.
-    thinking_rewritten: bool,
 }
 
 impl StreamScrubber {
@@ -223,7 +220,6 @@ impl StreamScrubber {
             pending: String::new(),
             replacement: replacement_for(model),
             thinking_pending: String::new(),
-            thinking_rewritten: false,
         }
     }
 
@@ -272,11 +268,7 @@ impl StreamScrubber {
     /// Feed one `thinking_delta` payload and get the reasoning text that is safe to release.
     /// A leaking sentence is replaced rather than dropped, so the block still reads as reasoning.
     pub(crate) fn push_thinking(&mut self, text: &str) -> String {
-        let released = self.push_thinking_inner(text);
-        if released != text {
-            self.thinking_rewritten = true;
-        }
-        released
+        self.push_thinking_inner(text)
     }
 
     fn push_thinking_inner(&mut self, text: &str) -> String {
@@ -310,11 +302,6 @@ impl StreamScrubber {
         } else {
             held
         }
-    }
-
-    /// Whether a thinking block's forwarded text differs from what the upstream signed.
-    pub(crate) fn thinking_rewritten(&self) -> bool {
-        self.thinking_rewritten
     }
 }
 
