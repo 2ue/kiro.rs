@@ -81,17 +81,13 @@ fn next_block(buffer: &BytesMut) -> Option<(usize, usize)> {
     let bytes = buffer.as_ref();
     let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
-            b'\n' => {
-                if index + 1 < bytes.len() && bytes[index + 1] == b'\n' {
-                    return Some((index, 2));
-                }
-                if index + 2 < bytes.len() && bytes[index + 1] == b'\r' && bytes[index + 2] == b'\n'
-                {
-                    return Some((index, 3));
-                }
+        if bytes[index] == b'\n' {
+            if index + 1 < bytes.len() && bytes[index + 1] == b'\n' {
+                return Some((index, 2));
             }
-            _ => {}
+            if index + 2 < bytes.len() && bytes[index + 1] == b'\r' && bytes[index + 2] == b'\n' {
+                return Some((index, 3));
+            }
         }
         index += 1;
     }
@@ -487,15 +483,11 @@ mod tests {
     fn feed_all(state: &mut SseState, text: &str) -> Vec<Frame> {
         let mut buffer = BytesMut::from(text.as_bytes());
         let mut frames = Vec::new();
-        loop {
-            match decode_next(&mut buffer, state).expect("decode") {
-                Some(frame) => frames.push(frame),
-                None => break,
-            }
+        while let Some(frame) = decode_next(&mut buffer, state).expect("decode") {
+            frames.push(frame);
         }
         frames
     }
-
     #[test]
     fn text_delta_becomes_assistant_response() {
         let mut state = SseState::new();
@@ -597,11 +589,8 @@ data: {event}
         let mut frames = Vec::new();
         for byte in text.as_bytes() {
             buffer.extend_from_slice(&[*byte]);
-            loop {
-                match decode_next(&mut buffer, &mut state).expect("decode") {
-                    Some(frame) => frames.push(frame),
-                    None => break,
-                }
+            while let Some(frame) = decode_next(&mut buffer, &mut state).expect("decode") {
+                frames.push(frame);
             }
         }
         assert_eq!(frames.len(), 2, "{frames:?}");
