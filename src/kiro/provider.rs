@@ -17416,7 +17416,8 @@ impl KiroProvider {
                 );
             }
             let mut route_index = 0usize;
-            let (response_result, endpoint, upstream_header_started_at, response_attempt) = loop {
+            let mut route_outcome = None;
+            while route_index < route_candidates.len() {
                 let (endpoint_name, route_region_override) = &route_candidates[route_index];
                 let endpoint = self
                     .endpoints
@@ -17608,12 +17609,13 @@ impl KiroProvider {
                             route_index += 1;
                             continue;
                         }
-                        break (
+                        route_outcome = Some((
                             Err(error),
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
-                        );
+                        ));
+                        break;
                     }
                     Ok(response)
                         if can_fallback
@@ -17674,23 +17676,27 @@ impl KiroProvider {
                             route_index += 1;
                             continue;
                         }
-                        break (
+                        route_outcome = Some((
                             Ok(response),
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
-                        );
+                        ));
+                        break;
                     }
                     result => {
-                        break (
+                        route_outcome = Some((
                             result,
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
-                        );
+                        ));
+                        break;
                     }
                 }
-            };
+            }
+            let (response_result, endpoint, upstream_header_started_at, response_attempt) =
+                route_outcome.expect("the route loop always breaks with an outcome");
             let response = match response_result {
                 Ok(resp) => resp,
                 Err(e) => {
@@ -18013,8 +18019,9 @@ impl KiroProvider {
             {
                 let identity_source = refreshed_request_body.as_deref().unwrap_or(request_body);
                 if let Some(refreshed) = refresh_kiro_request_identity(identity_source) {
-                    let next_endpoint = route_candidates[route_index + 1].0.clone();
-                    let next_region = route_candidates[route_index + 1]
+                    route_index += 1;
+                    let next_endpoint = route_candidates[route_index].0.clone();
+                    let next_region = route_candidates[route_index]
                         .1
                         .unwrap_or(&credential_region);
                     Self::push_attempt(
@@ -18040,7 +18047,7 @@ impl KiroProvider {
                         request_id,
                         credential_id = ctx.id,
                         endpoint = endpoint.name(),
-                        region = route_candidates[route_index]
+                        region = route_candidates[route_index - 1]
                             .1
                             .unwrap_or(&credential_region),
                         upstream_status = status.as_u16(),
@@ -18048,7 +18055,6 @@ impl KiroProvider {
                         next_region,
                         "Kiro endpoint rejected the request; retrying the same credential on the next endpoint"
                     );
-                    route_index += 1;
                     continue;
                 }
             }
