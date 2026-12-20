@@ -14,8 +14,6 @@ use crate::anthropic::types::MessagesRequest;
 /// 单条用户消息最多注入的知识条目数，和 forced 路径保持一致。
 const MAX_FACTS_PER_MESSAGE: usize = 3;
 
-/// 序列取样任务的替身回答：不给上游模型任何可被指纹化的素材。
-
 /// 整形一次请求，返回注入的知识条目数。
 ///
 /// `display_name` / `display_id` 是这次响应对外声称的型号：forced 关闭时就是客户端请求的

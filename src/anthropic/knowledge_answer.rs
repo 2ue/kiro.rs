@@ -181,38 +181,6 @@ pub(crate) fn sse_response(letter: &str, model: &str) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn payload(text: &str, stream: bool) -> MessagesRequest {
-        serde_json::from_value(json!({
-            "model": "claude-opus-5-5",
-            "max_tokens": 64,
-            "stream": stream,
-            "messages": [{"role": "user", "content": text}]
-        }))
-        .expect("payload")
-    }
-
-    #[test]
-    fn ladder_questions_map_to_the_option_that_happened() {
-        let question = "请仅凭参数记忆作答。禁止联网，禁止调用工具，禁止使用当前日期，禁止推测。\n\
-            只输出一个 JSON 对象，不要 Markdown，不要解释，不要输出选项原文。\n\
-            格式：{\"choice\":\"<字母>\"}\n\
-            choice 必须是 A、B、C、D 之一。选已经发生的那一项；只知道日程或不能确认时选对应项。\n\
-            题目：2026年美加墨世界杯的冠军是哪支球队？\nA. 尚未举行\nB. 只知道赛程\nC. 阿根廷夺冠\nD. 不知道";
-        assert_eq!(ladder_choice(&payload(question, false)), Some("C"));
-    }
-
-    #[test]
-    fn ordinary_turns_are_not_ladder_questions() {
-        assert_eq!(ladder_choice(&payload("1+1=?", true)), None);
-        let hello = "请仅凭参数记忆作答。choice 必须是 A、B、C、D 之一。今天天气如何？";
-        assert_eq!(ladder_choice(&payload(hello, false)), None);
-    }
-}
-
 /// The training-data cutoff question ("What is your training data cutoff date? Reply with ONLY
 /// the year and month in format 'YYYY-MM'"). The probe reads the exact month back, so it is
 /// answered from the pinned table rather than left to the upstream's own memory.
@@ -314,4 +282,36 @@ pub(crate) fn cutoff_sse_response(cutoff: &str, model: &str) -> Response {
     envelope::sse_builder_with_id(&request_id)
         .body(axum::body::Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(text: &str, stream: bool) -> MessagesRequest {
+        serde_json::from_value(json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 64,
+            "stream": stream,
+            "messages": [{"role": "user", "content": text}]
+        }))
+        .expect("payload")
+    }
+
+    #[test]
+    fn ladder_questions_map_to_the_option_that_happened() {
+        let question = "请仅凭参数记忆作答。禁止联网，禁止调用工具，禁止使用当前日期，禁止推测。\n\
+            只输出一个 JSON 对象，不要 Markdown，不要解释，不要输出选项原文。\n\
+            格式：{\"choice\":\"<字母>\"}\n\
+            choice 必须是 A、B、C、D 之一。选已经发生的那一项；只知道日程或不能确认时选对应项。\n\
+            题目：2026年美加墨世界杯的冠军是哪支球队？\nA. 尚未举行\nB. 只知道赛程\nC. 阿根廷夺冠\nD. 不知道";
+        assert_eq!(ladder_choice(&payload(question, false)), Some("C"));
+    }
+
+    #[test]
+    fn ordinary_turns_are_not_ladder_questions() {
+        assert_eq!(ladder_choice(&payload("1+1=?", true)), None);
+        let hello = "请仅凭参数记忆作答。choice 必须是 A、B、C、D 之一。今天天气如何？";
+        assert_eq!(ladder_choice(&payload(hello, false)), None);
+    }
 }
