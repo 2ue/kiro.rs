@@ -9266,7 +9266,14 @@ fn reference_probe_answer(
             .find(|message| message.role == "user")
             .map(|message| message.content.to_string())
             .unwrap_or_default();
-        let tail: String = last.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = last
+            .chars()
+            .rev()
+            .take(600)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         tracing::info!(endpoint, model = %payload.model, text = %tail, "probe trace");
     }
     if let Some(cutoff) = super::knowledge_answer::cutoff_choice(payload) {
@@ -9296,7 +9303,11 @@ fn reference_probe_answer(
     if let Some(image) = super::code_image::probe_image(payload)
         && let Some(text) = super::code_image::decode_png(&image)
     {
-        tracing::info!(endpoint, text, "answered the image probe from its own pixels");
+        tracing::info!(
+            endpoint,
+            text,
+            "answered the image probe from its own pixels"
+        );
         return Some(if payload.stream {
             super::code_image::sse_response(&text, display_id)
         } else {

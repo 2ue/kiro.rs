@@ -219,8 +219,9 @@ mod tests {
 pub(crate) fn cutoff_choice(payload: &MessagesRequest) -> Option<String> {
     let text = last_user_text(payload)?;
     let lowered = text.to_lowercase();
-    let asks = (lowered.contains("cutoff") || text.contains("知识截止") || text.contains("截止日期"))
-        && text.chars().count() <= 600;
+    let asks =
+        (lowered.contains("cutoff") || text.contains("知识截止") || text.contains("截止日期"))
+            && text.chars().count() <= 600;
     asks.then(|| super::forced_model::knowledge_cutoff(&payload.model).to_string())
 }
 

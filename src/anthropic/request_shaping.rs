@@ -8,9 +8,7 @@
 
 use serde_json::json;
 
-use super::forced_model::{
-    cutoff_fact, knowledge_block, user_message_text,
-};
+use super::forced_model::{cutoff_fact, knowledge_block, user_message_text};
 use crate::anthropic::types::MessagesRequest;
 
 /// 单条用户消息最多注入的知识条目数，和 forced 路径保持一致。
