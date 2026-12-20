@@ -1792,6 +1792,7 @@ fn external_early_commit_downstream_gone_error(
 }
 
 const EXTERNAL_EARLY_COMMIT_CLIENT_GONE_REASON: &str = "early_commit_client_gone";
+const EXTERNAL_UPSTREAM_RETRY_VETO_REASON: &str = "upstream_retry_veto";
 const EXTERNAL_EARLY_COMMIT_CLIENT_GONE_MESSAGE: &str =
     "downstream client disconnected before the external stream produced output";
 
@@ -1870,6 +1871,7 @@ fn external_attempt_rejection_final_error(
     attempts: Vec<ExternalPoolAttempt>,
 ) -> ExternalPoolFinalError {
     ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "service_unavailable".to_string(),
@@ -2197,6 +2199,8 @@ pub enum ExternalPoolForwardOutcome {
     Control(crate::anthropic::pool_screening::PoolScreeningControl),
 }
 
+const NO_AVAILABLE_EXTERNAL_POOL_MESSAGE: &str = "No available external fallback pools";
+
 #[derive(Debug, Clone)]
 pub struct ExternalPoolFinalError {
     pub status: StatusCode,
@@ -2207,6 +2211,7 @@ pub struct ExternalPoolFinalError {
     pub message: String,
     pub error_id: String,
     pub retryable: bool,
+    pub(crate) gateway_retry_stop: Option<envelope::GatewayRetryStop>,
     pub attempts: Vec<ExternalPoolAttempt>,
     pub pool_id: Option<u64>,
     pub pool_name: Option<String>,
@@ -2285,7 +2290,14 @@ impl ExternalPoolFinalError {
             request_id,
             [("x-error-id", self.error_id)],
         );
-        if public_status == StatusCode::TOO_MANY_REQUESTS
+        if public_status == StatusCode::SERVICE_UNAVAILABLE
+            && let Some(scope) = self.gateway_retry_stop
+        {
+            scope.apply(response.headers_mut());
+        }
+        if (public_status == StatusCode::TOO_MANY_REQUESTS
+            || (public_status == StatusCode::SERVICE_UNAVAILABLE
+                && self.gateway_retry_stop == Some(envelope::GatewayRetryStop::Route)))
             && let Some(seconds) = self.retry_after_secs
             && let Ok(value) = HeaderValue::from_str(
                 &seconds
@@ -5206,6 +5218,7 @@ enum PoolDispatchFenceResult {
 
 #[derive(Debug, Clone, Default)]
 struct PoolAvailabilitySnapshot {
+    model_cooldown_pools: usize,
     eligible_pools: usize,
     available_pools: usize,
     temporary_unavailable_pools: usize,
@@ -5284,6 +5297,7 @@ struct CachedAuthoritativePoolSnapshot {
     result: Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable>,
     fresh_until: Instant,
     stale_until: Instant,
+    load_succeeded: bool,
 }
 
 struct PoolDispatchFenceFlight {
@@ -5375,6 +5389,12 @@ impl PoolAvailabilitySnapshot {
         reason: Option<String>,
         scope: PoolCooldownScope,
     ) {
+        if scope == PoolCooldownScope::Model
+            && reason.as_deref() == Some("model_unavailable")
+            && remaining_secs > 0
+        {
+            self.model_cooldown_pools += 1;
+        }
         let remaining_secs = remaining_secs.max(1);
         let wait_for = Duration::from_secs(remaining_secs);
         let should_replace = self
@@ -5402,6 +5422,8 @@ impl PoolAvailabilitySnapshot {
 
     fn capacity_context(&self) -> PoolCapacityWaitContext {
         PoolCapacityWaitContext {
+            all_in_model_cooldown: self.eligible_pools > 0
+                && self.model_cooldown_pools == self.eligible_pools,
             reason: self.wait_reason.unwrap_or(PoolCapacityWaitReason::Full),
             wait_for: self.wait_for,
             cooldown_reason: self.cooldown_reason.clone(),
@@ -5434,6 +5456,7 @@ fn selection_unavailable_snapshot(
 
 #[derive(Debug, Clone)]
 struct PoolCapacityWaitContext {
+    all_in_model_cooldown: bool,
     reason: PoolCapacityWaitReason,
     wait_for: Option<Duration>,
     cooldown_reason: Option<String>,
@@ -5448,6 +5471,7 @@ struct PoolCapacityWaitContext {
 impl PoolCapacityWaitContext {
     fn from_unavailable(unavailable: &PoolAcquireUnavailable) -> Self {
         Self {
+            all_in_model_cooldown: false,
             reason: unavailable.reason,
             wait_for: unavailable.wait_for,
             cooldown_reason: None,
@@ -5742,6 +5766,7 @@ impl ExternalPoolManager {
             result: Ok(pools),
             fresh_until: now + fresh_ttl,
             stale_until: now + stale_ttl.max(fresh_ttl),
+            load_succeeded: true,
         });
         true
     }
@@ -5771,7 +5796,11 @@ impl ExternalPoolManager {
             .static_pool_snapshot
             .lock()
             .as_ref()
-            .filter(|snapshot| snapshot.load_succeeded && snapshot.stale_until > now)
+            .filter(|snapshot| {
+                snapshot.generation.wrapping_add(1) == generation
+                    && snapshot.load_succeeded
+                    && snapshot.stale_until > now
+            })
             .map(|snapshot| snapshot.pools.as_ref().clone());
         let had_previous_static_pools = previous_static_pools.is_some();
         let mut static_pools = previous_static_pools.unwrap_or_default();
@@ -5801,7 +5830,9 @@ impl ExternalPoolManager {
             .lock()
             .as_ref()
             .filter(|snapshot| {
-                snapshot.stale_until > now
+                snapshot.generation.wrapping_add(1) == generation
+                    && snapshot.load_succeeded
+                    && snapshot.fresh_until > now
                     && snapshot
                         .result
                         .as_ref()
@@ -6241,12 +6272,14 @@ impl ExternalPoolManager {
                         result: Ok(pools),
                         fresh_until: now + EXTERNAL_POOL_AUTHORITATIVE_SNAPSHOT_FAILURE_RETRY,
                         stale_until,
+                        load_succeeded: false,
                     });
                     return true;
                 }
                 Err(err)
             }
         };
+        let load_succeeded = result.is_ok();
         let (fresh_until, stale_until) = if result.is_ok() {
             (
                 now + EXTERNAL_POOL_AUTHORITATIVE_SNAPSHOT_TTL,
@@ -6261,6 +6294,7 @@ impl ExternalPoolManager {
             result,
             fresh_until,
             stale_until,
+            load_succeeded,
         });
         true
     }
@@ -6402,6 +6436,13 @@ impl ExternalPoolManager {
     async fn load_authoritative_pool_snapshot(
         &self,
     ) -> Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable> {
+        self.load_authoritative_snapshot_with_staleness(true).await
+    }
+
+    async fn load_authoritative_snapshot_with_staleness(
+        &self,
+        allow_stale: bool,
+    ) -> Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable> {
         let deadline = Instant::now() + self.authoritative_pool_snapshot_wait_timeout;
         loop {
             let changed = self.authoritative_pool_snapshot_changed.notified();
@@ -6411,11 +6452,11 @@ impl ExternalPoolManager {
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
             match self.cached_authoritative_pool_snapshot(generation) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
-                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
+                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) if allow_stale => {
                     self.maybe_spawn_authoritative_pool_snapshot_refresh(generation);
                     return Ok(pools);
                 }
-                None => {}
+                _ => {}
             }
             if let Ok(refresh_guard) = self
                 .authoritative_pool_snapshot_refresh_lock
@@ -6427,18 +6468,23 @@ impl ExternalPoolManager {
                     Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
                     Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
                         self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
-                        return Ok(pools);
+                        if allow_stale {
+                            return Ok(pools);
+                        }
                     }
-                    None => {}
+                    None => {
+                        self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard)
+                    }
                 }
-                self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
             }
 
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
             match self.cached_authoritative_pool_snapshot(generation) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
-                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => return Ok(pools),
-                None => {}
+                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) if allow_stale => {
+                    return Ok(pools);
+                }
+                _ => {}
             }
             if tokio::time::timeout_at(deadline, changed.as_mut())
                 .await
@@ -6743,6 +6789,51 @@ impl ExternalPoolManager {
         let model_candidates = normalize_external_pool_support_candidates(model);
         self.has_eligible_pool_matching(config, Some(body_mode), Some(&model_candidates), None)
             .await
+    }
+
+    /// A stale snapshot can supply dispatch candidates, but cannot prove their absence.
+    pub(crate) async fn confirm_external_retry_stop(
+        &self,
+        model: &str,
+        endpoint: &str,
+    ) -> Option<envelope::GatewayRetryStop> {
+        self.load_authoritative_snapshot_with_staleness(false)
+            .await
+            .ok()?;
+        let candidates = normalize_external_pool_support_candidates([model]);
+        self.cached_external_retry_stop(&candidates, endpoint)
+    }
+
+    fn cached_external_retry_stop(
+        &self,
+        candidates: &[String],
+        endpoint: &str,
+    ) -> Option<envelope::GatewayRetryStop> {
+        let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
+        let (pools, fresh_until) = {
+            let snapshot = self.authoritative_pool_snapshot.lock();
+            let cached = snapshot.as_ref().filter(|cached| {
+                cached.generation == generation
+                    && cached.load_succeeded
+                    && cached.fresh_until > Instant::now()
+            })?;
+            (cached.result.as_ref().ok()?.clone(), cached.fresh_until)
+        };
+        let mut scope = envelope::GatewayRetryStop::Source;
+        // Auto-disabled accounts can recover. Only manual disablement and static
+        // model / route rules prove there is no candidate for this request.
+        for pool in pools.iter().filter(|pool| pool.enabled) {
+            if !external_pool_matches_supported_models_normalized(pool, Some(candidates)) {
+                continue;
+            }
+            if external_pool_route_allowed(pool, Some(endpoint)) {
+                return None;
+            }
+            scope = envelope::GatewayRetryStop::Route;
+        }
+        (self.static_pool_snapshot_generation.load(Ordering::Acquire) == generation
+            && fresh_until > Instant::now())
+        .then_some(scope)
     }
 
     pub fn has_cached_eligible_pool_for_route_and_model(
@@ -7161,6 +7252,7 @@ impl ExternalPoolManager {
                 ExternalPoolForwardOutcome::FinalError(error)
             }
             Err(_) => ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "bad_gateway".to_string(),
@@ -7202,6 +7294,7 @@ impl ExternalPoolManager {
                 ),
             );
             return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "service_unavailable".to_string(),
@@ -7229,6 +7322,7 @@ impl ExternalPoolManager {
                 ),
             );
             return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
                 retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "service_unavailable".to_string(),
@@ -7489,6 +7583,7 @@ impl ExternalPoolManager {
                         ),
                     );
                     return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                        gateway_retry_stop: None,
                         retry_after_secs: None,
                         status: StatusCode::SERVICE_UNAVAILABLE,
                         response_error_type: "service_unavailable".to_string(),
@@ -8041,19 +8136,21 @@ impl ExternalPoolManager {
             None,
             attempts.clone(),
             "external_pool_unavailable",
-            "No available external fallback pools",
+            NO_AVAILABLE_EXTERNAL_POOL_MESSAGE,
             synthetic_external_error_diagnostics(
                 &route,
                 StatusCode::SERVICE_UNAVAILABLE,
                 "external_dispatch",
             ),
         );
+        let gateway_retry_stop = self.empty_pool_retry_stop(&config, &route, &attempts, &excluded);
         ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+            gateway_retry_stop,
             retry_after_secs: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             response_error_type: "service_unavailable".to_string(),
             route_error_type: "external_pool_unavailable".to_string(),
-            message: "No available external fallback pools".to_string(),
+            message: NO_AVAILABLE_EXTERNAL_POOL_MESSAGE.to_string(),
             error_id: route.error_id.clone(),
             retryable: false,
             attempts,
@@ -8063,6 +8160,56 @@ impl ExternalPoolManager {
         }.await;
         cancellation_guard.disarm();
         outcome
+    }
+
+    fn empty_pool_retry_stop(
+        &self,
+        config: &ExternalPoolsConfig,
+        route: &ExternalRouteRequest,
+        attempts: &[ExternalPoolAttempt],
+        excluded: &HashSet<u64>,
+    ) -> Option<envelope::GatewayRetryStop> {
+        if !route.local_attempts.is_empty()
+            || !attempts.is_empty()
+            || !excluded.is_empty()
+            || route.inference_attempt_budget.snapshot().consumed != 0
+            || route.inference_attempt_budget.auxiliary_snapshot().consumed != 0
+        {
+            return None;
+        }
+        let scope = match route.route_subtype {
+            // Only unrestricted direct mode rules out local service on other paths.
+            UsageRouteSubtype::ExternalDirectPolicy
+                if config.external_direct_policy_enabled
+                    && config.external_pool_route_mode == ExternalPoolRouteMode::AllowAll =>
+            {
+                envelope::GatewayRetryStop::Source
+            }
+            UsageRouteSubtype::ExternalDirectPolicy | UsageRouteSubtype::ExternalRoutePolicy => {
+                envelope::GatewayRetryStop::Route
+            }
+            UsageRouteSubtype::ExternalFallbackPreflight
+                if matches!(
+                    route.fallback_reason.as_deref(),
+                    Some(
+                        "local_no_credentials"
+                            | "local_all_disabled"
+                            | "local_no_model_compatible"
+                            | "unsupported_model"
+                    )
+                ) =>
+            {
+                envelope::GatewayRetryStop::Route
+            }
+            _ => return None,
+        };
+        let candidates = normalize_external_pool_support_candidates(
+            route.model_candidates_for_support().into_iter().flatten(),
+        );
+        match self.cached_external_retry_stop(&candidates, &route.endpoint)? {
+            envelope::GatewayRetryStop::Source => Some(scope),
+            envelope::GatewayRetryStop::Route => Some(envelope::GatewayRetryStop::Route),
+        }
     }
 
     fn external_attempt_rejection_outcome(
@@ -9662,6 +9809,10 @@ impl ExternalPoolManager {
             || config.external_pool_capacity_mode != ExternalPoolCapacityMode::Wait
         {
             let (error_type, message) = external_capacity_error(reason);
+            let route_cooldown = context.all_in_model_cooldown
+                && attempts.is_empty()
+                && route.inference_attempt_budget.snapshot().consumed == 0
+                && route.inference_attempt_budget.auxiliary_snapshot().consumed == 0;
             self.record_external_failure(
                 route,
                 None,
@@ -9676,12 +9827,17 @@ impl ExternalPoolManager {
                     Some(&context),
                 ),
             );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
+            let mut error = external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 error_type,
                 message,
                 &route.error_id,
-            ));
+            );
+            if route_cooldown {
+                error.gateway_retry_stop = Some(envelope::GatewayRetryStop::Route);
+                error.retry_after_secs = context.cooldown_remaining_secs;
+            }
+            return ExternalCapacityDecision::FinalError(error);
         }
 
         let started = *wait_started_at.get_or_insert_with(Instant::now);
@@ -15092,6 +15248,9 @@ fn external_final_error_from_error(
     error_id: &str,
 ) -> ExternalPoolFinalError {
     ExternalPoolFinalError {
+        gateway_retry_stop: (err.status == Some(StatusCode::SERVICE_UNAVAILABLE)
+            && err.protocol_error == Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON))
+        .then_some(envelope::GatewayRetryStop::Route),
         retry_after_secs: err.cooldown.as_ref().and_then(|(duration, reason)| {
             (*reason == "rate_limit" || err.status == Some(StatusCode::TOO_MANY_REQUESTS))
                 .then_some(
@@ -15120,6 +15279,7 @@ fn external_public_error_from_parts(
     error_id: &str,
 ) -> UsagePublicError {
     let final_error = ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status,
         response_error_type: "api_error".to_string(),
@@ -15173,6 +15333,7 @@ fn external_capacity_final_error(
 ) -> ExternalPoolFinalError {
     let retryable = code != "external_pool_deadline_exceeded";
     ExternalPoolFinalError {
+        gateway_retry_stop: None,
         retry_after_secs: None,
         status,
         response_error_type: code.to_string(),
@@ -15567,6 +15728,37 @@ fn should_mark_external_pool_hard_cooldown(reason: &str) -> bool {
 }
 
 fn classify_external_error(
+    status: StatusCode,
+    body: Bytes,
+    headers: HeaderMap,
+    config: &ExternalPoolsConfig,
+) -> ExternalPoolError {
+    // The marker is a gateway-level terminal signal emitted for a 503 account
+    // exhaustion response. Do not let unrelated 401/403/429/502 headers alter
+    // account failover inside K1, and reject ambiguous duplicate values.
+    let retry_was_explicitly_disabled = if status == StatusCode::SERVICE_UNAVAILABLE {
+        let mut values = headers.get_all("x-should-retry").iter();
+        match (values.next(), values.next()) {
+            (Some(value), None) => value
+                .to_str()
+                .ok()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("false")),
+            _ => false,
+        }
+    } else {
+        false
+    };
+    let mut error = classify_external_error_without_retry_override(status, body, headers, config);
+    if retry_was_explicitly_disabled {
+        error.retryable = false;
+        if error.protocol_error.is_none() {
+            error.protocol_error = Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON);
+        }
+    }
+    error
+}
+
+fn classify_external_error_without_retry_override(
     status: StatusCode,
     body: Bytes,
     headers: HeaderMap,

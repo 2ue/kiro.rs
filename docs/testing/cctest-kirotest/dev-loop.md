@@ -63,6 +63,10 @@ curl -fsS http://127.0.0.1:59138/healthz
 ```
 
 公网 Caddy 链路仍使用 `https://kirotest.okmcode.com`，Caddy 配置不需要随源码热更新而 reload。
+
+出口与反向转发的完整用法（含脚本、落地端口、排查清单）见
+[relay-and-egress.md](relay-and-egress.md)；只在本机跑测试、不需要公网入口时见
+[local-testing.md](../local-testing.md)。
 ## Windows 本机实例 + 159 Caddy 反代（2026-12-15）
 
 没有 Linux 开发机时，可以在 Windows 本机用 debug 二进制起实例，由 `159`（`152.53.243.159`）的 Caddy 做公网入口，再用 cctest 打分。完整链路：

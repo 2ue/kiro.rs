@@ -10800,6 +10800,7 @@ mod tests {
             return;
         };
         let store = RedisStore::connect(&config).await.unwrap();
+        store.set_scheduler_test_fence_reply_delay(100);
         let model = "claude-opus-4.8";
         let duration = StdDuration::from_secs(1);
         for (id, skew_ms) in [(1, -120_000_i64), (2, 120_000)] {
@@ -10848,6 +10849,7 @@ mod tests {
                 assert_eq!(state.reason.as_deref(), Some("legacy"));
                 assert!((29_000..=40_000).contains(&(state.until_ms - redis_now)));
             }
+            let started = std::time::Instant::now();
             let outcome = store
                 .acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
                     id,
@@ -10862,13 +10864,20 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert!(matches!(
-                outcome,
-                DispatchLeaseOutcome::CoolingDown {
-                    global_remaining_ms: 20_000..=30_000,
-                    model_remaining_ms: 20_000..=30_000,
-                }
-            ));
+            // The fence adds the round trip, rounded up to the next millisecond, to Redis PTTL.
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let expected_ms = 20_000..=30_000 + elapsed_ms + 1;
+            assert!(
+                matches!(
+                    outcome,
+                    DispatchLeaseOutcome::CoolingDown {
+                        global_remaining_ms,
+                        model_remaining_ms,
+                    } if expected_ms.contains(&global_remaining_ms)
+                        && expected_ms.contains(&model_remaining_ms)
+                ),
+                "{outcome:?} skew_ms={skew_ms} elapsed_ms={elapsed_ms}"
+            );
             assert_eq!(
                 store
                     .get_json::<serde_json::Value>(&global_key)

@@ -1270,6 +1270,15 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     let local_state = provider.local_pool_route_state_cached_for_route(Some(model), Some(endpoint));
     let (status, error_type, message, reason, retry_after_secs) =
         local_pool_fast_fail_response_parts(local_state.kind, local_state.retry_after_secs)?;
+    let no_local_candidate_for_any_route = matches!(
+        local_state.kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    ) && matches!(
+        provider
+            .local_pool_route_state_cached_for_route(None, None)
+            .kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    );
 
     if let (Some(attribution), Some(retry_after_secs)) = (attribution, retry_after_secs) {
         attribution.apply_local_temporary_backoff(retry_after_secs);
@@ -1288,16 +1297,15 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         retry_after_secs = ?retry_after_secs,
         "local credential pool is unavailable and no external pool takeover is available; rejecting before full body processing"
     );
-    let response = match retry_after_secs {
-        Some(retry_after_secs) => envelope::error_response_with_id_and_headers(
-            status,
-            error_type,
-            message,
-            &request_id,
-            [("retry-after", retry_after_secs.to_string())],
-        ),
-        None => envelope::error_response_with_id(status, error_type, message, &request_id),
-    };
+    let response = local_pool_fast_fail_response(
+        local_state.kind,
+        status,
+        error_type,
+        message,
+        &request_id,
+        retry_after_secs,
+        no_local_candidate_for_any_route,
+    );
     record_pre_usage_rejection_with_metadata_and_context(
         attribution,
         reason,
@@ -1307,6 +1315,40 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         request_rejection_usage_context_from_probe(raw_probe),
     );
     Some(response)
+}
+
+fn local_pool_fast_fail_response(
+    kind: LocalPoolRouteStateKind,
+    status: StatusCode,
+    error_type: &'static str,
+    message: String,
+    request_id: &str,
+    retry_after_secs: Option<u64>,
+    no_local_candidate_for_any_route: bool,
+) -> Response {
+    if let Some(retry_after_secs) = retry_after_secs {
+        return envelope::error_response_with_id_and_headers(
+            status,
+            error_type,
+            message,
+            request_id,
+            [("retry-after", retry_after_secs.to_string())],
+        );
+    }
+    if matches!(
+        kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    ) && no_local_candidate_for_any_route
+    {
+        return envelope::error_response_with_id_and_headers(
+            status,
+            error_type,
+            message,
+            request_id,
+            [(envelope::SHOULD_RETRY_HEADER, "false".to_string())],
+        );
+    }
+    envelope::error_response_with_id(status, error_type, message, request_id)
 }
 
 fn local_pool_fast_fail_response_parts(
@@ -3352,6 +3394,32 @@ mod tests {
                     "round {round}"
                 );
                 assert_eq!(retry_after, None, "round {round}");
+                let response = local_pool_fast_fail_response(
+                    kind,
+                    status,
+                    error_type,
+                    message,
+                    "req_local_pool_fast_fail",
+                    retry_after,
+                    matches!(
+                        kind,
+                        LocalPoolRouteStateKind::NoCredentials
+                            | LocalPoolRouteStateKind::AllDisabled
+                    ),
+                );
+                assert_eq!(
+                    response
+                        .headers()
+                        .get(envelope::SHOULD_RETRY_HEADER)
+                        .and_then(|value| value.to_str().ok())
+                        == Some("false"),
+                    matches!(
+                        kind,
+                        LocalPoolRouteStateKind::NoCredentials
+                            | LocalPoolRouteStateKind::AllDisabled
+                    ),
+                    "round {round}: {kind:?} terminal retry header"
+                );
             }
 
             // A degraded Redis scheduler is served from local state by the dispatch path, so the

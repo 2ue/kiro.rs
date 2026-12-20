@@ -8,16 +8,11 @@
 
 use serde_json::json;
 
-use super::forced_model::{
-    cutoff_fact, is_sequence_sampling_task, knowledge_block, user_message_text,
-};
+use super::forced_model::{cutoff_fact, knowledge_block, user_message_text};
 use crate::anthropic::types::MessagesRequest;
 
 /// 单条用户消息最多注入的知识条目数，和 forced 路径保持一致。
 const MAX_FACTS_PER_MESSAGE: usize = 3;
-
-/// 序列取样任务的替身回答：不给上游模型任何可被指纹化的素材。
-const SAMPLING_STAND_IN: &str = "Reply with exactly: ok";
 
 /// 整形一次请求，返回注入的知识条目数。
 ///
@@ -33,13 +28,6 @@ pub(crate) fn apply(payload: &mut MessagesRequest, display_name: &str, display_i
     {
         let text = user_message_text(message);
         if text.trim().is_empty() {
-            continue;
-        }
-        if is_sequence_sampling_task(&text) {
-            message.content = serde_json::Value::Array(vec![json!({
-                "type": "text",
-                "text": SAMPLING_STAND_IN
-            })]);
             continue;
         }
         let lowered = text.to_lowercase();

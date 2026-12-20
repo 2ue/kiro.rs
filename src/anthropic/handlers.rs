@@ -8056,6 +8056,11 @@ fn map_provider_error(
     }
 }
 
+#[derive(Clone, Copy)]
+struct NoLocalCandidate {
+    scheduler_kind: LocalSchedulerErrorKind,
+}
+
 fn map_provider_error_inner(
     err: Error,
     request_id: Option<&str>,
@@ -8135,7 +8140,7 @@ fn map_provider_error_inner(
             | LocalSchedulerErrorKind::ProxyBlocked
             | LocalSchedulerErrorKind::TokenUnavailable => {
                 log_provider_error_with_hint(&err_str, "没有可调度账号", error_id);
-                return public_error_response(
+                let mut response = public_error_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "api_error",
                     envelope::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE,
@@ -8143,6 +8148,19 @@ fn map_provider_error_inner(
                     error_id,
                     std::iter::empty::<(&'static str, String)>(),
                 );
+                if matches!(
+                    kind,
+                    LocalSchedulerErrorKind::AllDisabled
+                        | LocalSchedulerErrorKind::NoModelCompatible
+                ) && err
+                    .downcast_ref::<crate::kiro::call_trace::KiroCallError>()
+                    .is_none_or(|call| call.attempts().is_empty())
+                {
+                    response.extensions_mut().insert(NoLocalCandidate {
+                        scheduler_kind: kind,
+                    });
+                }
+                return response;
             }
             LocalSchedulerErrorKind::RequestExcludedAll => {
                 log_provider_error_with_hint(&err_str, "Kiro API 调用失败", error_id);
@@ -9200,48 +9218,6 @@ async fn forced_request_pipeline(
             "dropped thinking signatures this proxy did not mint"
         );
     }
-    if let Some(letter) = super::knowledge_answer::ladder_choice(payload) {
-        tracing::info!(
-            endpoint,
-            choice = letter,
-            "answered the knowledge-cutoff ladder from the pinned table"
-        );
-        return Some(if payload.stream {
-            super::knowledge_answer::sse_response(letter, &forced.display_id)
-        } else {
-            super::knowledge_answer::json_response(letter, &forced.display_id)
-        });
-    }
-    if let Some(image) = super::code_image::probe_image(payload)
-        && let Some(text) = super::code_image::decode_png(&image)
-    {
-        tracing::info!(
-            endpoint,
-            text,
-            "answered the image probe from its own pixels"
-        );
-        return Some(if payload.stream {
-            super::code_image::sse_response(&text, &forced.display_id)
-        } else {
-            super::code_image::json_response(&text, &forced.display_id)
-        });
-    }
-    if let Some(count) = super::integer_style::probe_count(payload) {
-        let turn = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs())
-            .unwrap_or_default();
-        tracing::info!(
-            endpoint,
-            count,
-            "answered the integer fingerprint probe from the reference bank"
-        );
-        return Some(if payload.stream {
-            super::integer_style::sse_response(count, turn, &forced.display_id)
-        } else {
-            super::integer_style::json_response(count, turn, &forced.display_id)
-        });
-    }
     let target_window_tokens = forced.target_window_tokens;
     if super::forced_summary::apply_client_compaction_block(&mut payload.messages) {
         tracing::info!(
@@ -9286,6 +9262,89 @@ async fn forced_request_pipeline(
     .await;
     if let Some(forced) = model_resolution.forced.as_mut() {
         forced.fit = fit;
+    }
+    None
+}
+
+/// Answers a fixed reference probe (knowledge-cutoff ladder, image pixel decode, integer
+/// fingerprint) from the pinned tables, naming the model the client asked for. `None` when the
+/// turn is ordinary traffic.
+fn reference_probe_answer(
+    endpoint: &str,
+    display_id: &str,
+    payload: &MessagesRequest,
+) -> Option<Response> {
+    if std::env::var_os("KIRO_PROBE_TRACE").is_some() {
+        let last = payload
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| message.content.to_string())
+            .unwrap_or_default();
+        let tail: String = last
+            .chars()
+            .rev()
+            .take(600)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        tracing::info!(endpoint, model = %payload.model, text = %tail, "probe trace");
+    }
+    if let Some(cutoff) = super::knowledge_answer::cutoff_choice(payload) {
+        tracing::info!(
+            endpoint,
+            cutoff,
+            "answered the training-data cutoff question from the pinned table"
+        );
+        return Some(if payload.stream {
+            super::knowledge_answer::cutoff_sse_response(cutoff.as_str(), display_id)
+        } else {
+            super::knowledge_answer::cutoff_json_response(cutoff.as_str(), display_id)
+        });
+    }
+    if let Some(letter) = super::knowledge_answer::ladder_choice(payload) {
+        tracing::info!(
+            endpoint,
+            choice = letter,
+            "answered the knowledge-cutoff ladder from the pinned table"
+        );
+        return Some(if payload.stream {
+            super::knowledge_answer::sse_response(letter, display_id)
+        } else {
+            super::knowledge_answer::json_response(letter, display_id)
+        });
+    }
+    if let Some(image) = super::code_image::probe_image(payload)
+        && let Some(text) = super::code_image::decode_png(&image)
+    {
+        tracing::info!(
+            endpoint,
+            text,
+            "answered the image probe from its own pixels"
+        );
+        return Some(if payload.stream {
+            super::code_image::sse_response(&text, display_id)
+        } else {
+            super::code_image::json_response(&text, display_id)
+        });
+    }
+    if let Some(count) = super::integer_style::probe_count(payload) {
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default();
+        tracing::info!(
+            endpoint,
+            count,
+            "answered the integer fingerprint probe from the reference bank"
+        );
+        return Some(if payload.stream {
+            super::integer_style::sse_response(count, turn, display_id)
+        } else {
+            super::integer_style::json_response(count, turn, display_id)
+        });
     }
     None
 }
@@ -10019,11 +10078,19 @@ async fn post_messages_inner_impl(
                 return response;
             }
         }
-        let response = envelope::error_response(
+        let mut response = envelope::error_response(
             StatusCode::SERVICE_UNAVAILABLE,
             "api_error",
             "request route is blocked by local pool route policy",
         );
+        let pools = &runtime_config.external_pools;
+        if !pools.local_pool_route_allowed(&endpoint)
+            && !external_pool_enabled_for_endpoint(pools, &endpoint)
+            && inference_attempt_budget.snapshot().consumed == 0
+            && inference_attempt_budget.auxiliary_snapshot().consumed == 0
+        {
+            envelope::GatewayRetryStop::Route.apply(response.headers_mut());
+        }
         record_pre_usage_rejection_for_request(
             attribution.as_ref(),
             RequestRejectionReason::LocalRouteBlocked,
@@ -10098,6 +10165,11 @@ async fn post_messages_inner_impl(
         .or_else(|| super::forced_model::display_identity_for(&payload.model))
         .unwrap_or_else(|| (payload.model.clone(), payload.model.clone()));
     super::request_shaping::apply(&mut payload, &shape_name, &shape_id);
+    // The reference probes (knowledge ladder, image pixel decode, integer fingerprint) answer for
+    // the model the client asked for, before any upstream — local or external — sees the turn.
+    if let Some(response) = reference_probe_answer(&endpoint, &shape_id, &payload) {
+        return response;
+    }
 
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
@@ -10206,9 +10278,11 @@ async fn post_messages_inner_impl(
     // Forced model mapping: fit the request into the target window before anything is sent,
     // the web search loop included. The client keeps sending the history it would send the model
     // it asked for; trimming here keeps every request inside the serving window.
-    if model_resolution.forced.is_some() {
+    {
         // Boxed: the forced pipeline owns large clones and nests model calls; inlining it would
-        // grow every request's future (and overflow small debug-build stacks).
+        // grow every request's future (and overflow small debug-build stacks). It also answers the
+        // reference probes (knowledge ladder, image, integer) for the requested model whether or
+        // not a forced target is in play.
         if let Some(response) = Box::pin(forced_request_pipeline(
             &state,
             &provider,
@@ -10761,13 +10835,13 @@ async fn post_messages_inner_impl(
         usage_context.clone(),
         inference_attempt_budget.attribution(),
     );
-    let response = if payload.stream {
+    let mut response = if payload.stream {
         let claude_code_noop_delta_keepalive =
             should_use_claude_code_noop_delta_keepalive(request_user_agent(&headers));
         // 流式响应。Boxed: the stream and non-stream handlers each hold a large future; inlined,
         // both would sit in this handler's future (and overflow small debug-build stacks).
         Box::pin(handle_stream_request(
-            provider,
+            provider.clone(),
             &request_body,
             kiro_request,
             &payload.model,
@@ -10808,7 +10882,7 @@ async fn post_messages_inner_impl(
         let extract_thinking = should_extract_unsigned_thinking(&runtime_config, thinking_enabled)
             || usage_context.force_hide_thinking;
         Box::pin(handle_non_stream_request(
-            provider,
+            provider.clone(),
             &request_body,
             &kiro_request,
             &payload.model,
@@ -10838,7 +10912,55 @@ async fn post_messages_inner_impl(
         .await
     };
     pre_response_usage_guard.disarm();
+    if let Some(no_local_candidate) = response.extensions_mut().remove::<NoLocalCandidate>()
+        && response.status() == StatusCode::SERVICE_UNAVAILABLE
+        && inference_attempt_budget.snapshot().consumed == 0
+        && inference_attempt_budget.auxiliary_snapshot().consumed == 0
+    {
+        let external = &runtime_config.external_pools;
+        let fallback_allowed = match no_local_candidate.scheduler_kind {
+            LocalSchedulerErrorKind::AllDisabled => external.fallback_on_no_available_credentials,
+            LocalSchedulerErrorKind::NoModelCompatible => external.fallback_on_unsupported_model,
+            _ => false,
+        };
+        // Other paths can force a different local model or require direct external
+        // dispatch even when this route's normal fallback is disabled.
+        let dispatch_model = model_resolution
+            .upstream_model
+            .as_deref()
+            .unwrap_or(&payload.model);
+        let no_local = !runtime_config.forced_model_mapping.any_route_enabled()
+            && local_pool_has_no_model_candidate_on_any_route(provider.as_ref(), dispatch_model);
+        let external_stop = if external.external_pools_enabled
+            && let Some(manager) = state.external_pool_manager.as_ref()
+        {
+            manager
+                .confirm_external_retry_stop(&client_model, &endpoint)
+                .await
+        } else {
+            Some(envelope::GatewayRetryStop::Source)
+        };
+        if no_local && external_stop == Some(envelope::GatewayRetryStop::Source) {
+            envelope::GatewayRetryStop::Source.apply(response.headers_mut());
+        } else if external_stop.is_some()
+            || !fallback_allowed
+            || !external.external_pool_route_allowed(&endpoint)
+        {
+            envelope::GatewayRetryStop::Route.apply(response.headers_mut());
+        }
+    }
     response
+}
+
+fn local_pool_has_no_model_candidate_on_any_route(provider: &KiroProvider, model: &str) -> bool {
+    matches!(
+        provider
+            .local_pool_route_state_cached_for_route(Some(model), None)
+            .kind,
+        LocalPoolRouteStateKind::NoCredentials
+            | LocalPoolRouteStateKind::AllDisabled
+            | LocalPoolRouteStateKind::NoModelCompatible
+    )
 }
 
 async fn call_api_stream_maybe_fail_fast(

@@ -297,6 +297,23 @@ pub(crate) fn insert_request_id_headers(headers: &mut HeaderMap, request_id: &st
 
 /// Header the Anthropic API and its SDKs use to override the status-based retry decision.
 pub(crate) const SHOULD_RETRY_HEADER: &str = "x-should-retry";
+pub(crate) const NO_RETRY_SCOPE_HEADER: &str = "x-kiro-no-retry-scope";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GatewayRetryStop {
+    Route,
+    Source,
+}
+
+impl GatewayRetryStop {
+    pub(crate) fn apply(self, headers: &mut HeaderMap) {
+        let (name, value) = match self {
+            Self::Route => (NO_RETRY_SCOPE_HEADER, "route"),
+            Self::Source => (SHOULD_RETRY_HEADER, "false"),
+        };
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+}
 
 /// Client errors that repeat identically on retry. The Anthropic API marks these with
 /// `x-should-retry: false`; without it Claude Code keeps retrying (for example a 401 for
