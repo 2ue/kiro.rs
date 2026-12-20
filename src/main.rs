@@ -36,7 +36,8 @@ use common::auth::RequestApiKeyStore;
 use external_pool::ExternalPoolManager;
 use futures::StreamExt;
 use kiro::endpoint::{
-    AmazonqEndpoint, CliEndpoint, CodewhispererEndpoint, IdeEndpoint, KiroEndpoint, RuntimeEndpoint,
+    AmazonqEndpoint, CliEndpoint, CodewhispererEndpoint, IdeEndpoint, KiroEndpoint,
+    ResponsesEndpoint, RuntimeEndpoint,
 };
 use kiro::provider::KiroProvider;
 use kiro::token_manager::MultiTokenManager;
@@ -458,6 +459,8 @@ async fn async_main() {
         endpoints.insert(amazonq.name().to_string(), Arc::new(amazonq));
         let runtime = RuntimeEndpoint::new();
         endpoints.insert(runtime.name().to_string(), Arc::new(runtime));
+        let responses = ResponsesEndpoint::new();
+        endpoints.insert(responses.name().to_string(), Arc::new(responses));
     }
 
     // 校验默认端点存在
