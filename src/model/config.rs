@@ -7374,8 +7374,10 @@ mod tests {
 
     #[test]
     fn migration_v3_rewrites_no_cache_routes_to_passthrough() {
-        let mut config = Config::default();
-        config.runtime_config_migration_version = 2;
+        let mut config = Config {
+            runtime_config_migration_version: 2,
+            ..Config::default()
+        };
         let mut legacy = crate::model::routes::RouteConfig::new("/legacy");
         legacy.cache_policy.cache_type = Some(PromptCacheStrategyType::NoCache);
         config.routes.routes.push(legacy);

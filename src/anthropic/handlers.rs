@@ -1247,10 +1247,12 @@ async fn post_messages_inner(
 
     // A no-cache route must not let the upstream cache either: drop every cache_control marker
     // so the upstream sees a plain request and reports no cache usage.
-    if cache_route.policy.cache_type == PromptCacheStrategyType::NoCache {
-        if let Some(payload) = route.payload.as_mut() {
-            strip_cache_control_from_payload(payload);
-        }
+    if let Some(payload) = route
+        .payload
+        .as_mut()
+        .filter(|_| cache_route.policy.cache_type == PromptCacheStrategyType::NoCache)
+    {
+        strip_cache_control_from_payload(payload);
     }
     manager
         .forward_with_failover(runtime.accounts.clone(), route)
