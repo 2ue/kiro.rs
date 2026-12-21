@@ -17,6 +17,27 @@ enum CacheControlScope {
     Marker,
 }
 
+/// 剥掉请求体里所有 `cache_control` 标记，返回是否有改动。
+pub(crate) fn strip_cache_control_markers(value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut removed = map.remove("cache_control").is_some();
+            for nested in map.values_mut() {
+                removed |= strip_cache_control_markers(nested);
+            }
+            removed
+        }
+        serde_json::Value::Array(items) => {
+            let mut removed = false;
+            for item in items {
+                removed |= strip_cache_control_markers(item);
+            }
+            removed
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn rewrite_upstream_cache_ttl_5m(
     raw: &Bytes,
 ) -> Result<Bytes, RawMessagesBodyProbeError> {
