@@ -267,17 +267,18 @@ fn build_template(
     // Same rule as local requests: with the route's strict check on, a request the Anthropic API
     // could not return cache usage for (no cache breakpoint, or a prefix below the model minimum)
     // keeps the upstream usage; with it off, only a request shorter than the minimum does.
-    if route.prompt_cache_strategy_type != PromptCacheStrategyType::NoCache
-        && !crate::anthropic::prompt_cache::request_qualifies_for_prompt_cache(
-            payload,
-            !reported_usage.strict_cache_eligibility(stream)
-                || route
-                    .effective_raw_probe
-                    .as_deref()
-                    .is_some_and(|probe| probe.top_level_cache_control),
-            &model,
-        )
-    {
+    if !matches!(
+        route.prompt_cache_strategy_type,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+    ) && !crate::anthropic::prompt_cache::request_qualifies_for_prompt_cache(
+        payload,
+        !reported_usage.strict_cache_eligibility(stream)
+            || route
+                .effective_raw_probe
+                .as_deref()
+                .is_some_and(|probe| probe.top_level_cache_control),
+        &model,
+    ) {
         return None;
     }
     let prompt_cache_supported = route
@@ -298,8 +299,10 @@ fn build_template(
             payload.tools.as_deref(),
         ) as i32
     };
-    let cache_state_enabled = route.prompt_cache_strategy_type != PromptCacheStrategyType::NoCache
-        && prompt_cache_supported;
+    let cache_state_enabled = !matches!(
+        route.prompt_cache_strategy_type,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+    ) && prompt_cache_supported;
     let stable_conversation_id = route
         .stable_conversation_id()
         .or_else(|| crate::anthropic::converter::extract_stable_conversation_id(payload));
@@ -382,10 +385,12 @@ fn build_template(
             _ => (None, None, None, None),
         };
     let reported_policy = match route.prompt_cache_strategy_type {
-        PromptCacheStrategyType::NoCache => ReportedCacheUsagePolicy::from_path_policy(
-            crate::model::config::ReportedUsagePathPolicy::disabled(),
-            fastrand::u64(..),
-        ),
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+            ReportedCacheUsagePolicy::from_path_policy(
+                crate::model::config::ReportedUsagePathPolicy::disabled(),
+                fastrand::u64(..),
+            )
+        }
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache
             if prompt_cache_supported
                 && route.prompt_cache_simulation_mode == PromptCacheSimulationMode::HighCache =>

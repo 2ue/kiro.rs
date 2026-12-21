@@ -77,6 +77,7 @@ import {
   cachePolicyForStrategyTemplate,
   canonicalCachePolicyPath,
   deletePrefixAliases,
+  isNoCacheLikeStrategy,
   normalizeDefinedCacheRoute,
   normalizeDefinedCacheRoutes,
   normalizeCachePolicyPath,
@@ -274,7 +275,7 @@ function isBuiltInPrefix(prefix: string): boolean {
 }
 
 function builtinDefaultType(prefix: string): CacheStrategyType {
-  return prefix === '/na' ? 'no_cache' : 'current_high_cache'
+  return prefix === '/na' ? 'passthrough' : 'current_high_cache'
 }
 
 function defaultPathPolicy(prefix: string, cachePolicy: CachePolicyConfig, reportedUsage: RuntimeConfig['reportedUsage'], definedRoutes: string[]): CacheRoutePolicyPatch {
@@ -282,7 +283,7 @@ function defaultPathPolicy(prefix: string, cachePolicy: CachePolicyConfig, repor
   const legacyReportedUsage = reportedUsageForPrefix(reportedUsage.pathOverrides, prefix)
   if (existing) {
     if (
-      existing.cacheType === 'no_cache' ||
+      isNoCacheLikeStrategy(existing.cacheType) ||
       existing.cacheType === 'kiro_rs_tool' ||
       existing.cacheType === 'kiro_rs_tool_plus' ||
       existing.cacheType === 'stable_segment_cache' ||
@@ -296,7 +297,7 @@ function defaultPathPolicy(prefix: string, cachePolicy: CachePolicyConfig, repor
   if (isBuiltInPrefix(prefix)) return { cacheType: builtinDefaultType(prefix) }
   const normalizedRoute = normalizeDefinedCacheRoute(prefix)
   if (normalizedRoute && definedRoutes.includes(normalizedRoute)) return { cacheType: 'current_high_cache' }
-  return { cacheType: 'no_cache' }
+  return { cacheType: 'passthrough' }
 }
 
 function formatRatio(value?: number): string {
@@ -353,7 +354,7 @@ function templateHighlights(type: TemplateKey, policy: CacheRoutePolicyPatch): s
 }
 
 function pathSummary(policy: CacheRoutePolicyPatch): string[] {
-  if (!policy.cacheType || policy.cacheType === 'no_cache') return ['请求不进入缓存计算']
+  if (!policy.cacheType || isNoCacheLikeStrategy(policy.cacheType)) return ['请求不进入缓存计算']
   if (policy.cacheType === 'bounded_high_cache') {
     return [
       `输入上限 ${formatTokens(policy.reportedUsage?.input?.maxTokens)}`,
@@ -604,7 +605,7 @@ export function CachePoliciesPage() {
   }
 
   const mergedPathPolicy = (prefix: string): CacheRoutePolicyPatch => {
-    if (!workingConfig) return { cacheType: 'no_cache' }
+    if (!workingConfig) return { cacheType: 'passthrough' }
     return defaultPathPolicy(prefix, workingConfig.cachePolicy, workingConfig.reportedUsage, workingConfig.definedCacheRoutes)
   }
 
@@ -626,7 +627,7 @@ export function CachePoliciesPage() {
       mode: 'new',
       originalPrefix: null,
       prefix: '/dfcache/',
-      policy: { cacheType: 'no_cache' },
+      policy: { cacheType: 'passthrough' },
       definedRoutes: [...definedRoutes],
       injection: {},
       features: {},

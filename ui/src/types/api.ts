@@ -2069,7 +2069,7 @@ export interface StableSegmentCachePolicyPatch {
   finalOutputJitterMaxTokens?: number
 }
 
-export type PromptCacheStrategyType = 'no_cache' | 'current_high_cache' | 'kiro_rs_tool' | 'stable_segment_cache' | 'kiro_rs_tool_plus' | 'bounded_high_cache'
+export type PromptCacheStrategyType = 'no_cache' | 'passthrough' | 'current_high_cache' | 'kiro_rs_tool' | 'stable_segment_cache' | 'kiro_rs_tool_plus' | 'bounded_high_cache'
 
 export interface CacheRoutePolicyPatch {
   cacheType?: PromptCacheStrategyType
