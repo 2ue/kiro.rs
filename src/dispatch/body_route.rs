@@ -40,7 +40,7 @@ fn strip_cache_control(body: Bytes) -> Bytes {
     let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) else {
         return body;
     };
-    if !crate::platform::claude::body::strip_cache_control_markers(&mut value) {
+    if !crate::platform::body::strip_cache_control_markers(&mut value) {
         return body;
     }
     serde_json::to_vec(&value).map(Bytes::from).unwrap_or(body)
