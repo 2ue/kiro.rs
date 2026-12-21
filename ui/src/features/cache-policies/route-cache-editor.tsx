@@ -16,7 +16,8 @@ import type {
 import { RotateCcw } from "lucide-react";
 
 export const CACHE_STRATEGIES: Array<[PromptCacheStrategyType, string]> = [
-  ["no_cache", "无缓存"],
+  ["no_cache", "真无缓存"],
+  ["passthrough", "不整形（透传）"],
   ["current_high_cache", "本地模拟缓存"],
   ["prefix_tool", "前缀追踪"],
   ["stable_segment_cache", "稳定片段缓存"],
@@ -26,6 +27,7 @@ export const CACHE_STRATEGIES: Array<[PromptCacheStrategyType, string]> = [
 
 const TEMPLATE_KEY = {
   no_cache: "default",
+  passthrough: "default",
   current_high_cache: "currentHighCache",
   prefix_tool: "prefixTool",
   stable_segment_cache: "stableSegmentCache",
@@ -55,7 +57,7 @@ export function RouteCacheEditor({
     }
   }
   const overridden = Object.keys(value).filter((key) => key !== "cacheType").length;
-  const usesNamespace = type !== "no_cache";
+  const usesNamespace = type !== "no_cache" && type !== "passthrough";
 
   return (
     <div className="space-y-9">
@@ -84,9 +86,11 @@ export function RouteCacheEditor({
             </Button>
           </div>
         )}
-        {type === "no_cache" ? (
+        {type === "no_cache" || type === "passthrough" ? (
           <div className="max-w-2xl border-l-2 border-muted-foreground/40 pl-4 text-sm leading-6 text-muted-foreground">
-            这条路由直接走无缓存逻辑，不进入缓存计算，也不展示缓存参数；usage 原样透传上游。
+            {type === "no_cache"
+              ? "这条路由是真无缓存：请求剥掉全部 cache_control，上游不缓存，缓存用量归零；不展示缓存参数。"
+              : "这条路由不整形：请求原样透传上游，usage 按上游返回原样上报，不进入缓存计算。"}
           </div>
         ) : (
           <div className="space-y-7">

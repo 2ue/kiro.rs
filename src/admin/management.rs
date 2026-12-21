@@ -210,7 +210,8 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
     let cache = cache_value(&route.cache_policy);
     let templates = serde_json::to_value(&config.cache_policy).map_err(internal)?;
     let strategy = match route.cache_policy.policy.cache_type {
-        crate::model::config::PromptCacheStrategyType::NoCache => "default",
+        crate::model::config::PromptCacheStrategyType::NoCache => "noCache",
+        crate::model::config::PromptCacheStrategyType::Passthrough => "default",
         crate::model::config::PromptCacheStrategyType::CurrentHighCache => "currentHighCache",
         crate::model::config::PromptCacheStrategyType::PrefixTool => "prefixTool",
         crate::model::config::PromptCacheStrategyType::StableSegmentCache => "stableSegmentCache",

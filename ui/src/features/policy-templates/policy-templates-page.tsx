@@ -65,6 +65,7 @@ function injectionContentChanged(before: PromptInjectionConfig, after: PromptInj
 
 const TEMPLATE_KEYS: Record<PromptCacheStrategyType, keyof CachePolicyConfig> = {
   no_cache: "default",
+  passthrough: "default",
   current_high_cache: "currentHighCache",
   prefix_tool: "prefixTool",
   stable_segment_cache: "stableSegmentCache",

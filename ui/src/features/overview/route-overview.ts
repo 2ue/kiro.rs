@@ -118,7 +118,8 @@ export type RouteInsights = {
 
 /** 路由的缓存策略是否为“无缓存”；配置里找不到的前缀按未知处理，不算。 */
 export function isNoCacheRoute(row: RouteOverviewRow): boolean {
-  return row.route?.cachePolicy?.cacheType === 'no_cache'
+  const cacheType = row.route?.cachePolicy?.cacheType
+  return cacheType === 'no_cache' || cacheType === 'passthrough'
 }
 
 /** 统计卡用的路由洞察：只看有流量的路由。 */

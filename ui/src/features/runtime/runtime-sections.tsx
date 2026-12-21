@@ -144,6 +144,11 @@ type CacheHitShapingPatch = NonNullable<CacheRoutePolicyPatch['hitShaping']>
 type ColdRequestGuardPatch = NonNullable<CacheRoutePolicyPatch['coldRequestGuard']>
 export type CacheStrategyType = NonNullable<CacheRoutePolicyPatch['cacheType']>
 
+/** 不进入缓存计算的两档：真无缓存与不整形透传。 */
+export function isNoCacheLikeStrategy(cacheType: CacheStrategyType | undefined): boolean {
+  return cacheType === 'no_cache' || cacheType === 'passthrough'
+}
+
 /** 走本地模拟缓存参数（模拟、写入频次、reportedUsage、hitShaping）的策略。 */
 export function isHighCacheStrategy(cacheType: CacheStrategyType): cacheType is 'current_high_cache' | 'bounded_high_cache' {
   return cacheType === 'current_high_cache' || cacheType === 'bounded_high_cache'
@@ -307,8 +312,8 @@ function defaultRouteNamespace(prefix: string): boolean {
 }
 
 export function defaultPathCachePatch(prefix: string, cacheType: CacheStrategyType): CacheRoutePolicyPatch {
-  if (cacheType === 'no_cache') {
-    return { cacheType: 'no_cache' }
+  if (isNoCacheLikeStrategy(cacheType)) {
+    return { cacheType }
   }
   if (cacheType === 'prefix_tool') {
     return {
@@ -358,7 +363,7 @@ function pickDefinedRoutePolicyFields(
 export function sanitizeCacheRoutePolicy(policy: CacheRoutePolicyPatch): CacheRoutePolicyPatch {
   const cacheType = policy.cacheType ?? 'no_cache'
   // 零用量估算与缓存无关，无缓存路由也保留。
-  if (cacheType === 'no_cache') return { cacheType: 'no_cache', ...pickDefinedRoutePolicyFields(policy, ['zeroUsageRepair']) }
+  if (isNoCacheLikeStrategy(cacheType)) return { cacheType, ...pickDefinedRoutePolicyFields(policy, ['zeroUsageRepair']) }
 
   const shared = pickDefinedRoutePolicyFields(policy, SHARED_ROUTE_POLICY_FIELDS)
   if (isHighCacheStrategy(cacheType)) {
@@ -394,7 +399,8 @@ const CACHE_STRATEGY_OPTIONS: Array<{
   title: string
   desc: string
 }> = [
-  { value: 'no_cache', title: '无缓存', desc: '直接使用原始用量，不进入缓存计算。' },
+  { value: 'no_cache', title: '真无缓存', desc: '请求剥掉全部 cache_control，上游不缓存，缓存用量归零。' },
+  { value: 'passthrough', title: '不整形（透传）', desc: '请求原样透传，直接使用原始用量，不进入缓存计算。' },
   { value: 'current_high_cache', title: '本地模拟缓存', desc: '本地模拟命中和创建，适合保持现有展示逻辑。' },
   { value: 'prefix_tool', title: '前缀追踪', desc: '按会话和路径追踪稳定前缀，逐步补建缓存。' },
   { value: 'stable_segment_cache', title: '稳定片段缓存', desc: '从 tools、system 和历史消息提取稳定缓存片段。' },
@@ -1798,7 +1804,7 @@ function NonStreamCacheToggle({
 export function cachePolicyForStrategyTemplate(policy: CacheRoutePolicyPatch, cacheType: CacheStrategyType): CacheRoutePolicyPatch {
   // 只透传已配置的值，不补默认：未配置的模板保持关闭且不新增字段。
   const zeroUsageRepair = policy.zeroUsageRepair ? { zeroUsageRepair: policy.zeroUsageRepair } : {}
-  if (cacheType === 'no_cache') return { cacheType: 'no_cache', ...zeroUsageRepair }
+  if (isNoCacheLikeStrategy(cacheType)) return { cacheType, ...zeroUsageRepair }
   const coldRequestGuard = policy.coldRequestGuard ? { coldRequestGuard: policy.coldRequestGuard } : {}
   const cacheTtl = policy.cacheTtl ? { cacheTtl: policy.cacheTtl } : {}
   if (cacheType === 'prefix_tool') {
@@ -1943,7 +1949,7 @@ export function StrategyTemplateEditor({
           </ParameterGroup>
         </>
       )}
-      {cacheType !== 'no_cache' && (
+      {!isNoCacheLikeStrategy(cacheType) && (
         <CacheTtlPolicyForm
           value={template.cacheTtl}
           onChange={(cacheTtl) => onChange({ ...template, cacheTtl })}
@@ -1964,7 +1970,7 @@ export function pathPolicyWithStrategyDefaults(
 ): CacheRoutePolicyPatch {
   const cacheType = policy.cacheType ?? 'no_cache'
   // 无缓存路由仍要带上已保存的零用量估算，否则编辑卡片显示默认值、改一侧会冲掉另一侧。
-  if (cacheType === 'no_cache') return { cacheType: 'no_cache', ...pickDefinedRoutePolicyFields(policy, ['zeroUsageRepair']) }
+  if (isNoCacheLikeStrategy(cacheType)) return { cacheType, ...pickDefinedRoutePolicyFields(policy, ['zeroUsageRepair']) }
   if (cacheType === 'prefix_tool_plus') {
     const plusTemplate = cachePolicyForStrategyTemplate(cachePolicy.prefixToolPlus ?? {}, 'prefix_tool_plus')
     return {
@@ -2172,7 +2178,7 @@ export function PathStrategyBindingCard({
           title="策略参数"
           desc="根据上面的策略选择显示当前实现真正需要的参数。"
         >
-          {effectiveCacheType === 'no_cache' ? (
+          {isNoCacheLikeStrategy(effectiveCacheType) ? (
             <div className="max-w-2xl border-l-2 border-muted-foreground/40 pl-4 text-sm leading-6 text-muted-foreground">
               这个路径直接走无缓存逻辑，不进入缓存计算，也不展示缓存参数。
             </div>
@@ -2278,7 +2284,7 @@ export function PathStrategyBindingCard({
               </ParameterGroup>
             </div>
           )}
-          {effectiveCacheType !== 'no_cache' && (
+          {!isNoCacheLikeStrategy(effectiveCacheType) && (
             <div className="mt-7">
               <CacheTtlPolicyForm
                 value={effectivePolicy.cacheTtl}

@@ -66,6 +66,7 @@ export type RoutePolicyImport =
 
 const CACHE_TYPES: PromptCacheStrategyType[] = [
   'no_cache',
+  'passthrough',
   'current_high_cache',
   'prefix_tool',
   'stable_segment_cache',

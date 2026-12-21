@@ -171,7 +171,7 @@ impl RoutesConfig {
             }
             let mut route = RouteConfig::new(prefix);
             route.cache_policy.cache_type = Some(if prefix == "/na" {
-                PromptCacheStrategyType::NoCache
+                PromptCacheStrategyType::Passthrough
             } else {
                 PromptCacheStrategyType::CurrentHighCache
             });

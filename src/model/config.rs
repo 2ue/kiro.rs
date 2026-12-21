@@ -2899,7 +2899,9 @@ impl CacheRoutePolicyPatch {
 
     fn apply_fields_for_strategy(&self, policy: CacheRoutePolicy) -> CacheRoutePolicy {
         match policy.cache_type {
-            PromptCacheStrategyType::NoCache => self.apply_no_cache_fields_to(policy),
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+                self.apply_no_cache_fields_to(policy)
+            }
             PromptCacheStrategyType::CurrentHighCache
             | PromptCacheStrategyType::BoundedHighCache => self.apply_fields_to(policy),
             PromptCacheStrategyType::PrefixTool => self.apply_prefix_tool_fields_to(policy),
@@ -3000,9 +3002,12 @@ impl CacheRoutePolicyPatch {
     }
 
     fn affects_cache_state(&self) -> bool {
-        self.cache_type
-            .is_some_and(|cache_type| cache_type != PromptCacheStrategyType::NoCache)
-            || self.route_namespace.is_some()
+        self.cache_type.is_some_and(|cache_type| {
+            !matches!(
+                cache_type,
+                PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+            )
+        }) || self.route_namespace.is_some()
             || self.simulation.is_some()
             || self.creation_control.is_some()
             || self.bounds.is_some()
@@ -3055,7 +3060,10 @@ impl CacheRoutePolicyPatch {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptCacheStrategyType {
+    /// 真无缓存：请求剥掉全部 cache_control，上游不缓存，缓存用量归零。
     NoCache,
+    /// 不整形（透传）：请求原样发给上游，用量按上游返回原样上报。
+    Passthrough,
     #[default]
     CurrentHighCache,
     PrefixTool,
@@ -3222,9 +3230,13 @@ impl CachePolicyConfig {
             .apply_prefix_tool_plus_fields_to(neutral)
     }
 
-    fn no_cache_policy(&self, base: CacheRoutePolicy) -> CacheRoutePolicy {
+    fn no_cache_policy(
+        &self,
+        base: CacheRoutePolicy,
+        cache_type: PromptCacheStrategyType,
+    ) -> CacheRoutePolicy {
         CacheRoutePolicy {
-            cache_type: PromptCacheStrategyType::NoCache,
+            cache_type,
             simulation: CacheSimulationPolicy {
                 enabled: false,
                 ..base.simulation
@@ -3255,7 +3267,9 @@ impl CachePolicyConfig {
         base: CacheRoutePolicy,
     ) -> CacheRoutePolicy {
         match strategy_type {
-            PromptCacheStrategyType::NoCache => self.no_cache_policy(base),
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+                self.no_cache_policy(base, strategy_type)
+            }
             PromptCacheStrategyType::CurrentHighCache => {
                 let mut policy = self.current_high_cache_template(base);
                 policy.cache_type = PromptCacheStrategyType::CurrentHighCache;
@@ -3361,7 +3375,7 @@ pub fn resolve_cache_policy_for_route(
     }
     let policy = override_policy.apply_fields_for_strategy(policy);
     let namespace = match cache_type {
-        PromptCacheStrategyType::NoCache => None,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => None,
         PromptCacheStrategyType::PrefixTool | PromptCacheStrategyType::PrefixToolPlus => {
             Some(prefix.clone())
         }
@@ -4573,7 +4587,7 @@ fn default_port() -> u16 {
     8080
 }
 
-const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 2;
+const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 3;
 
 impl Config {}
 
@@ -5444,8 +5458,19 @@ impl Config {
     /// Apply one-way runtime config migrations that keep old PgSQL configs aligned
     /// with current built-in route semantics.
     pub fn apply_runtime_config_migrations(&mut self) -> bool {
-        let changed =
+        let mut changed =
             self.runtime_config_migration_version != CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
+        if self.runtime_config_migration_version < 3 {
+            // v3：`no_cache` 变成真正的无缓存（请求剥掉 cache_control、响应 cache usage 归零），
+            // 原来的「不整形、原样透传」抽成 `passthrough`。旧路由上的 no_cache 迁到 passthrough，
+            // 行为保持不变。
+            for route in self.routes.routes.iter_mut() {
+                if route.cache_policy.cache_type == Some(PromptCacheStrategyType::NoCache) {
+                    route.cache_policy.cache_type = Some(PromptCacheStrategyType::Passthrough);
+                    changed = true;
+                }
+            }
+        }
         self.runtime_config_migration_version = CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
         changed
     }
@@ -7345,6 +7370,42 @@ mod tests {
                 .validate_with_config(&invalid_stable_segment)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn migration_v3_rewrites_no_cache_routes_to_passthrough() {
+        let mut config = Config::default();
+        config.runtime_config_migration_version = 2;
+        let mut legacy = crate::model::routes::RouteConfig::new("/legacy");
+        legacy.cache_policy.cache_type = Some(PromptCacheStrategyType::NoCache);
+        config.routes.routes.push(legacy);
+        let mut kept = crate::model::routes::RouteConfig::new("/kept");
+        kept.cache_policy.cache_type = Some(PromptCacheStrategyType::CurrentHighCache);
+        config.routes.routes.push(kept);
+
+        assert!(config.apply_runtime_config_migrations());
+
+        let legacy = config
+            .routes
+            .routes
+            .iter()
+            .find(|route| route.prefix == "/legacy")
+            .expect("legacy route");
+        assert_eq!(
+            legacy.cache_policy.cache_type,
+            Some(PromptCacheStrategyType::Passthrough)
+        );
+        let kept = config
+            .routes
+            .routes
+            .iter()
+            .find(|route| route.prefix == "/kept")
+            .expect("kept route");
+        assert_eq!(
+            kept.cache_policy.cache_type,
+            Some(PromptCacheStrategyType::CurrentHighCache)
+        );
+        assert_eq!(config.runtime_config_migration_version, 3);
     }
 
     #[test]

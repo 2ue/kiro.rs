@@ -143,7 +143,8 @@ function formatTokens(value?: number): string {
 
 /** 模板卡上的三条要点。 */
 export function templateHighlights(type: PromptCacheStrategyType, policy: CacheRoutePolicyPatch): string[] {
-  if (type === "no_cache") return ["请求不进入缓存计算"];
+  if (type === "no_cache") return ["请求剥掉 cache_control，上游不缓存"];
+  if (type === "passthrough") return ["请求原样透传，用量不整形"];
   if (type === "bounded_high_cache") {
     return [
       `命中读取 ${formatRatio(policy.simulation?.targetReadRatio)}`,
@@ -188,7 +189,8 @@ export function templateHighlights(type: PromptCacheStrategyType, policy: CacheR
 export function routePolicySummary(policy: CacheRoutePolicyPatch): string[] {
   const type = policy.cacheType ?? "current_high_cache";
   const ns = `路径空间 ${policy.routeNamespace ? "独立" : "共享"}`;
-  if (type === "no_cache") return ["请求不进入缓存计算"];
+  if (type === "no_cache") return ["请求剥掉 cache_control，上游不缓存"];
+  if (type === "passthrough") return ["请求原样透传，用量不整形"];
   if (type === "bounded_high_cache") return [`输入上限 ${formatTokens(policy.reportedUsage?.input?.maxTokens)}`, ns];
   if (type === "current_high_cache") return [`命中读取 ${formatRatio(policy.simulation?.targetReadRatio)}`, ns];
   if (type === "prefix_tool") return [`覆盖率 ${formatRatio(policy.prefixTool?.coverageRatio)}`, `增量写入 ${policy.prefixTool?.incrementalCreateEnabled === false ? "关闭" : "开启"}`];
