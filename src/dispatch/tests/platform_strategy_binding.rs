@@ -311,7 +311,10 @@ async fn recorded_nonstream_exchange_replays_on_every_gemini_bound_strategy() {
             "{label}: 原始上游 usage 原样留底"
         );
         assert_eq!(usage.cache_read_input_tokens, 0, "{label}");
-        if strategy == PromptCacheStrategyType::NoCache {
+        if matches!(
+            strategy,
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+        ) {
             // 无缓存：输入按本地估算上报，与真实运行时网关记录的值相同；不产生读取。
             assert_eq!(
                 wire["promptTokenCount"], RECORDED_NONSTREAM_LOCAL_INPUT,
@@ -419,7 +422,10 @@ async fn recorded_stream_exchange_replays_on_every_gemini_bound_strategy() {
         );
         assert_eq!(usage.cache_read_input_tokens, 0, "{label}");
         let terminal = &values[1]["usageMetadata"];
-        if strategy == PromptCacheStrategyType::NoCache {
+        if matches!(
+            strategy,
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+        ) {
             assert_eq!(
                 terminal["promptTokenCount"], RECORDED_STREAM_LOCAL_INPUT,
                 "{label}: {terminal}"
@@ -517,7 +523,10 @@ async fn bound_gemini_strategies_take_effect_on_a_cacheable_conversation_without
             cold.cache_read_input_tokens, 0,
             "{strategy:?}: 冷请求没有可读的缓存"
         );
-        if strategy == PromptCacheStrategyType::NoCache {
+        if matches!(
+            strategy,
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+        ) {
             assert_eq!(warm.cache_read_input_tokens, 0, "无缓存策略不产生读取");
         } else {
             assert!(

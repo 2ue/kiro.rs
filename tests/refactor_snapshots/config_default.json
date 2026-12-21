@@ -1,5 +1,5 @@
 {
-  "runtimeConfigMigrationVersion": 2,
+  "runtimeConfigMigrationVersion": 3,
   "postgres": {
     "maxConnections": 16,
     "usageMaxConnections": 6,
