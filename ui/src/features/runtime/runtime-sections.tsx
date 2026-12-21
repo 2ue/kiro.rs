@@ -317,8 +317,8 @@ function defaultRouteNamespace(prefix: string): boolean {
 }
 
 export function defaultPathCachePatch(prefix: string, cacheType: CacheStrategyType): CacheRoutePolicyPatch {
-  if (cacheType === 'no_cache') {
-    return { cacheType: 'no_cache' }
+  if (cacheType === 'no_cache' || cacheType === 'passthrough') {
+    return { cacheType }
   }
   if (cacheType === 'prefix_tool') {
     return {
@@ -404,7 +404,8 @@ const CACHE_STRATEGY_OPTIONS: Array<{
   title: string
   desc: string
 }> = [
-  { value: 'no_cache', title: '无缓存', desc: '直接使用原始用量，不进入缓存计算。' },
+  { value: 'no_cache', title: '无缓存', desc: '请求剥掉 cache_control，上游不缓存，用量里没有缓存读写。' },
+  { value: 'passthrough', title: '不整形（透传）', desc: '请求原样透传，直接使用原始用量，不进入缓存计算。' },
   { value: 'current_high_cache', title: '本地模拟缓存', desc: '本地模拟命中和创建，适合保持现有展示逻辑。' },
   { value: 'prefix_tool', title: '前缀追踪', desc: '按会话和路径追踪稳定前缀，逐步补建缓存。' },
   { value: 'stable_segment_cache', title: '稳定片段缓存', desc: '从 tools、system 和历史消息提取稳定缓存片段。' },
@@ -1826,7 +1827,7 @@ function NonStreamCacheToggle({
 export function cachePolicyForStrategyTemplate(policy: CacheRoutePolicyPatch, cacheType: CacheStrategyType): CacheRoutePolicyPatch {
   // 只透传已配置的值，不补默认：未配置的模板保持关闭且不新增字段。
   const zeroUsageRepair = policy.zeroUsageRepair ? { zeroUsageRepair: policy.zeroUsageRepair } : {}
-  if (cacheType === 'no_cache') return { cacheType: 'no_cache', ...zeroUsageRepair }
+  if (cacheType === 'no_cache' || cacheType === 'passthrough') return { cacheType, ...zeroUsageRepair }
   const coldRequestGuard = policy.coldRequestGuard ? { coldRequestGuard: policy.coldRequestGuard } : {}
   const cacheTtl = policy.cacheTtl ? { cacheTtl: policy.cacheTtl } : {}
   if (cacheType === 'prefix_tool') {

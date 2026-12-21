@@ -273,7 +273,7 @@ pub(crate) fn default_port() -> u16 {
     8080
 }
 
-pub(crate) const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 2;
+pub(crate) const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 3;
 
 impl Config {}
 
@@ -470,8 +470,21 @@ impl Config {
     pub fn apply_runtime_config_migrations(&mut self) -> bool {
         // 更早的配置形态转成路由时会生成没有 id 的路由，回写前先补齐，落库后不再变化。
         self.routes = self.routes.clone().assign_route_ids();
-        let changed =
+        let mut changed =
             self.runtime_config_migration_version != CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
+        // v3: `no_cache` 从「不整形」改成「真无缓存」，旧配置里的 no_cache 路由迁到
+        // `passthrough`，行为保持不变；要真无缓存的路由由使用者显式改选。
+        if self.runtime_config_migration_version < 3 {
+            for route in self.routes.routes.iter_mut() {
+                if route.cache_policy.cache_type
+                    == Some(crate::config::PromptCacheStrategyType::NoCache)
+                {
+                    route.cache_policy.cache_type =
+                        Some(crate::config::PromptCacheStrategyType::Passthrough);
+                    changed = true;
+                }
+            }
+        }
         self.runtime_config_migration_version = CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
         changed
     }

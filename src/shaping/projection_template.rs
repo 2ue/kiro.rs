@@ -422,6 +422,27 @@ fn high_cache_project(
     }
 }
 
+/// 不整形：不产出任何本地模拟，usage 原样透传。
+struct PassthroughProjection;
+impl ProjectionStrategy for PassthroughProjection {
+    fn project(
+        &self,
+        ctx: &ProjectionStrategyContext,
+        _cache_blocks: &dyn Fn(CacheBlockStrategy) -> Option<Vec<CacheBlock>>,
+        _suppress_first_turn_fallback_read: &dyn Fn() -> bool,
+    ) -> Option<ProjectionOutputs> {
+        let reported_policy = ReportedCacheUsagePolicy::from_path_policy(
+            crate::config::ReportedUsagePathPolicy::disabled(),
+            fastrand::u64(..),
+        );
+        Some(ProjectionOutputs {
+            reported_policy: ctx.capped(reported_policy),
+            ..empty_outputs(false)
+        })
+    }
+}
+
+/// 无缓存：请求侧已剥掉 `cache_control`，上游不会缓存，这里同样不产出模拟。
 struct NoCacheProjection;
 impl ProjectionStrategy for NoCacheProjection {
     fn project(
@@ -593,6 +614,7 @@ impl ProjectionStrategy for StableSegmentCacheProjection {
 }
 
 static NO_CACHE_PROJECTION: NoCacheProjection = NoCacheProjection;
+static PASSTHROUGH_PROJECTION: PassthroughProjection = PassthroughProjection;
 static CURRENT_HIGH_CACHE_PROJECTION: CurrentHighCacheProjection = CurrentHighCacheProjection;
 static BOUNDED_HIGH_CACHE_PROJECTION: BoundedHighCacheProjection = BoundedHighCacheProjection;
 static PREFIX_TOOL_PROJECTION: PrefixToolProjection = PrefixToolProjection;
@@ -605,6 +627,7 @@ pub(crate) fn projection_strategy(
 ) -> &'static dyn ProjectionStrategy {
     match strategy_type {
         PromptCacheStrategyType::NoCache => &NO_CACHE_PROJECTION,
+        PromptCacheStrategyType::Passthrough => &PASSTHROUGH_PROJECTION,
         PromptCacheStrategyType::CurrentHighCache => &CURRENT_HIGH_CACHE_PROJECTION,
         PromptCacheStrategyType::BoundedHighCache => &BOUNDED_HIGH_CACHE_PROJECTION,
         PromptCacheStrategyType::PrefixTool => &PREFIX_TOOL_PROJECTION,

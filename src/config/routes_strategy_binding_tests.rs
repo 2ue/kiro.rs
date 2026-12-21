@@ -6,7 +6,8 @@ use crate::config::{
 };
 
 use PromptCacheStrategyType::{
-    BoundedHighCache, CurrentHighCache, NoCache, PrefixTool, PrefixToolPlus, StableSegmentCache,
+    BoundedHighCache, CurrentHighCache, NoCache, Passthrough, PrefixTool, PrefixToolPlus,
+    StableSegmentCache,
 };
 
 /// 某个平台下名为 `name` 的路由前缀：`/claude/{name}`、`/gemini/{name}`。
@@ -43,17 +44,18 @@ fn check_restricted(route: RouteConfig) -> Result<(), String> {
 fn display_index(strategy: PromptCacheStrategyType) -> usize {
     match strategy {
         NoCache => 0,
-        CurrentHighCache => 1,
-        PrefixTool => 2,
-        StableSegmentCache => 3,
-        PrefixToolPlus => 4,
-        BoundedHighCache => 5,
+        Passthrough => 1,
+        CurrentHighCache => 2,
+        PrefixTool => 3,
+        StableSegmentCache => 4,
+        PrefixToolPlus => 5,
+        BoundedHighCache => 6,
     }
 }
 
 #[test]
 fn strategy_list_is_complete_ordered_and_matches_wire_names() {
-    assert_eq!(PromptCacheStrategyType::ALL.len(), 6);
+    assert_eq!(PromptCacheStrategyType::ALL.len(), 7);
     for (index, strategy) in PromptCacheStrategyType::ALL.into_iter().enumerate() {
         assert_eq!(display_index(strategy), index, "{strategy:?}");
         assert_eq!(

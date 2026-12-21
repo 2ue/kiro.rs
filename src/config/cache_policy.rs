@@ -2033,7 +2033,12 @@ impl CacheRoutePolicyPatch {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptCacheStrategyType {
+    /// 真正的无缓存：请求侧剥掉 `cache_control`，响应侧把 cache read/creation 归零并计入
+    /// 普通 input，客户端看到的 usage 与一个从不缓存的官方端点一致。
     NoCache,
+    /// 不整形：请求原样发给上游（`cache_control` 保留），usage 也原样透传，本地不做任何
+    /// 缓存模拟、采样或补偿。
+    Passthrough,
     #[default]
     CurrentHighCache,
     PrefixTool,
@@ -2047,8 +2052,9 @@ pub enum PromptCacheStrategyType {
 
 impl PromptCacheStrategyType {
     /// 全部策略类型，按控制台展示顺序排列。
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::NoCache,
+        Self::Passthrough,
         Self::CurrentHighCache,
         Self::PrefixTool,
         Self::StableSegmentCache,
@@ -2060,6 +2066,7 @@ impl PromptCacheStrategyType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NoCache => "no_cache",
+            Self::Passthrough => "passthrough",
             Self::CurrentHighCache => "current_high_cache",
             Self::PrefixTool => "prefix_tool",
             Self::StableSegmentCache => "stable_segment_cache",
@@ -2284,8 +2291,34 @@ fn high_cache_namespace(patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<S
         .then(|| prefix.to_string())
 }
 
+/// 真正的无缓存：请求侧剥掉 `cache_control`，上游因此不会缓存，usage 里也就没有
+/// cache read/creation；本地同样不模拟、不整形。
 struct NoCacheStrategy;
 impl CacheStrategy for NoCacheStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        config.no_cache_policy(base)
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_no_cache_fields_to(policy)
+    }
+    fn namespace(&self, _patch: &CacheRoutePolicyPatch, _prefix: &str) -> Option<String> {
+        None
+    }
+    fn simulation_mode(&self, _simulation_enabled: bool) -> PromptCacheSimulationMode {
+        PromptCacheSimulationMode::Disabled
+    }
+}
+
+/// 不整形：请求与 usage 都原样透传，本地不模拟缓存。
+struct PassthroughStrategy;
+impl CacheStrategy for PassthroughStrategy {
     fn platforms(&self) -> &'static [Platform] {
         &[Platform::Claude, Platform::Gemini]
     }
@@ -2439,6 +2472,7 @@ impl CacheStrategy for StableSegmentCacheStrategy {
 }
 
 static NO_CACHE_STRATEGY: NoCacheStrategy = NoCacheStrategy;
+static PASSTHROUGH_STRATEGY: PassthroughStrategy = PassthroughStrategy;
 static CURRENT_HIGH_CACHE_STRATEGY: CurrentHighCacheStrategy = CurrentHighCacheStrategy;
 static BOUNDED_HIGH_CACHE_STRATEGY: BoundedHighCacheStrategy = BoundedHighCacheStrategy;
 static PREFIX_TOOL_STRATEGY: PrefixToolStrategy = PrefixToolStrategy;
@@ -2449,6 +2483,7 @@ static STABLE_SEGMENT_CACHE_STRATEGY: StableSegmentCacheStrategy = StableSegment
 pub(crate) fn cache_strategy(strategy_type: PromptCacheStrategyType) -> &'static dyn CacheStrategy {
     match strategy_type {
         PromptCacheStrategyType::NoCache => &NO_CACHE_STRATEGY,
+        PromptCacheStrategyType::Passthrough => &PASSTHROUGH_STRATEGY,
         PromptCacheStrategyType::CurrentHighCache => &CURRENT_HIGH_CACHE_STRATEGY,
         PromptCacheStrategyType::BoundedHighCache => &BOUNDED_HIGH_CACHE_STRATEGY,
         PromptCacheStrategyType::PrefixTool => &PREFIX_TOOL_STRATEGY,

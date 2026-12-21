@@ -10,6 +10,7 @@ export const PLATFORM_LABELS: Record<Platform, string> = { claude: 'Claude', gem
 
 export const CACHE_STRATEGY_LABELS: Record<PromptCacheStrategyType, string> = {
   no_cache: '无缓存',
+  passthrough: '不整形（透传）',
   current_high_cache: '本地模拟缓存',
   prefix_tool: '前缀追踪',
   stable_segment_cache: '稳定片段缓存',
@@ -19,7 +20,8 @@ export const CACHE_STRATEGY_LABELS: Record<PromptCacheStrategyType, string> = {
 
 /** 策略挂在没有缓存写的平台（Gemini）上时的说明：写入恒为 0，非读取部分全部计入 input。 */
 export const NO_CACHE_WRITE_STRATEGY_DESCRIPTIONS: Record<PromptCacheStrategyType, string> = {
-  no_cache: '直接使用原始用量，不进入缓存计算。',
+  no_cache: '请求剥掉 cache_control，上游不缓存，用量里没有缓存读写。',
+  passthrough: '请求原样透传，直接使用原始用量，不进入缓存计算。',
   current_high_cache: '本地模拟缓存命中；没有缓存写入，非读取部分全部计入 input。',
   prefix_tool: '按会话和路径追踪稳定前缀，命中的前缀计为读取；没有缓存写入。',
   stable_segment_cache: '从 tools、system 和历史消息提取稳定片段计为读取；没有缓存写入。',
@@ -29,6 +31,7 @@ export const NO_CACHE_WRITE_STRATEGY_DESCRIPTIONS: Record<PromptCacheStrategyTyp
 
 const ALL_STRATEGIES: PromptCacheStrategyType[] = [
   'no_cache',
+  'passthrough',
   'current_high_cache',
   'prefix_tool',
   'stable_segment_cache',

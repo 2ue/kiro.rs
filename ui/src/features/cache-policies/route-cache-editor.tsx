@@ -35,6 +35,7 @@ export const CACHE_STRATEGIES: Array<[PromptCacheStrategyType, string]> = [
 
 const TEMPLATE_KEY = {
   no_cache: "default",
+  passthrough: "default",
   current_high_cache: "currentHighCache",
   prefix_tool: "prefixTool",
   stable_segment_cache: "stableSegmentCache",
