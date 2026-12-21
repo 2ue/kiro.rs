@@ -3580,7 +3580,9 @@ impl CacheRoutePolicyPatch {
 
     fn apply_fields_for_strategy(&self, policy: CacheRoutePolicy) -> CacheRoutePolicy {
         match policy.cache_type {
-            PromptCacheStrategyType::NoCache => self.apply_no_cache_fields_to(policy),
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+                self.apply_no_cache_fields_to(policy)
+            }
             PromptCacheStrategyType::CurrentHighCache
             | PromptCacheStrategyType::BoundedHighCache => self.apply_fields_to(policy),
             PromptCacheStrategyType::KiroRsTool => self.apply_kiro_rs_tool_fields_to(policy),
@@ -3687,9 +3689,12 @@ impl CacheRoutePolicyPatch {
     }
 
     fn affects_cache_state(&self) -> bool {
-        self.cache_type
-            .is_some_and(|cache_type| cache_type != PromptCacheStrategyType::NoCache)
-            || self.route_namespace.is_some()
+        self.cache_type.is_some_and(|cache_type| {
+            !matches!(
+                cache_type,
+                PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough
+            )
+        }) || self.route_namespace.is_some()
             || self.simulation.is_some()
             || self.creation_control.is_some()
             || self.cache_point.is_some()
@@ -3747,7 +3752,10 @@ impl CacheRoutePolicyPatch {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptCacheStrategyType {
+    /// 真正的无缓存：请求侧剥掉 `cache_control`，上游不缓存，用量里没有缓存读写。
     NoCache,
+    /// 不整形：请求原样发给上游（`cache_control` 保留），usage 也原样透传。
+    Passthrough,
     #[default]
     CurrentHighCache,
     KiroRsTool,
@@ -3800,11 +3808,38 @@ impl CachePolicyConfig {
         self.path_overrides
             .entry("/na".to_string())
             .or_insert_with(|| CacheRoutePolicyPatch {
-                cache_type: Some(PromptCacheStrategyType::NoCache),
+                cache_type: Some(PromptCacheStrategyType::Passthrough),
                 route_namespace: Some(false),
                 ..CacheRoutePolicyPatch::default()
             });
         self
+    }
+
+    /// v16 迁移：旧 `no_cache` 语义是「不整形、原样透传」，现在由 `passthrough` 承担。
+    /// 把所有配置里的 `no_cache` 改写成 `passthrough`，返回是否有改动。
+    pub fn migrate_no_cache_to_passthrough(&mut self) -> bool {
+        fn rewrite(patch: &mut CacheRoutePolicyPatch) -> bool {
+            if patch.cache_type == Some(PromptCacheStrategyType::NoCache) {
+                patch.cache_type = Some(PromptCacheStrategyType::Passthrough);
+                return true;
+            }
+            false
+        }
+        let mut changed = false;
+        for patch in [
+            &mut self.default,
+            &mut self.current_high_cache,
+            &mut self.kiro_rs_tool,
+            &mut self.stable_segment_cache,
+            &mut self.kiro_rs_tool_plus,
+            &mut self.bounded_high_cache,
+        ] {
+            changed |= rewrite(patch);
+        }
+        for patch in self.path_overrides.values_mut() {
+            changed |= rewrite(patch);
+        }
+        changed
     }
 
     pub fn with_legacy_defined_cache_route_defaults(mut self, routes: &[String]) -> Self {
@@ -3975,9 +4010,13 @@ impl CachePolicyConfig {
             .apply_kiro_rs_tool_plus_fields_to(neutral)
     }
 
-    fn no_cache_policy(&self, base: CacheRoutePolicy) -> CacheRoutePolicy {
+    fn no_cache_policy(
+        &self,
+        base: CacheRoutePolicy,
+        cache_type: PromptCacheStrategyType,
+    ) -> CacheRoutePolicy {
         CacheRoutePolicy {
-            cache_type: PromptCacheStrategyType::NoCache,
+            cache_type,
             simulation: CacheSimulationPolicy {
                 enabled: false,
                 ..base.simulation
@@ -4011,7 +4050,9 @@ impl CachePolicyConfig {
         base: CacheRoutePolicy,
     ) -> CacheRoutePolicy {
         match strategy_type {
-            PromptCacheStrategyType::NoCache => self.no_cache_policy(base),
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+                self.no_cache_policy(base, strategy_type)
+            }
             PromptCacheStrategyType::CurrentHighCache => {
                 let mut policy = self.current_high_cache_template(base);
                 policy.cache_type = PromptCacheStrategyType::CurrentHighCache;
@@ -4115,7 +4156,7 @@ pub fn resolve_cache_policy_for_path(
         .max_by_key(|(prefix, _)| prefix.len())
     else {
         return ResolvedCacheRoutePolicy {
-            policy: cache_policy.no_cache_policy(path_base),
+            policy: cache_policy.no_cache_policy(path_base, PromptCacheStrategyType::NoCache),
             namespace: None,
         };
     };
@@ -4129,7 +4170,7 @@ pub fn resolve_cache_policy_for_path(
     }
     let policy = override_policy.apply_fields_for_strategy(policy);
     let namespace = match cache_type {
-        PromptCacheStrategyType::NoCache => None,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => None,
         PromptCacheStrategyType::KiroRsTool | PromptCacheStrategyType::KiroRsToolPlus => {
             Some(prefix.clone())
         }
@@ -6287,7 +6328,7 @@ fn default_kiro_endpoint_fallback_order() -> Vec<String> {
     ]
 }
 
-const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 15;
+const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 16;
 
 impl Config {
     /// 上游请求头里实际使用的 Kiro 客户端版本：显式 active override 优先，
@@ -8027,6 +8068,14 @@ impl Config {
         if self.runtime_config_migration_version < 15 {
             self.kiro_version_legacy_auto_sync_migration = self.kiro_version_auto_sync_enabled;
             self.runtime_config_migration_version = 15;
+            changed = true;
+        }
+        if self.runtime_config_migration_version < 16 {
+            // v16：`no_cache` 变成真正的无缓存（请求剥掉 cache_control、响应 cache usage 归零），
+            // 原来的「不整形、原样透传」抽成 `passthrough`。旧路由上的 no_cache 迁到 passthrough，
+            // 行为保持不变。
+            self.cache_policy.migrate_no_cache_to_passthrough();
+            self.runtime_config_migration_version = 16;
             changed = true;
         }
         changed
@@ -9945,7 +9994,7 @@ mod tests {
 
         let na = config.cache_policy_for_path("/na/v1/messages");
         assert_eq!(na.namespace, None);
-        assert_eq!(na.policy.cache_type, PromptCacheStrategyType::NoCache);
+        assert_eq!(na.policy.cache_type, PromptCacheStrategyType::Passthrough);
         assert!(!na.policy.simulation.enabled);
         assert!(!na.policy.creation_control.enabled);
         assert!(!na.policy.cache_point.enabled);
@@ -10993,6 +11042,43 @@ mod tests {
         assert!(!resolved.policy.creation_control.enabled);
         assert!(!resolved.policy.cache_point.enabled);
         assert!(!resolved.policy.reported_usage.enabled);
+    }
+
+    #[test]
+    fn migration_v16_rewrites_no_cache_routes_to_passthrough() {
+        let mut config = Config::default();
+        config.runtime_config_migration_version = 15;
+        config.cache_policy.path_overrides.insert(
+            "/legacy".to_string(),
+            CacheRoutePolicyPatch {
+                cache_type: Some(PromptCacheStrategyType::NoCache),
+                ..CacheRoutePolicyPatch::default()
+            },
+        );
+        config.cache_policy.default.cache_type = Some(PromptCacheStrategyType::NoCache);
+        config.cache_policy.path_overrides.insert(
+            "/kept".to_string(),
+            CacheRoutePolicyPatch {
+                cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
+                ..CacheRoutePolicyPatch::default()
+            },
+        );
+
+        assert!(config.apply_runtime_config_migrations());
+
+        assert_eq!(
+            config.cache_policy.path_overrides["/legacy"].cache_type,
+            Some(PromptCacheStrategyType::Passthrough)
+        );
+        assert_eq!(
+            config.cache_policy.default.cache_type,
+            Some(PromptCacheStrategyType::Passthrough)
+        );
+        assert_eq!(
+            config.cache_policy.path_overrides["/kept"].cache_type,
+            Some(PromptCacheStrategyType::CurrentHighCache)
+        );
+        assert_eq!(config.runtime_config_migration_version, 16);
     }
 
     #[test]

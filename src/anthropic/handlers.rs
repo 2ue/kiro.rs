@@ -1589,6 +1589,7 @@ fn prompt_cache_simulation_mode_for_policy(policy: &CacheRoutePolicy) -> PromptC
             PromptCacheSimulationMode::HighCache
         }
         PromptCacheStrategyType::NoCache
+        | PromptCacheStrategyType::Passthrough
         | PromptCacheStrategyType::CurrentHighCache
         | PromptCacheStrategyType::BoundedHighCache
         | PromptCacheStrategyType::KiroRsTool
@@ -1599,7 +1600,9 @@ fn prompt_cache_simulation_mode_for_policy(policy: &CacheRoutePolicy) -> PromptC
 
 fn prompt_cache_converter_mode_for_policy(policy: &CacheRoutePolicy) -> PromptCacheSimulationMode {
     match policy.cache_type {
-        PromptCacheStrategyType::NoCache => PromptCacheSimulationMode::Disabled,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+            PromptCacheSimulationMode::Disabled
+        }
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache => {
             prompt_cache_simulation_mode_for_policy(policy)
         }
@@ -4934,7 +4937,7 @@ fn should_apply_reported_usage(
         return false;
     }
     match strategy_type {
-        PromptCacheStrategyType::NoCache => false,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => false,
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache => {
             simulation_mode == PromptCacheSimulationMode::HighCache
         }
@@ -4949,7 +4952,7 @@ fn should_build_local_prompt_cache_usage(
     simulation_mode: PromptCacheSimulationMode,
 ) -> bool {
     match strategy_type {
-        PromptCacheStrategyType::NoCache => false,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => false,
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache => {
             simulation_mode == PromptCacheSimulationMode::HighCache
         }
@@ -6036,7 +6039,7 @@ impl CredentialUsageContext {
 
         if let Some(scope) = self.scope() {
             match self.request.prompt_cache_strategy_type {
-                PromptCacheStrategyType::NoCache => {}
+                PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {}
                 PromptCacheStrategyType::CurrentHighCache
                 | PromptCacheStrategyType::BoundedHighCache => {
                     self.request.prompt_cache.update_with_bounds(
@@ -7237,7 +7240,9 @@ fn prepare_usage_context_with_inference_attempt_budget(
     });
     let (prompt_cache_profile, kiro_rs_tool_prompt_cache_plan, stable_segment_prompt_cache_plan) =
         match strategy_type {
-            PromptCacheStrategyType::NoCache => (None, None, None),
+            PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+                (None, None, None)
+            }
             PromptCacheStrategyType::CurrentHighCache
             | PromptCacheStrategyType::BoundedHighCache => match simulation_mode {
                 PromptCacheSimulationMode::Disabled => (None, None, None),
@@ -7291,7 +7296,7 @@ fn prepare_usage_context_with_inference_attempt_budget(
             PromptCacheStrategyType::StableSegmentCache => (None, None, None),
         };
     let (simulated_usage, simulated_source) = match strategy_type {
-        PromptCacheStrategyType::NoCache => (None, None),
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => (None, None),
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache => {
             build_simulated_usage(
                 simulation_mode,
@@ -7509,7 +7514,7 @@ fn prompt_cache_scope_conversation_id(
     payload: &MessagesRequest,
 ) -> Option<String> {
     match strategy_type {
-        PromptCacheStrategyType::NoCache => None,
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => None,
         PromptCacheStrategyType::KiroRsTool
         | PromptCacheStrategyType::KiroRsToolPlus
         | PromptCacheStrategyType::StableSegmentCache => extract_stable_conversation_id(payload),
@@ -9266,6 +9271,49 @@ async fn forced_request_pipeline(
     None
 }
 
+/// Drop every `cache_control` marker from a request before it reaches the upstream.
+fn strip_cache_control_from_payload(payload: &mut MessagesRequest) {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("cache_control");
+                for nested in map.values_mut() {
+                    strip(nested);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    strip(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    for message in payload.messages.iter_mut() {
+        strip(&mut message.content);
+    }
+    if let Some(system) = payload.system.as_mut() {
+        for block in system.iter_mut() {
+            if let Ok(mut value) = serde_json::to_value(&*block) {
+                strip(&mut value);
+                if let Ok(restored) = serde_json::from_value(value) {
+                    *block = restored;
+                }
+            }
+        }
+    }
+    if let Some(tools) = payload.tools.as_mut() {
+        for tool in tools.iter_mut() {
+            if let Ok(mut value) = serde_json::to_value(&*tool) {
+                strip(&mut value);
+                if let Ok(restored) = serde_json::from_value(value) {
+                    *tool = restored;
+                }
+            }
+        }
+    }
+}
+
 /// Answers a fixed reference probe (knowledge-cutoff ladder, image pixel decode, integer
 /// fingerprint) from the pinned tables, naming the model the client asked for. `None` when the
 /// turn is ordinary traffic.
@@ -10165,6 +10213,16 @@ async fn post_messages_inner_impl(
         .or_else(|| super::forced_model::display_identity_for(&payload.model))
         .unwrap_or_else(|| (payload.model.clone(), payload.model.clone()));
     super::request_shaping::apply(&mut payload, &shape_name, &shape_id);
+    // A no-cache route must not let the upstream cache either: drop every cache_control marker
+    // so the upstream sees a plain request and reports no cache usage.
+    if runtime_config
+        .cache_policy_for_path(&endpoint)
+        .policy
+        .cache_type
+        == crate::model::config::PromptCacheStrategyType::NoCache
+    {
+        strip_cache_control_from_payload(&mut payload);
+    }
     // The reference probes (knowledge ladder, image pixel decode, integer fingerprint) answer for
     // the model the client asked for, before any upstream — local or external — sees the turn.
     if let Some(response) = reference_probe_answer(&endpoint, &shape_id, &payload) {

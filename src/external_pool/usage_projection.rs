@@ -382,10 +382,12 @@ fn build_template(
             _ => (None, None, None, None),
         };
     let reported_policy = match route.prompt_cache_strategy_type {
-        PromptCacheStrategyType::NoCache => ReportedCacheUsagePolicy::from_path_policy(
-            crate::model::config::ReportedUsagePathPolicy::disabled(),
-            fastrand::u64(..),
-        ),
+        PromptCacheStrategyType::NoCache | PromptCacheStrategyType::Passthrough => {
+            ReportedCacheUsagePolicy::from_path_policy(
+                crate::model::config::ReportedUsagePathPolicy::disabled(),
+                fastrand::u64(..),
+            )
+        }
         PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache
             if prompt_cache_supported
                 && route.prompt_cache_simulation_mode == PromptCacheSimulationMode::HighCache =>
