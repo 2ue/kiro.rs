@@ -483,8 +483,19 @@ mod tests {
             model: "query_security_check_pro".into(),
             ..Default::default()
         };
-        let input = format!("{}跨界𠮷e\u{301} \u{1f680}\n&=+%\"末尾", "a中".repeat(999));
-        assert!(input.chars().count() > 2_000);
+        let text = format!("{}跨界𠮷e\u{301} 末尾", "abc ".repeat(1_100_000));
+        let body = serde_json::to_vec(&json!({
+            "system": "outside the selected scope",
+            "messages": [{"role":"user","content":text}]
+        }))
+        .unwrap();
+        let input = crate::anthropic::request_screening::extract_third_party_input(
+            &body,
+            &config.scopes,
+            config.max_input_chars,
+        )
+        .unwrap();
+        assert_eq!(input, text);
         let mut calls = 0;
         let result = moderate_aliyun(&config, &input, CLIENT.as_ref().unwrap(), async |request| {
             calls += 1;

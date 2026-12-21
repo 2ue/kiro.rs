@@ -1012,7 +1012,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
       scopes: ['current_user'],
       action: 'block',
       timeoutMs: 5000,
-      maxInputChars: 12000,
+      maxInputChars: 8_388_608,
       blockThresholdPercent: 65,
     },
   },

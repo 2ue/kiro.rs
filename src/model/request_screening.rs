@@ -87,6 +87,9 @@ pub struct HistoryReview {
     pub include_upstream: bool,
 }
 
+const DEFAULT_MODERATION_INPUT_CHARS: usize = 8 * 1024 * 1024;
+const MAX_MODERATION_INPUT_CHARS: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct ThirdPartyModerationConfig {
@@ -125,7 +128,7 @@ impl Default for ThirdPartyModerationConfig {
             scopes: vec![ScreeningScope::CurrentUser],
             action: ScreeningAction::Block,
             timeout_ms: 5_000,
-            max_input_chars: 12_000,
+            max_input_chars: DEFAULT_MODERATION_INPUT_CHARS,
             block_threshold_percent: 65,
         }
     }
@@ -948,8 +951,12 @@ impl RequestScreeningConfig {
         if moderation.timeout_ms == 0 || moderation.timeout_ms > 30_000 {
             return Err("第三方审核超时须为1至30000毫秒".into());
         }
-        if moderation.max_input_chars == 0 || moderation.max_input_chars > 64_000 {
-            return Err("第三方审核输入上限须为1至64000个字符".into());
+        if moderation.max_input_chars == 0
+            || moderation.max_input_chars > MAX_MODERATION_INPUT_CHARS
+        {
+            return Err(format!(
+                "第三方审核输入上限须为1至{MAX_MODERATION_INPUT_CHARS}个字符"
+            ));
         }
         if !(1..=100).contains(&moderation.block_threshold_percent) {
             return Err("第三方审核拦截阈值须为1至100".into());
@@ -1359,6 +1366,25 @@ fn validate_moderation_url(value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moderation_input_limit_defaults_and_overrides() {
+        let mut config = RequestScreeningConfig::new_install();
+        assert_eq!(config.third_party_moderation.max_input_chars, 8_388_608);
+        for limit in [
+            1,
+            64_000,
+            DEFAULT_MODERATION_INPUT_CHARS,
+            MAX_MODERATION_INPUT_CHARS,
+        ] {
+            config.third_party_moderation.max_input_chars = limit;
+            config.validate().unwrap();
+        }
+        for limit in [0, MAX_MODERATION_INPUT_CHARS + 1] {
+            config.third_party_moderation.max_input_chars = limit;
+            assert!(config.validate().is_err());
+        }
+    }
+
     #[test]
     fn global_pool_screening_canonical_rule_roundtrip_keeps_nullable_limits() {
         use serde_json::json;

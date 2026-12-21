@@ -5,6 +5,8 @@ import type {
 import { canFallbackOnScreeningRisk, screeningMode } from './request-screening-policy.ts'
 import { emptyRuntimeConfig } from './runtime-config-defaults.ts'
 
+export const maxModerationInputChars = 16_777_216
+
 const defaults = emptyRuntimeConfig.requestScreening.thirdPartyModeration
 
 export const panelNames = {
@@ -202,7 +204,7 @@ export function channelDecisionProblem(channel: ModerationChannel, next?: number
   if (!validChannelWeight(weight)) return '渠道权重须为 1 至 1,000 的整数'
   if (!config.scopes.length) return '至少选择一种送审内容'
   if (!integer(config.timeoutMs, 1, 30000)) return '超时须为 1 至 30,000 毫秒'
-  if (!integer(config.maxInputChars, 1, 64000)) return '输入上限须为 1 至 64,000 个字符'
+  if (!integer(config.maxInputChars, 1, maxModerationInputChars)) return '输入上限须为 1 至 16,777,216 个字符'
   if (!integer(config.blockThresholdPercent, 1, 100)) return '命中阈值须为 1 至 100 的整数'
   if (channel.qwenActions) {
     if (config.provider !== 'qwen3_guard') return '仅 Qwen3Guard 支持三级动作'

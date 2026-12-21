@@ -3,7 +3,7 @@ import { useConfirm } from '@/components/patterns'
 import { Badge, Button, Input } from '@/components/ui'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
 import {
-  changeDestination, changeProvider, channelConnectionProblem, channelProviderPatch, moderationStages, newStage,
+  changeDestination, changeProvider, channelConnectionProblem, channelProviderPatch, maxModerationInputChars, moderationStages, newStage,
   providers, qwenActions, replaceStages, scopeNames, supportsReviewScore, validChannelWeight,
 } from '@/lib/screening-settings'
 import { cn } from '@/lib/utils'
@@ -172,14 +172,14 @@ export function ChannelDecisionEditor({ channel, next, change, observeOnly, weig
       {observeOnly && <Notice>当前全局仅记录。「拦截」按仅记录处理。{qwen && '强制复核仍会执行。'}</Notice>}
     </div>
     <Disclosure title="调用限制" summary={m.maxInputChars.toLocaleString() + ' 字符 · ' + m.timeoutMs.toLocaleString() + ' 毫秒'}
-      open={m.maxInputChars < 1 || m.maxInputChars > 64000 || m.timeoutMs < 1 || m.timeoutMs > 30000 || undefined}>
+      open={m.maxInputChars < 1 || m.maxInputChars > maxModerationInputChars || m.timeoutMs < 1 || m.timeoutMs > 30000 || undefined}>
       <div className="grid gap-4 @lg:grid-cols-2">
-        <NumberField label="输入上限" unit="字符" min={1} max={64000} value={m.maxInputChars}
+        <NumberField label="输入上限" unit="字符" min={1} max={maxModerationInputChars} value={m.maxInputChars}
           onChange={maxInputChars => update({ maxInputChars })} />
         <NumberField label="总超时" unit="毫秒" min={1} max={30000} value={m.timeoutMs} onChange={timeoutMs => update({ timeoutMs })} />
       </div>
     </Disclosure>
-    <Notice>提取失败或超过本渠道的输入上限时返回 HTTP 503。审核服务拒收、超时或无法判定时，按所在阶段的渠道故障设置处理。</Notice>
+    <Notice>此处按字符计数，服务商还可能限制单次请求长度。提取失败或超过本渠道的输入上限时返回 HTTP 503。审核服务拒收、超时或无法判定时，按所在阶段的渠道故障设置处理。</Notice>
   </>
 }
 
