@@ -15278,7 +15278,7 @@ fn builtin_na_path_does_not_build_local_profile_or_reporting_policy() {
         None,
         Some("conversation-id".to_string()),
         prompt_cache_scope_conversation_id(
-            PromptCacheStrategyType::NoCache,
+            PromptCacheStrategyType::Passthrough,
             PromptCacheSimulationMode::Disabled,
             &payload,
         ),
@@ -15287,7 +15287,7 @@ fn builtin_na_path_does_not_build_local_profile_or_reporting_policy() {
 
     assert_eq!(
         context.prompt_cache_strategy_type,
-        PromptCacheStrategyType::NoCache
+        PromptCacheStrategyType::Passthrough
     );
     assert_eq!(context.simulation_mode, PromptCacheSimulationMode::Disabled);
     assert!(context.prompt_cache_profile.is_none());
@@ -15483,7 +15483,7 @@ fn no_cache_disabled_reported_usage_preserves_upstream_metadata_usage() {
         None,
         Some("na-disabled-reported".to_string()),
         prompt_cache_scope_conversation_id(
-            PromptCacheStrategyType::NoCache,
+            PromptCacheStrategyType::Passthrough,
             PromptCacheSimulationMode::Disabled,
             &payload,
         ),
@@ -15492,7 +15492,7 @@ fn no_cache_disabled_reported_usage_preserves_upstream_metadata_usage() {
 
     assert_eq!(
         context.prompt_cache_strategy_type,
-        PromptCacheStrategyType::NoCache
+        PromptCacheStrategyType::Passthrough
     );
     assert!(context.reported_cache_usage_policy.is_none());
 
@@ -15573,7 +15573,7 @@ fn no_cache_canonical_record_keeps_upstream_raw_when_default_reporting_exists() 
         None,
         Some("na-default-reported".to_string()),
         prompt_cache_scope_conversation_id(
-            PromptCacheStrategyType::NoCache,
+            PromptCacheStrategyType::Passthrough,
             PromptCacheSimulationMode::Disabled,
             &payload,
         ),
@@ -15582,7 +15582,7 @@ fn no_cache_canonical_record_keeps_upstream_raw_when_default_reporting_exists() 
 
     assert_eq!(
         context.prompt_cache_strategy_type,
-        PromptCacheStrategyType::NoCache
+        PromptCacheStrategyType::Passthrough
     );
     assert!(context.reported_cache_usage_policy.is_none());
 

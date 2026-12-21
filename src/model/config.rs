@@ -11232,7 +11232,7 @@ mod tests {
         };
 
         assert!(config.apply_runtime_config_migrations());
-        assert_eq!(config.runtime_config_migration_version, 15);
+        assert_eq!(config.runtime_config_migration_version, 16);
         assert_eq!(config.kiro_version, "0.11.107");
         assert!(config.legacy_auto_sync_migration_pending());
 
