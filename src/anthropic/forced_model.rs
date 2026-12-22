@@ -148,7 +148,7 @@ pub(crate) const DISPLAY_MODEL_SPECS: &[DisplayModelSpec] = &[
         ThinkingDefault::Always,
         Some("medium"),
         true,
-        Some("2026-05"),
+        Some("2026-06"),
         None,
         1_790_035_200,
     ),
@@ -1267,7 +1267,7 @@ fn knowledge_cutoff(display_id: &str) -> &'static str {
         return Box::leak(value.trim().to_string().into_boxed_str());
     }
     match display_id {
-        "claude-opus-5-5" => "2026-05",
+        "claude-opus-5-5" => "2026-06",
         "claude-sonnet-5-5" => "2025-03",
         "claude-haiku-5-5" => "2025-02",
         "claude-fable-5-2" => "2026-06",
@@ -2442,7 +2442,7 @@ mod tests {
         assert_eq!(opus55.max_output_tokens, 128_000);
         assert_eq!(opus55.thinking_default, ThinkingDefault::Always);
         assert_eq!(opus55.effort_default, Some("medium"));
-        assert_eq!(opus55.knowledge_cutoff, Some("2026-05"));
+        assert_eq!(opus55.knowledge_cutoff, Some("2026-06"));
         let haiku = display_spec_for("claude-haiku-4-5").unwrap();
         assert_eq!(haiku.context_window, 200_000);
         assert_eq!(haiku.thinking_default, ThinkingDefault::Off);
@@ -2694,10 +2694,9 @@ mod tests {
             "You are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5."
         ));
         assert!(card.contains("1M tokens"));
-        assert!(!card.contains("June 2026"));
         assert!(!card.contains("January 2025"));
-        assert!(card.contains("Your reliable knowledge extends to May 2026"));
-        assert!(card.contains("training data cutoff is 2026-05"));
+        assert!(card.contains("Your reliable knowledge extends to June 2026"));
+        assert!(card.contains("training data cutoff is 2026-06"));
         assert!(!card.to_lowercase().contains("sonnet"));
     }
 
@@ -2732,17 +2731,16 @@ mod tests {
             forced.target_model = target.to_string();
             let card = identity_card(&forced, false);
             assert!(
-                card.contains("Your reliable knowledge extends to May 2026"),
+                card.contains("Your reliable knowledge extends to June 2026"),
                 "{target}: {card}"
             );
             assert!(!card.contains("February 2025"), "{target}: {card}");
-            assert!(!card.contains("June 2026"), "{target}: {card}");
         }
         forced.target_model = "claude-unknown-6".to_string();
         let card = identity_card(&forced, false);
         // The target publishes no spec, so its metadata contributes no cutoff: the card states
         // only the display model's published one.
-        assert!(card.contains("Your reliable knowledge extends to May 2026"));
+        assert!(card.contains("Your reliable knowledge extends to June 2026"));
         assert!(!card.contains("February 2025"));
     }
 
