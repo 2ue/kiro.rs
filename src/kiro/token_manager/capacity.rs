@@ -48,7 +48,25 @@ pub(super) fn credential_is_dispatchable(
 ) -> bool {
     credential_is_usable_for_model(entry, model, tiers)
         && credential_proxy_is_dispatchable(&entry.credentials, proxy_resources)
-        && entry_cooldown_remaining(entry, model, now).is_none()
+        && eligible_credential_has_capacity(
+            entry,
+            model,
+            now,
+            max_concurrent_requests,
+            global_rpm,
+            request_weight_units,
+        )
+}
+
+pub(super) fn eligible_credential_has_capacity(
+    entry: &CredentialEntry,
+    model: Option<&str>,
+    now: Instant,
+    max_concurrent_requests: u32,
+    global_rpm: u32,
+    request_weight_units: u32,
+) -> bool {
+    entry_cooldown_remaining(entry, model, now).is_none()
         && entry_rate_limit_remaining(entry, global_rpm, now).is_none()
         && entry_has_concurrency_capacity(entry, max_concurrent_requests, request_weight_units)
 }

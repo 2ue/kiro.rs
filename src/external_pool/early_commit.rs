@@ -163,16 +163,18 @@ impl ExternalEarlyCommitDownstream {
     }
 
     /// 发送终止错误事件。下游已断开时静默忽略。
-    pub(super) async fn send_terminal_error(&self, error_id: &str, request_id: &str) {
-        let message = envelope::public_message_with_error_id(
-            envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-            error_id,
-        );
+    pub(super) async fn send_terminal_error(
+        &self,
+        error_type: &str,
+        error_id: &str,
+        request_id: &str,
+    ) {
+        let error = external_stream_public_error(error_type, error_id);
         let body = json!({
             "type": "error",
             "error": {
-                "type": "api_error",
-                "message": message,
+                "type": error.error_type,
+                "message": error.message,
             },
             "request_id": request_id,
         });
@@ -378,6 +380,7 @@ pub(super) async fn pre_read_early_commit<S>(
     route: &ExternalRouteRequest,
     pool: &ExternalPool,
     config: &ExternalPoolsConfig,
+    response_headers: &HeaderMap,
     projection_context: Option<&ExternalUsageProjectionContext>,
     usage_capture: &Arc<SyncMutex<ExternalUsageCapture>>,
     stream_plan: ExternalStreamProcessingPlan,
@@ -397,25 +400,12 @@ where
             let end = idx + delimiter_len;
             let event = buffer.drain(..end).collect::<Vec<u8>>();
             if external_sse_event_is_error_event(&event) {
-                if let Some(error) = external_authoritative_refusal_before_output(
+                return Err(external_error_event_before_output(
                     &event,
                     route,
                     pool,
-                    outbound_model.clone(),
-                ) {
-                    return Err(error);
-                }
-                tracing::warn!(
-                    request_id = %route.request_id,
-                    error_id = %route.error_id,
-                    pool_id = pool.id,
-                    pool_name = %pool.name,
-                    "external pool early-commit stream emitted error event before semantic output; failing over"
-                );
-                return Err(external_pre_output_stream_protocol_error(
-                    SAFE_EXTERNAL_STREAM_ERROR_EVENT,
-                    "stream_pre_output_error_event",
                     config,
+                    external_retry_after_duration(response_headers),
                     outbound_model.clone(),
                 ));
             }

@@ -11,8 +11,8 @@ use crate::model::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
 
 fn no_source_candidate(manager: &ExternalPoolManager, model: &str) -> bool {
     let candidates = normalize_external_pool_support_candidates([model]);
-    manager.cached_external_retry_stop(&candidates, "/v1/messages")
-        == Some(envelope::GatewayRetryStop::Source)
+    manager.cached_external_retry_stop(&candidates, "/v1/messages", None, None)
+        == Some((envelope::GatewayRetryStop::Source, None))
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn stale_empty_authoritative_snapshot_does_not_veto_gateway_retry() {
     assert!(!no_source_candidate(&manager, "claude-sonnet-4"));
     assert!(
         manager
-            .confirm_external_retry_stop("claude-sonnet-4", "/v1/messages")
+            .confirm_external_retry_stop("claude-sonnet-4", "/v1/messages", Some(1))
             .await
             .is_none()
     );
@@ -267,6 +267,48 @@ async fn failed_authoritative_refresh_does_not_confirm_retained_no_candidate_sna
         "a local mutation cannot promote a retained snapshot from a failed refresh"
     );
 
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn auto_disabled_retry_stop_requires_all_matching_pools_outside_dispatch_wait() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut pool = postgres
+        .create_external_pool(create_pool_request("timed", 1, true))
+        .await
+        .unwrap();
+    let generation = manager.static_pool_snapshot_generation_for_test();
+    let candidates = normalize_external_pool_support_candidates(["claude-sonnet-4"]);
+    let decision = |pools, wait| {
+        assert!(manager.publish_authoritative_pool_snapshot(generation, Ok(Arc::new(pools))));
+        manager.cached_external_retry_stop(&candidates, "/v1/messages", None, wait)
+    };
+    pool.auto_disabled = true;
+    pool.auto_disabled_until = Some(Utc::now() + chrono::Duration::seconds(120));
+    let mut other = pool.clone();
+    other.id += 1;
+    other.auto_disabled_until = Some(Utc::now() + chrono::Duration::seconds(60));
+    for pools in [
+        vec![pool.clone(), other.clone()],
+        vec![other.clone(), pool.clone()],
+    ] {
+        let (scope, after) = decision(pools.clone(), Some(1)).unwrap();
+        assert_eq!(scope, envelope::GatewayRetryStop::Source);
+        assert!((2..=60).contains(&after.unwrap()));
+        assert!(decision(pools.clone(), Some(61)).is_none());
+        assert!(decision(pools, None).is_none());
+    }
+    other.auto_disabled_until = None;
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.auto_disabled_until = Some(Utc::now() - chrono::Duration::seconds(1));
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.auto_disabled = false;
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.route_mode = ExternalPoolRouteMode::AllowList;
+    other.route_rules = vec!["/ha".into()];
+    assert!(decision(vec![pool, other], Some(1)).is_none());
     postgres.drop_test_schema().await.unwrap();
 }
 
@@ -2233,6 +2275,289 @@ async fn external_pool_stream_pre_output_error_event_fails_over_and_keeps_succes
     assert_ne!(billing.raw_usage.input_tokens, 111);
 
     postgres.drop_test_schema().await.unwrap();
+}
+
+#[test]
+fn json_success_signal_requires_unambiguous_upstream_error_fields() {
+    for value in [
+        json!({"error": {"message": "model_not_found rate_limit_exceeded"}}),
+        json!({"error": {"type": "not_found_error", "message": "Not Found"}}),
+        json!({"error": {"type": "not_found_error", "message": "path: /model: test"}}),
+        json!({"error": {"type": "not_found_error", "message": "model: test", "code": "rate_limit"}}),
+        json!({"error": {"type": "not_found_error", "message": "model: test", "source": "local"}}),
+        json!({"error": {"code": "model_not_found", "type": "rate_limit_error"}}),
+        json!({"error": {"code": "model_not_found", "category": "content_filtered"}}),
+        json!({"error": {"code": "rate_limit", "source": "local"}}),
+        json!({"source": "local", "error": {"code": "model_unavailable"}}),
+        json!({"choices": [{"message": "ok"}], "error": {"code": "model_not_found"}}),
+        json!({"content": [{"text": "ok"}], "error": {"type": "rate_limit_error"}}),
+        json!({"type": "message", "error": {"type": "rate_limit_error"}}),
+    ] {
+        assert!(
+            ExternalUpstreamSignal::from_error_json(&value).is_none(),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        ExternalUpstreamSignal::from_error_json(&json!({"error": {"code": "model_unavailable"}})),
+        Some(ExternalUpstreamSignal::ModelUnavailable)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_anthropic_missing_model_enters_model_cooldown() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"type":"error","error":{"type":"not_found_error","message":" Model: claude-sonnet-4-6"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "missing-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_model_unavailable_cooldown_secs: 30,
+        ..external_stream_config_for_test()
+    };
+    let model = "claude-sonnet-4-6";
+    let outcome = manager
+        .forward_with_failover_result(config.clone(), test_route(model))
+        .await;
+    let next = manager
+        .select_pool_for_route(&HashSet::new(), &config, &test_route(model))
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected an upstream error envelope");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(
+        next.availability.cooldown_scope,
+        Some(PoolCooldownScope::Model)
+    );
+    assert_eq!(
+        next.availability.wait_reason,
+        Some(PoolCapacityWaitReason::ModelUnavailable)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_stream_model_unavailable_honors_protocol_retry_switch() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"error": {"type": "invalid_request_error", "code": "model_not_found"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "json-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_retry_on_protocol_error: false,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_json_model", "err_json_model");
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a JSON model error before streaming");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_disabled_stream_retry_returns_safe_error_without_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"error": {"type": "rate_limit_error", "message": "private detail"}}),
+    )
+    .await;
+    let mut pool = create_pool_request("json-disabled", 1, true);
+    pool.base_url = upstream.base_url.clone();
+    pool.supported_models = vec!["claude-sonnet-4-6".to_owned()];
+    pool.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+    postgres.create_external_pool(pool).await.unwrap();
+    create_messages_pool(&postgres, "json-backup", 1000, &upstream.base_url).await;
+    let (route, _) = external_stream_route("req_json_disabled", "err_json_disabled");
+    let outcome = manager
+        .forward_with_failover_result(external_stream_config_for_test(), route)
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected an explicit JSON error instead of a successful stream");
+    };
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_json_disabled");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_non_stream_rate_limit_honors_retry_after_and_skips_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("13"));
+    let upstream = ExternalMessagesFakeServer::start_with_headers(
+        StatusCode::OK,
+        headers,
+        json!({"error": {"code": "SERVICE_REQUEST_RATE_EXCEEDED", "message": "private detail"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "json-limit", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_status_codes: vec![200],
+        external_pool_rate_limit_cooldown_secs: 7,
+        ..external_stream_config_for_test()
+    };
+    let (mut route, _) = external_stream_route("req_json_limit", "err_json_limit");
+    payload_mut(&mut route).stream = false;
+    refresh_test_route_derived_state(&mut route);
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a non-streaming JSON rate limit");
+    };
+    assert_eq!(error.route_error_type, "rate_limit");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "retry_next");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_json_limit");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "13");
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("private detail"));
+}
+
+fn stream_error_step(error: serde_json::Value) -> ExternalStreamFakeStep {
+    ExternalStreamFakeStep::chunk(external_sse_event(
+        "error",
+        json!({"type": "error", "error": error}),
+    ))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_model_cools_only_the_route_and_honors_retry_switch() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalStreamFakeServer::start(vec![stream_error_step(json!({
+        "type": "api_error", "code": "model_not_found", "message": "private detail"
+    }))])
+    .await;
+    create_messages_pool(&postgres, "sse-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_retry_on_protocol_error: false,
+        external_pool_model_unavailable_cooldown_secs: 30,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_sse_model", "err_sse_model");
+    let outcome = manager
+        .forward_with_failover_result(config.clone(), route)
+        .await;
+    let next = manager
+        .select_pool_for_route(&HashSet::new(), &config, &test_route("claude-sonnet-4-6"))
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a pre-output error");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.status, StatusCode::OK);
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(
+        next.availability.cooldown_scope,
+        Some(PoolCooldownScope::Model)
+    );
+    assert_eq!(
+        next.availability.wait_reason,
+        Some(PoolCapacityWaitReason::ModelUnavailable)
+    );
+    assert!(!error.message.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_rate_limit_keeps_wire_status_and_avoids_same_pool_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalStreamFakeServer::start(vec![ExternalStreamFakeStep::chunk(
+        "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"private detail\"}}\n\ndata: [DONE]\n\n",
+    )])
+    .await;
+    create_messages_pool(&postgres, "sse-rate", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_status_codes: vec![200],
+        external_pool_rate_limit_cooldown_secs: 7,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_sse_rate", "err_sse_rate");
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a pre-output error");
+    };
+    assert_eq!(error.route_error_type, "rate_limit");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "retry_next");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_sse_rate");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "7");
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(body.contains("rate_limit_error"));
+    assert!(!body.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_early_commit_preserves_generic_errors_and_classifies_limits() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let first = ExternalStreamFakeServer::start(vec![
+        ExternalStreamFakeStep::chunk(external_sse_message_start("msg_sse", 111)),
+        stream_error_step(json!({"type": "rate_limit_error", "code": "model_not_found"})),
+    ])
+    .await;
+    let second = ExternalStreamFakeServer::start(vec![stream_error_step(json!({
+        "code": "rate_limit_exceeded", "message": "private detail"
+    }))])
+    .await;
+    create_early_commit_pool(&postgres, "sse-conflict", 1, &first.base_url).await;
+    create_early_commit_pool(&postgres, "sse-limit", 10, &second.base_url).await;
+    let (route, recorder) = external_stream_route("req_sse_early", "err_sse_early");
+    let response = forward_early_commit(&manager, early_commit_config_for_test(), route).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    let record = wait_for_usage_record(&recorder, "req_sse_early").await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(first.snapshot(), 1);
+    assert_eq!(second.snapshot(), 1);
+    let attempts = &record.external_attempts;
+    assert_eq!(attempts[0].error_type.as_deref(), Some("protocol_error"));
+    assert_eq!(attempts[1].error_type.as_deref(), Some("rate_limit"));
+    assert_eq!(attempts[1].status, Some(200));
+    let events = parse_downstream_sse(&body);
+    assert_single_zeroed_message_start(&events, "msg_sse");
+    assert_eq!(
+        downstream_events_named(&events, "error")[0]["error"]["type"],
+        "rate_limit_error"
+    );
+    assert!(!body.contains("private detail"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6215,6 +6540,88 @@ async fn external_pool_request_scoped_snapshot_is_reused_across_reselection() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_lease_race_allows_recovered_primary_after_backup_failure() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let healthy =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("recovered"))
+            .await;
+    let failing = ExternalMessagesFakeServer::start(
+        StatusCode::BAD_GATEWAY,
+        fake_external_error_body("temporary upstream failure"),
+    )
+    .await;
+    let primary =
+        create_messages_pool_with_concurrency(&postgres, "lease-primary", 1, &healthy.base_url, 1)
+            .await;
+    let backup = create_messages_pool(&postgres, "lease-backup", 100, &failing.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_global_max_concurrent_requests: 0,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 0,
+        external_pool_retry_status_codes: vec![StatusCode::BAD_GATEWAY.as_u16()],
+        ..ExternalPoolsConfig::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    let budget = route.inference_attempt_budget.clone();
+    let recorder = route.recorder.clone();
+    let request_id = route.request_id.clone();
+    let selection = manager
+        .select_pool_for_route(&HashSet::new(), &config, &route)
+        .await;
+    assert_eq!(selection.selected_pool.unwrap().id, primary.id);
+
+    // Model another worker taking the last slot after selection, independent of cache TTL.
+    let mut stale = manager.selection_runtime_snapshot.lock().take().unwrap();
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&primary, &config).await else {
+        panic!("occupy the only primary slot");
+    };
+    stale.expires_at = Instant::now() + Duration::from_secs(30);
+    *manager.selection_runtime_snapshot.lock() = Some(stale);
+    manager.redis.reset_external_pool_hot_path_round_trips();
+    let gate = TestDispatchAfterPrepareGate::new();
+    manager.set_dispatch_after_prepare_gate(gate.clone());
+    let release_primary = async {
+        gate.prepared.wait().await;
+        assert!(
+            manager.redis.external_pool_hot_path_round_trips() >= 3,
+            "expected a failed primary lease, backup selection and backup lease"
+        );
+        assert_eq!(budget.snapshot().consumed, 0);
+        drop(held);
+        assert!(
+            manager
+                .drain_release_intents(Duration::from_secs(2))
+                .await
+                .drained
+        );
+        gate.resume.wait().await;
+    };
+    let (response, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            manager.forward_with_failover(config, route),
+            release_primary
+        )
+    })
+    .await
+    .expect("dispatch must finish after the primary slot is released");
+    postgres.drop_test_schema().await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(failing.snapshot(), 1);
+    assert_eq!(healthy.snapshot(), 1);
+    assert_eq!(budget.snapshot().consumed, 2);
+    let record = usage_record_for_request(&recorder, &request_id);
+    assert_eq!(record.external_attempts.len(), 2);
+    assert_eq!(record.external_attempts[0].pool_id, backup.id);
+    assert_eq!(record.external_attempts[0].status, Some(502));
+    assert_eq!(record.external_attempts[1].pool_id, primary.id);
+    assert_eq!(record.external_attempts[1].action, "success");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_pool_post_lease_revision_fence_rejects_disable_and_update_toctou() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -7451,6 +7858,86 @@ async fn external_pool_coordinator_failure_wait_mode_retries_without_queue_admis
 }
 
 #[tokio::test]
+async fn external_pool_capacity_recheck_counts_elapsed_time_once() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        external_pool_max_queued_requests: 1,
+        external_pool_dispatch_max_wait_secs: 10,
+        ..Default::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    for reason in [
+        PoolCapacityWaitReason::CoordinatorUnavailable,
+        PoolCapacityWaitReason::Full,
+    ] {
+        let snapshot = PoolAvailabilitySnapshot {
+            eligible_pools: 1,
+            temporary_unavailable_pools: 1,
+            wait_reason: Some(reason),
+            ..Default::default()
+        };
+        let mut queue_guard = None;
+        let now = Instant::now();
+        let mut started = Some(now - Duration::from_secs(6));
+        let deadline = now + Duration::from_secs(3);
+        let mut waiter = manager.capacity_signal.register();
+        manager.capacity_signal.notify_state_changed();
+        let decision = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                snapshot.capacity_context(),
+                &mut queue_guard,
+                &mut started,
+                &mut waiter,
+                Some(deadline),
+            )
+            .await;
+        assert!(
+            matches!(decision, ExternalCapacityDecision::Retry),
+            "{reason:?}"
+        );
+        assert_eq!(
+            queue_guard.is_some(),
+            reason == PoolCapacityWaitReason::Full
+        );
+
+        let expired = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                snapshot.capacity_context(),
+                &mut queue_guard,
+                &mut started,
+                &mut waiter,
+                Some(now),
+            )
+            .await;
+        let ExternalCapacityDecision::FinalError(error) = expired else {
+            panic!("expired deadline cannot wait again");
+        };
+        if reason == PoolCapacityWaitReason::Full {
+            assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
+            assert!(!error.retryable);
+        } else {
+            assert_eq!(
+                error.route_error_type,
+                "external_pool_coordinator_unavailable"
+            );
+            assert!(error.retryable);
+        }
+    }
+    assert_eq!(route.inference_attempt_budget.snapshot().consumed, 0);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
 async fn legacy_zero_external_wait_reaches_a_bounded_final_error() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -7605,6 +8092,115 @@ async fn external_pool_model_unavailable_cooldown_is_model_scoped_and_does_not_q
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_mixed_model_cooldown_waits_for_busy_pool() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        external_pool_max_queued_requests: 1,
+        external_pool_dispatch_max_wait_secs: 10,
+        external_pool_model_unavailable_cooldown_mode:
+            ExternalPoolModelUnavailableCooldownMode::Model,
+        ..Default::default()
+    };
+    let cooling =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("cooling"))
+            .await;
+    let busy =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("busy")).await;
+    let primary = create_messages_pool(&postgres, "mixed-cooling", 1, &cooling.base_url).await;
+    let secondary =
+        create_messages_pool_with_concurrency(&postgres, "mixed-busy", 2, &busy.base_url, 1).await;
+    let model = "claude-sonnet-4-6";
+    let route = test_route(model);
+    manager
+        .mark_pool_model_cooldowns(
+            primary.id,
+            Duration::from_secs(30),
+            "model_unavailable".to_string(),
+            &route.model_cooldown_candidates(),
+        )
+        .await;
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&secondary, &config).await else {
+        panic!("must occupy the only slot in the second pool");
+    };
+
+    let mut fail_fast = config.clone();
+    fail_fast.external_pool_capacity_mode = ExternalPoolCapacityMode::FailFast;
+    let response = timeout(
+        Duration::from_secs(2),
+        manager.forward_with_failover(fail_fast, test_route(model)),
+    )
+    .await
+    .expect("fail-fast mode must not queue");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::NO_RETRY_SCOPE_HEADER)
+    );
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+
+    let budget = route.inference_attempt_budget.clone();
+    let mut waiting = Box::pin(manager.forward_with_failover(config, route));
+    let queued = async {
+        while manager
+            .redis
+            .external_pool_dispatch_queue_size()
+            .await
+            .unwrap()
+            == 0
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        response = &mut waiting => {
+            drop(held);
+            postgres.drop_test_schema().await.unwrap();
+            panic!("mixed availability must enter the queue before replying: {}", response.status());
+        }
+        result = timeout(Duration::from_secs(2), queued) => result.expect("Redis queue admission"),
+    }
+    assert_eq!(budget.snapshot().consumed, 0);
+    drop(held);
+    let response = timeout(Duration::from_secs(3), waiting)
+        .await
+        .expect("released capacity must wake the waiter");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(budget.snapshot().consumed, 1);
+    assert_eq!(cooling.snapshot(), 0);
+    assert_eq!(busy.snapshot(), 1);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[test]
+fn external_pool_mixed_model_cooldown_preserves_regular_cooldown_in_both_orders() {
+    let model = (1, "model_unavailable", PoolCooldownScope::Model);
+    let ordinary = (5, "rate_limit", PoolCooldownScope::Pool);
+    for order in [[model, ordinary], [ordinary, model]] {
+        let mut snapshot = PoolAvailabilitySnapshot {
+            eligible_pools: 2,
+            temporary_unavailable_pools: 2,
+            ..Default::default()
+        };
+        for (remaining, reason, scope) in order {
+            snapshot.mark_cooldown(remaining, Some(reason.to_string()), scope);
+        }
+        let context = snapshot.capacity_context();
+        assert_eq!(context.reason, PoolCapacityWaitReason::Cooldown);
+        assert_eq!(context.wait_for, Some(Duration::from_secs(1)));
+        assert!(!context.all_in_model_cooldown);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibility() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -7646,7 +8242,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &cc_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &cc_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -7661,7 +8262,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &v1_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &v1_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -7676,7 +8282,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &ha_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &ha_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -8935,6 +9546,179 @@ async fn external_pool_repeated_soft_failures_never_create_pool_cooldown() {
         "ordinary transient failure must not prevent the next request from reaching the pool"
     );
 
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[test]
+fn automatic_failover_expiry_success_and_other_targets_restore_retries() {
+    let now = Instant::now();
+    let mut history = retry_pipeline::AutomaticFailover::default();
+    let route = test_route("claude-sonnet-4-6");
+    let mut other_stream = route.clone();
+    payload_mut(&mut other_stream).stream = !route.is_stream();
+    refresh_test_route_derived_state(&mut other_stream);
+    let other_model = test_route("claude-opus-4-6");
+    let primary = test_pool("https://primary.example.test", true);
+    let mut backup = test_pool("https://backup.example.test", true);
+    backup.id = 2;
+    let mut changed = backup.clone();
+    changed.revision += 1;
+    for kind in ["server_error", "protocol_error", "rate_limit"] {
+        for _ in 0..3 {
+            for target in [&primary, &backup] {
+                history.record_failure(&route, target, kind, now);
+            }
+        }
+        let skipped = |history: &retry_pipeline::AutomaticFailover,
+                       request: &ExternalRouteRequest,
+                       target: &ExternalPool,
+                       when| {
+            let tried = HashSet::from([primary.id]);
+            history
+                .retry_exclusions(
+                    request,
+                    &primary,
+                    kind,
+                    std::slice::from_ref(target),
+                    &tried,
+                    when,
+                )
+                .contains(&target.id)
+        };
+        assert!(skipped(&history, &route, &backup, now));
+        assert!(history.skip_replay(&route, &primary, kind, now));
+        assert!(!skipped(&history, &other_stream, &backup, now));
+        assert!(!skipped(&history, &other_model, &backup, now));
+        assert!(!skipped(&history, &route, &changed, now));
+        assert!(!skipped(
+            &history,
+            &route,
+            &backup,
+            now + Duration::from_secs(2)
+        ));
+        for different in ["auth_error", "model_unavailable"] {
+            assert!(
+                !history
+                    .retry_exclusions(
+                        &route,
+                        &primary,
+                        different,
+                        std::slice::from_ref(&backup),
+                        &HashSet::from([primary.id]),
+                        now,
+                    )
+                    .contains(&backup.id)
+            );
+            history.record_failure(&route, &primary, different, now);
+            history.record_failure(&route, &primary, kind, now);
+            assert!(!skipped(&history, &route, &backup, now));
+            history.record_failure(&route, &primary, kind, now);
+            history.record_failure(&route, &primary, kind, now);
+            assert!(skipped(&history, &route, &backup, now));
+        }
+        history.success(&route, &backup);
+        assert!(!skipped(&history, &route, &backup, now));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_failover_limits_same_pool_replay_even_when_cross_pool_is_disabled() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+    )
+    .await;
+    create_messages_pool(&postgres, "auto-replay", 1, &upstream.base_url).await;
+    let mut config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_delay_ms: 0,
+        external_pool_same_pool_retry_status_codes: vec![429],
+        external_pool_retry_status_codes: vec![502],
+        ..ExternalPoolsConfig::default()
+    };
+    for (index, expected) in [2, 2, 2, 1, 2].into_iter().enumerate() {
+        if index == 4 {
+            config.external_pool_retry_max_attempts = 2;
+        }
+        let mut route = test_route("claude-sonnet-4-6");
+        route.request_id = format!("auto-replay-{index}");
+        route.inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(4));
+        let ExternalPoolForwardOutcome::FinalError(error) = manager
+            .forward_with_failover_result(config.clone(), route)
+            .await
+        else {
+            panic!("expected 429, round {index}");
+        };
+        assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(error.attempts.len(), expected, "round {index}");
+    }
+    assert_eq!(upstream.snapshot(), 9);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_failover_backs_off_only_repeatedly_failing_alternatives() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let primary = ExternalMessagesFakeServer::start(
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+    )
+    .await;
+    let backup = FlakyExternalMessagesFakeServer::start_failures_then_success(
+        3,
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+        fake_external_success_body("backup recovered"),
+    )
+    .await;
+    create_messages_pool(&postgres, "auto-primary", 1, &primary.base_url).await;
+    let pool = create_messages_pool(&postgres, "auto-backup", 1000, &backup.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 0,
+        external_pool_retry_status_codes: vec![429],
+        ..ExternalPoolsConfig::default()
+    };
+    let send = |index: usize, endpoint: &str| {
+        let mut route = test_route("claude-sonnet-4-6");
+        route.endpoint = endpoint.to_string();
+        route.request_id = format!("auto-failover-{index}");
+        route.inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(4));
+        manager.forward_with_failover_result(config.clone(), route)
+    };
+    let path = "/cc/v1/messages";
+    for index in 0..4 {
+        let ExternalPoolForwardOutcome::FinalError(err) = send(index, path).await else {
+            panic!("exhausted automatic failover must preserve the concrete 429, round {index}");
+        };
+        assert_eq!(err.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.attempts.len(), if index < 3 { 2 } else { 1 });
+        assert!(err.gateway_retry_stop.is_none());
+    }
+    assert_eq!(primary.snapshot(), 4);
+    assert_eq!(backup.snapshot(), 3);
+    assert!(matches!(
+        send(4, "/ha/v1/messages").await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    manager.clear_pool_cooldowns(pool.id).await.unwrap();
+    assert!(matches!(
+        send(5, path).await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    assert!(matches!(
+        send(6, path).await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    assert_eq!(backup.snapshot(), 6);
     postgres.drop_test_schema().await.unwrap();
 }
 
@@ -13118,7 +13902,9 @@ fn external_review_reason_is_structured_and_independent_of_enforcement() {
         assert_eq!(external_review_reason(&value), None, "{value}");
     }
     let body = Bytes::from_static(br#"{"error":{"type":"content_filtered"}}"#);
-    assert!(!success_response_looks_like_error_body(&body));
+    assert!(!success_response_looks_like_error_body(
+        &serde_json::from_slice(&body).unwrap()
+    ));
     let projection =
         process_non_stream_response_usage_with_repair(body, None, None, Vec::<String>::new(), None);
     let summary = ExternalDeliverySummary::from_capture(&projection.usage_capture);
@@ -13141,7 +13927,9 @@ fn successful_external_error_body_is_treated_as_protocol_error() {
         br#"{"type":"error","error":{"type":"api_error","message":"raw pool failure"}}"#,
     );
 
-    assert!(success_response_looks_like_error_body(&body));
+    assert!(success_response_looks_like_error_body(
+        &serde_json::from_slice(&body).unwrap()
+    ));
     let err = success_error_body_protocol_error(&body, &ExternalPoolsConfig::default());
 
     assert!(err.retryable);
@@ -15487,6 +16275,213 @@ fn normalized_overlay_large_history_and_tool_sets_preserve_tail_identity_for_fiv
         assert_eq!(tools[TOOLS - 1]["future_tool_index"], TOOLS - 1);
         assert_eq!(value["future_top"], "large-overlay-extra");
     }
+}
+
+#[test]
+fn required_mapping_filter_matches_body_mode_and_resolved_model() {
+    let mut pool = test_pool("https://example.test", true);
+    pool.model_mapping_require_match = true;
+    pool.model_mapping_rules = vec![model_rule("processed", "upstream")];
+    let mut route = raw_test_route(
+        br#"{"model":"original","max_tokens":8,"messages":[{"role":"user","content":"test"}]}"#,
+    );
+    route.upstream_model = Some("processed".into());
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::ProcessedMapping;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::DirectMapping;
+    assert!(!external_pool_resolved_model_allowed(&pool, &route));
+
+    route.payload = Some(test_payload("processed"));
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.request_body_mode = ExternalPoolRequestBodyMode::RawPassthrough;
+    for mode in [
+        ExternalPoolRawModelMode::ProbeOnly,
+        ExternalPoolRawModelMode::RewriteTopLevel,
+    ] {
+        pool.raw_model_mode = mode;
+        assert!(!external_pool_resolved_model_allowed(&pool, &route));
+    }
+    pool.raw_model_mode = ExternalPoolRawModelMode::None;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.raw_model_mode = ExternalPoolRawModelMode::ProbeOnly;
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::DirectMapping;
+    route.effective_raw_probe = None;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn processed_mapping_preflight_and_dispatch_agree_on_resolved_model() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("mapped"))
+            .await;
+    let mut pool = create_pool_request("processed-mapping", 1, true);
+    pool.base_url = upstream.base_url.clone();
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::ProcessedMapping;
+    pool.model_mapping_require_match = true;
+    pool.model_mapping_rules = vec![model_rule("resolved", "mapped")];
+    postgres.create_external_pool(pool).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        ..Default::default()
+    };
+    let mut route = test_route("client");
+    route.upstream_model = Some("resolved".into());
+    let endpoint = route.endpoint.as_str();
+    let eligible = manager
+        .has_eligible_pool_for_route_and_model(
+            &config,
+            endpoint,
+            "client",
+            route.upstream_model.as_deref(),
+        )
+        .await;
+    let cached = manager.has_cached_eligible_pool_for_route_and_model(
+        &config,
+        endpoint,
+        "client",
+        route.upstream_model.as_deref(),
+    );
+    let available = manager
+        .has_immediately_available_pool_for_route_and_model(
+            &config,
+            endpoint,
+            "client",
+            route.upstream_model.as_deref(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(
+        manager.has_cached_eligible_pool_for_route_and_model(&config, endpoint, "client", None)
+    );
+    assert!(!manager.has_cached_eligible_pool_for_route_and_model(
+        &config,
+        endpoint,
+        "resolved",
+        Some("other")
+    ));
+    assert!(
+        !manager
+            .has_immediately_available_pool_for_route_and_model(
+                &config,
+                endpoint,
+                "resolved",
+                Some("other"),
+                Duration::from_secs(2)
+            )
+            .await
+    );
+    let response = manager.forward_with_failover(config.clone(), route).await;
+    let miss = test_route("other");
+    let budget = miss.inference_attempt_budget.clone();
+    let rejection = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config, miss),
+    )
+    .await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        eligible && cached && available,
+        "eligible={eligible}, cached={cached}, available={available}"
+    );
+    assert_eq!(
+        rejection.expect("no queue for a mapping miss").status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(budget.snapshot().consumed, 0);
+    assert_eq!(upstream.snapshot(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn required_mapping_miss_skips_capacity_and_preserves_single_pool_attempt() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("mapped"))
+            .await;
+    let model = "claude-sonnet-4-6";
+    let mut primary = create_pool_request("mapping-miss", 1, true);
+    primary.base_url = upstream.base_url.clone();
+    primary.model_mapping_require_match = true;
+    primary.model_mapping_rules = vec![model_rule("other-model", "other-target")];
+    let primary = postgres.create_external_pool(primary).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 1,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        ..Default::default()
+    };
+    let mut miss = test_route(model);
+    miss.route_subtype = UsageRouteSubtype::ExternalFallbackPreflight;
+    miss.fallback_reason = Some("local_no_model_compatible".into());
+    assert!(
+        !manager
+            .has_eligible_pool_for_route_and_model(&config, &miss.endpoint, model, Some(model))
+            .await
+    );
+    assert!(
+        !manager
+            .has_immediately_available_pool_for_route_and_model(
+                &config,
+                &miss.endpoint,
+                model,
+                Some(model),
+                Duration::from_secs(2),
+            )
+            .await
+    );
+    let budget = miss.inference_attempt_budget.clone();
+    let response = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config.clone(), miss),
+    )
+    .await
+    .expect("no mapping must not queue");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+    assert_eq!(upstream.snapshot(), 0);
+    assert_eq!(budget.snapshot().consumed, 0);
+    let secondary = create_messages_pool(&postgres, "mapping-hit", 2, &upstream.base_url).await;
+    manager.invalidate_static_pool_snapshot();
+    let route = test_route(model);
+    let recorder = route.recorder.clone();
+    let request_id = route.request_id.clone();
+    let budget = route.inference_attempt_budget.clone();
+    let response = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config.clone(), route),
+    )
+    .await
+    .expect("the compatible pool must not wait for an incompatible one");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(budget.snapshot().consumed, 1);
+    let record = usage_record_for_request(&recorder, &request_id);
+    assert_eq!(record.external_attempts.len(), 1);
+    assert_eq!(record.external_attempts[0].pool_id, secondary.id);
+
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&primary, &config).await else {
+        panic!("occupy the mismatched pool");
+    };
+    let selection = manager
+        .select_pool_for_route(&HashSet::from([secondary.id]), &config, &test_route(model))
+        .await;
+    drop(held);
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(selection.availability.eligible_pools, 0);
+    assert!(!selection.availability.has_temporary_unavailable_pool());
 }
 
 #[test]
@@ -24344,7 +25339,8 @@ fn model_filter_denylist_authoritative_and_eligibility_agree_and_block_mapping()
         assert_eq!(
             external_pool_eligibility_matches_supported_models(
                 &external_pool_eligibility_from_pool(&pool),
-                Some(&candidates)
+                Some(&candidates),
+                Some(model)
             ),
             expected,
             "{model}"
@@ -26005,7 +27001,7 @@ async fn external_pool_typed_pre_output_read_error_keeps_other_error_contracts()
     let retry_veto = classify_external_error(
         StatusCode::SERVICE_UNAVAILABLE,
         Bytes::from_static(
-            br#"{"type":"error","error":{"type":"api_error","message":"no accounts available"}}"#,
+            br#"{"type":"error","error":{"type":"api_error","message":"no accounts available, rate limit exceeded"}}"#,
         ),
         retry_veto_headers,
         &config,
@@ -26026,6 +27022,10 @@ async fn external_pool_typed_pre_output_read_error_keeps_other_error_contracts()
     let retry_veto_response =
         external_final_error_from_error(None, Vec::new(), &retry_veto, "err_retry_veto")
             .into_response("req_retry_veto");
+    assert_eq!(
+        retry_veto_response.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     assert_eq!(
         retry_veto_response.headers()[envelope::NO_RETRY_SCOPE_HEADER],
         "route"

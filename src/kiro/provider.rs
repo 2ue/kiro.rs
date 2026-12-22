@@ -10588,6 +10588,47 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn berserk_rounds_preserve_request_exclusions() {
+        for stream in [false, true] {
+            let (server, manager, provider) =
+                dispatch_deadline_fixture(4, rule_always(RotationReply::TooManyRequests)).await;
+            manager
+                .update_runtime_config(|config| {
+                    config.local_berserk_mode_enabled = true;
+                    config.local_berserk_max_rounds = 2;
+                    config.local_berserk_round_delay_ms = 0;
+                })
+                .expect("enable two retry rounds");
+            manager
+                .set_credential_route_policy(
+                    1,
+                    crate::model::config::ExternalPoolRouteMode::AllowList,
+                    vec!["/ha".into()],
+                )
+                .expect("restrict account 1 to another route");
+            let budget = Arc::new(InferenceAttemptBudget::new(8));
+            budget.set_dispatch_route("/cc/v1/messages");
+            budget.exclude_empty_turn_credential(2);
+            budget
+                .forced_dispatch
+                .get_or_init(Default::default)
+                .select("claude-sonnet-4".into(), HashSet::from([1, 2, 3]));
+
+            dispatch_deadline_test_call(&provider, budget.clone(), stream)
+                .await
+                .expect_err("all eligible accounts returned 429");
+            let accounts: Vec<_> = server
+                .state
+                .attempts()
+                .iter()
+                .map(|attempt| attempt.account)
+                .collect();
+            assert_eq!(accounts, [3, 3], "stream={stream}");
+            assert_eq!(budget.snapshot().consumed, 2);
+        }
+    }
+
     /// S3：账号级 429 穷尽所有账号后，不能借用备用 Region 重放。
     #[tokio::test]
     async fn s3_berserk_429_switches_accounts_without_switching_region() {
@@ -12464,8 +12505,9 @@ impl KiroProvider {
             .local_pool_route_state_fresh_for_route(model, route)
     }
 
-    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
-        self.token_manager.dispatch_queue_full_retry_after(model)
+    pub fn dispatch_queue_full_retry_after(&self, model: &str, route: &str) -> Option<u64> {
+        self.token_manager
+            .dispatch_queue_full_retry_after_for_route(Some(model), Some(route))
     }
 
     pub fn local_pool_route_state_cached_for_route(
@@ -16049,6 +16091,7 @@ impl KiroProvider {
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
                     inference_attempt_budget.dispatch_deadline(),
+                    inference_attempt_budget.dispatch_route(),
                 )
                 .await;
             inference_attempt_budget
@@ -16060,12 +16103,14 @@ impl KiroProvider {
                         let error_message = e.to_string();
                         let failure_kind = Self::auxiliary_mcp_failure_kind(&e)
                             .unwrap_or(McpCallFailureKind::Scheduler);
-                        let selection_failure = self.token_manager.selection_failure_summary(
-                            request_id.unwrap_or("mcp"),
-                            "mcp",
-                            None,
-                            &error_message,
-                        );
+                        let selection_failure =
+                            self.token_manager.selection_failure_summary_for_route(
+                                request_id.unwrap_or("mcp"),
+                                "mcp",
+                                None,
+                                &error_message,
+                                inference_attempt_budget.dispatch_route(),
+                            );
                         return Err(Self::mcp_failure_error_with_selection_failure(
                             failure_kind,
                             format!("MCP 获取凭据失败: {error_message}"),
@@ -17148,6 +17193,12 @@ impl KiroProvider {
                     .filter(|id| !plan.allows_credential(*id)),
             );
         }
+        // 跨轮次只重置本轮的失败账号，路由、空回和强制目标限制对整个请求生效。
+        let fixed_exclusions = if berserk_plan.active() && berserk_plan.rounds() > 1 {
+            excluded_ids.clone()
+        } else {
+            HashSet::new()
+        };
         // Replaced after an attempt the upstream had already started processing, so the retry
         // carries a fresh request identity (see `refresh_kiro_request_identity`). Starts without
         // the historical reasoning this conversation already had rejected for its signature.
@@ -17220,6 +17271,7 @@ impl KiroProvider {
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
                     inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_deadline),
+                    inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
                 )
                 .await;
             if let Some(budget) = inference_attempt_budget {
@@ -17229,11 +17281,12 @@ impl KiroProvider {
                 Ok(c) => c,
                 Err(e) => {
                     let call_failure_kind = Self::auxiliary_call_failure_kind(&e);
-                    let selection_failure = self.token_manager.selection_failure_summary(
+                    let selection_failure = self.token_manager.selection_failure_summary_for_route(
                         request_id.unwrap_or_default(),
                         "local_account",
                         model.as_deref(),
                         &e.to_string(),
+                        inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
                     );
                     if last_error.is_none() {
                         last_selection_failure = Some(selection_failure);
@@ -19863,7 +19916,7 @@ impl KiroProvider {
                                 round_delay_ms = delay.as_millis() as u64,
                                 "狂暴模式：账号池全部 429，进入下一轮账号重试"
                             );
-                            excluded_ids.clear();
+                            excluded_ids.clone_from(&fixed_exclusions);
                             retry_target_available = true;
                             berserk_round_delay = Some(delay);
                         }

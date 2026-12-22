@@ -13107,10 +13107,10 @@ fn external_pool_eligibility_from_row(row: &PgRow) -> anyhow::Result<ExternalPoo
     let request_body_mode: String = row
         .try_get("request_body_mode")
         .map_err(|_| anyhow::anyhow!("request_body_mode 字段类型无效"))?;
-    let _request_body_mode = ExternalPoolRequestBodyMode::parse_known(&request_body_mode)
+    let request_body_mode = ExternalPoolRequestBodyMode::parse_known(&request_body_mode)
         .ok_or_else(|| anyhow::anyhow!("request_body_mode 值无效"))?;
     let raw_model_mode: String = row.try_get("raw_model_mode")?;
-    ExternalPoolRawModelMode::parse_known(&raw_model_mode)
+    let raw_model_mode = ExternalPoolRawModelMode::parse_known(&raw_model_mode)
         .ok_or_else(|| anyhow::anyhow!("raw_model_mode 值无效"))?;
     let auto_disable_policy: String = row.try_get("auto_disable_policy")?;
     ExternalPoolAutoDisablePolicy::parse_known(&auto_disable_policy)
@@ -13145,7 +13145,7 @@ fn external_pool_eligibility_from_row(row: &PgRow) -> anyhow::Result<ExternalPoo
     let model_mapping_mode: String = row.try_get("model_mapping_mode")?;
     let model_mapping_mode = ExternalPoolModelMappingMode::parse_known(&model_mapping_mode)
         .ok_or_else(|| anyhow::anyhow!("model_mapping_mode 值无效"))?;
-    row.try_get::<bool, _>("model_mapping_require_match")?;
+    let require_match = row.try_get::<bool, _>("model_mapping_require_match")?;
     let model_mapping_rules_value: serde_json::Value = row.try_get("model_mapping_rules")?;
     let model_mapping_rules =
         serde_json::from_value::<Vec<ModelMappingRule>>(model_mapping_rules_value)
@@ -13173,6 +13173,11 @@ fn external_pool_eligibility_from_row(row: &PgRow) -> anyhow::Result<ExternalPoo
             &row.try_get::<String, _>("model_filter_mode")?,
         )?,
         model_mapping_mode,
+        requires_mapping: model_mapping_mode.requires_mapping(
+            require_match,
+            request_body_mode,
+            raw_model_mode,
+        ),
         model_mapping_rules: Arc::new(model_mapping_rules),
         normalize_model_version_dots: row.try_get("normalize_model_version_dots")?,
         supported_models: Arc::new(normalize_supported_models(supported_models)),

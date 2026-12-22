@@ -1274,6 +1274,7 @@ async fn cooldown_v6_mcp_only_budget_does_not_change_existing_capacity_wait() {
                 None,
                 None,
                 Some(Instant::now() + StdDuration::from_millis(40)),
+                None,
             )
             .await
     });
@@ -1408,6 +1409,7 @@ async fn clock_v8_remaining_budget_sample_cannot_restart_after_entry_lock_delay(
                 None,
                 None,
                 Some(remaining),
+                None,
             )
             .await
     });
@@ -1693,6 +1695,7 @@ async fn redis_grace_does_not_truncate_a_healthy_first_dispatch_cooldown() {
             None,
             None,
             Some(deadline),
+            None,
         ),
     )
     .await
@@ -1723,6 +1726,7 @@ async fn redis_grace_respects_an_earlier_absolute_cooldown_deadline() {
             None,
             None,
             Some(deadline),
+            None,
         )
         .await
         .err()

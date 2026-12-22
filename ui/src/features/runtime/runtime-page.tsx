@@ -1227,8 +1227,8 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                     onChange={setExternalPools('externalPoolDispatchMaxWaitSecs')}
                   />
                   <NumField
-                    label="外部池最多故障转移"
-                    desc="同一请求在多个外部池之间最多尝试多少次；0 表示不重试其它外部池。"
+                    label="外部池最多尝试"
+                    desc="含首个账号。0 表示自动换池，连续同类失败时短暂跳过失败备选。1 表示仅尝试一个账号。"
                     value={draft.externalPools.externalPoolRetryMaxAttempts}
                     min={0}
                     max={10_000}
@@ -1260,7 +1260,7 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                   </label>
                   <NumField
                     label="同池重试次数"
-                    desc="命中下面状态码时，先在同一个外部池上重试；重试耗尽后才冷却并尝试其他外部池。"
+                    desc="0 关闭。开启后，命中可重试状态码时在同一账号最多重试 1 次。自动换池模式下，连续同类失败会暂停同池重试。"
                     value={draft.externalPools.externalPoolSamePoolRetryCount}
                     min={0}
                     max={10}

@@ -6,6 +6,44 @@ pub(super) fn outbound_model_for_raw(
     pool: &ExternalPool,
     raw_model: Option<&str>,
 ) -> Result<Option<String>, ExternalPoolError> {
+    process_external_pool_model(route, pool, raw_model)
+        .map(Some)
+        .map_err(|err| model_processing_error(pool, err))
+}
+
+pub(super) fn required_mapping_misses(route: &ExternalRouteRequest, pool: &ExternalPool) -> bool {
+    if !pool.requires_mapping() {
+        return false;
+    }
+
+    // Match the model source used by body_pipeline without parsing or rewriting the body.
+    // Incomplete probes and missing models still go through normal request preparation.
+    let original = match (pool.request_body_mode, route.payload.as_ref()) {
+        (ExternalPoolRequestBodyMode::Normalized, Some(payload)) => Some(payload.model.as_str()),
+        _ => route
+            .effective_raw_probe
+            .as_deref()
+            .filter(|probe| {
+                probe.matches_body(&route.effective_raw_body)
+                    && probe.complete_top_level_object
+                    && probe.scan_error().is_none()
+            })
+            .and_then(|probe| probe.model.as_deref()),
+    };
+    let Some(model) = original.filter(|model| !model.trim().is_empty()) else {
+        return false;
+    };
+    matches!(
+        process_external_pool_model(route, pool, Some(model)),
+        Err(ModelProcessingError::MappingMiss { .. })
+    )
+}
+
+fn process_external_pool_model(
+    route: &ExternalRouteRequest,
+    pool: &ExternalPool,
+    raw_model: Option<&str>,
+) -> Result<String, ModelProcessingError> {
     let original_model = raw_model
         .map(str::trim)
         .filter(|model| !model.is_empty())
@@ -16,15 +54,6 @@ pub(super) fn outbound_model_for_raw(
         .map(str::trim)
         .filter(|model| !model.is_empty())
         .or(original_model);
-    process_external_pool_model(pool, original_model, processed_model)
-}
-
-#[allow(clippy::result_large_err)]
-fn process_external_pool_model(
-    pool: &ExternalPool,
-    original_model: Option<&str>,
-    processed_model: Option<&str>,
-) -> Result<Option<String>, ExternalPoolError> {
     let fallback_transform = (pool.normalize_model_version_dots
         && matches!(
             pool.model_mapping_mode,
@@ -33,7 +62,7 @@ fn process_external_pool_model(
                 | ExternalPoolModelMappingMode::ProcessedMapping
         ))
     .then_some(normalize_outbound_model as fn(&str) -> String);
-    let result = process_model(
+    process_model(
         ModelProcessingInput {
             original_model,
             processed_model,
@@ -45,8 +74,7 @@ fn process_external_pool_model(
             fallback_transform,
         },
     )
-    .map_err(|err| model_processing_error(pool, err))?;
-    Ok(Some(result.model))
+    .map(|result| result.model)
 }
 
 pub(crate) fn normalize_mapping_rules(rules: Vec<ModelMappingRule>) -> Vec<ModelMappingRule> {

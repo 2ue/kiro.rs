@@ -75,7 +75,8 @@ use super::capacity::{
     credential_catalog_lists_model, credential_is_dispatch_candidate, credential_is_dispatchable,
     credential_is_temporarily_available, credential_is_usable_for_model,
     credential_proxy_availability, credential_proxy_is_dispatchable,
-    effective_max_concurrent_requests, effective_weight_for_limit, entry_has_concurrency_capacity,
+    effective_max_concurrent_requests, effective_weight_for_limit,
+    eligible_credential_has_capacity, entry_has_concurrency_capacity,
     global_has_concurrency_capacity, normalize_capacity_weight_units, proxy_unavailable_error,
 };
 #[cfg(test)]
@@ -1096,8 +1097,8 @@ pub struct MultiTokenManager {
     session_concurrency: SessionConcurrency,
     /// 凭据容量 credit 与广播 generation；多槽释放不会折叠成一个通知。
     capacity_signal: Arc<CapacitySignal>,
-    /// Models for which the last full scan found no free slot, see
-    /// [`MultiTokenManager::dispatch_queue_full_retry_after`].
+    /// Routes and models for which the last full scan found no free slot, see
+    /// [`MultiTokenManager::dispatch_queue_full_retry_after_for_route`].
     no_free_slot_cache: Mutex<NoFreeSlotCache>,
     /// See [`DispatchWaitCache`].
     dispatch_wait_cache: Mutex<DispatchWaitCache>,
@@ -1204,8 +1205,8 @@ const NO_FREE_SLOT_CACHE_TTL: StdDuration = StdDuration::from_millis(200);
 struct NoFreeSlotCache {
     epoch: u64,
     computed_at: Option<Instant>,
-    /// Requested models (`None` = any model) found without a free slot at `epoch`.
-    models: Vec<Option<String>>,
+    /// A full queue for one route says nothing about candidates on another.
+    targets: Vec<(Option<String>, Option<String>)>,
 }
 
 impl NoFreeSlotCache {
@@ -1216,18 +1217,23 @@ impl NoFreeSlotCache {
                 .is_some_and(|at| now.saturating_duration_since(at) < NO_FREE_SLOT_CACHE_TTL)
     }
 
-    fn covers(&self, epoch: u64, now: Instant, model: Option<&str>) -> bool {
-        self.is_current(epoch, now) && self.models.iter().any(|known| known.as_deref() == model)
+    fn covers(&self, epoch: u64, now: Instant, model: Option<&str>, route: Option<&str>) -> bool {
+        self.is_current(epoch, now)
+            && self
+                .targets
+                .iter()
+                .any(|(m, r)| m.as_deref() == model && r.as_deref() == route)
     }
 
-    fn record(&mut self, epoch: u64, now: Instant, model: Option<&str>) {
+    fn record(&mut self, epoch: u64, now: Instant, model: Option<&str>, route: Option<&str>) {
         if !self.is_current(epoch, now) {
             self.epoch = epoch;
             self.computed_at = Some(now);
-            self.models.clear();
+            self.targets.clear();
         }
-        if self.models.len() < 64 && !self.models.iter().any(|known| known.as_deref() == model) {
-            self.models.push(model.map(str::to_string));
+        if self.targets.len() < 64 && !self.covers(epoch, now, model, route) {
+            self.targets
+                .push((model.map(str::to_owned), route.map(str::to_owned)));
         }
     }
 }
@@ -3759,6 +3765,7 @@ impl MultiTokenManager {
         state
     }
 
+    #[cfg(test)]
     pub fn selection_failure_summary(
         &self,
         request_id: impl Into<String>,
@@ -3766,7 +3773,18 @@ impl MultiTokenManager {
         model: Option<&str>,
         error_message: &str,
     ) -> SelectionFailureSummary {
-        let state = self.compute_local_pool_route_state(model, None, true);
+        self.selection_failure_summary_for_route(request_id, route, model, error_message, None)
+    }
+
+    pub fn selection_failure_summary_for_route(
+        &self,
+        request_id: impl Into<String>,
+        route: impl Into<String>,
+        model: Option<&str>,
+        error_message: &str,
+        endpoint: Option<&str>,
+    ) -> SelectionFailureSummary {
+        let state = self.compute_local_pool_route_state(model, endpoint, true);
         let (stage, primary_reason) =
             Self::selection_failure_stage_and_reason(&state, error_message);
         let config = self.runtime_config_snapshot();
@@ -3776,7 +3794,7 @@ impl MultiTokenManager {
             0
         };
         let (reason_counts, sampled_accounts, rejected_account_count, waitable_account_count) =
-            self.selection_failure_account_breakdown(model, sample_limit);
+            self.selection_failure_account_breakdown(model, sample_limit, endpoint);
         let retry_after_ms = state.retry_after_secs.map(|secs| secs.saturating_mul(1000));
 
         SelectionFailureSummary {
@@ -3907,6 +3925,7 @@ impl MultiTokenManager {
         &self,
         model: Option<&str>,
         sample_limit: usize,
+        endpoint: Option<&str>,
     ) -> (
         BTreeMap<AccountRejectReason, usize>,
         Vec<RejectedAccountSample>,
@@ -3939,6 +3958,9 @@ impl MultiTokenManager {
         let mut waitable_account_count = 0usize;
 
         for entry in entries.iter() {
+            if endpoint.is_some_and(|route| !entry.credentials.allows_route(route)) {
+                continue;
+            }
             let (reason, cooldown_remaining) = if entry.disabled {
                 (AccountRejectReason::Disabled, None)
             } else if !entry
@@ -4667,12 +4689,21 @@ impl MultiTokenManager {
         self.config.read().dispatch_global_max_concurrent_requests
     }
 
+    #[cfg(test)]
+    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
+        self.dispatch_queue_full_retry_after_for_route(model, None)
+    }
+
     /// Fast path for the request entry: `Some(retry_after_secs)` when the dispatch queue is
     /// full and no credential has a free slot for `model`, so the request would be turned away by
     /// the scheduler anyway. Reads only local counters (no Redis, no PgSQL) so it stays cheap
     /// when thousands of requests per minute are arriving during an overload. The model matters:
     /// checking without it treated every credential with a model catalog as having no free slot.
-    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
+    pub fn dispatch_queue_full_retry_after_for_route(
+        &self,
+        model: Option<&str>,
+        route: Option<&str>,
+    ) -> Option<u64> {
         let max_queued = self.max_queued_requests();
         let queued = self.queued_requests.load(Ordering::Acquire);
         if max_queued == 0 || queued < max_queued {
@@ -4685,13 +4716,17 @@ impl MultiTokenManager {
         // cooldowns free capacity without a signal).
         let epoch = self.capacity_signal.capacity_epoch();
         let now = Instant::now();
-        if self.no_free_slot_cache.lock().covers(epoch, now, model) {
+        if self
+            .no_free_slot_cache
+            .lock()
+            .covers(epoch, now, model, route)
+        {
             return Some(
                 self.dispatch_progress
                     .queue_full_retry_after_secs(queued, now),
             );
         }
-        let has_free_slot = {
+        {
             let entries = self.entries.lock();
             let proxy_resources = self.proxy_resources.lock();
             let config = self.config.read();
@@ -4700,27 +4735,43 @@ impl MultiTokenManager {
                 .iter()
                 .map(|entry| entry.in_flight_requests)
                 .sum::<u32>();
-            global_has_concurrency_capacity(
+            let global_has_capacity = global_has_concurrency_capacity(
                 global_in_flight,
                 config.dispatch_global_max_concurrent_requests,
                 1,
-            ) && entries.iter().any(|entry| {
-                credential_is_dispatchable(
-                    &proxy_resources,
-                    entry,
-                    model,
-                    now,
-                    config.credential_max_concurrent_requests,
-                    config.credential_rpm.unwrap_or(0),
-                    1,
-                    &config.subscription_model_lists,
-                )
-            })
-        };
-        if has_free_slot {
-            return None;
+            );
+            let mut eligible = entries
+                .iter()
+                .filter(|entry| {
+                    route.is_none_or(|route| entry.credentials.allows_route(route))
+                        && credential_is_usable_for_model(
+                            entry,
+                            model,
+                            &config.subscription_model_lists,
+                        )
+                        && credential_proxy_is_dispatchable(&entry.credentials, &proxy_resources)
+                })
+                .peekable();
+            // No match needs the typed fallback decision, even when unrelated work filled the queue.
+            eligible.peek()?;
+            if global_has_capacity
+                && eligible.any(|entry| {
+                    eligible_credential_has_capacity(
+                        entry,
+                        model,
+                        now,
+                        config.credential_max_concurrent_requests,
+                        config.credential_rpm.unwrap_or(0),
+                        1,
+                    )
+                })
+            {
+                return None;
+            }
         }
-        self.no_free_slot_cache.lock().record(epoch, now, model);
+        self.no_free_slot_cache
+            .lock()
+            .record(epoch, now, model, route);
         Some(
             self.dispatch_progress
                 .queue_full_retry_after_secs(queued, Instant::now()),
@@ -7948,6 +7999,7 @@ impl MultiTokenManager {
             auxiliary_attempt_budget,
             request_kiro_version,
             None,
+            None,
         )
         .await
     }
@@ -7966,6 +8018,7 @@ impl MultiTokenManager {
         auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
         request_kiro_version: Option<&str>,
         cooldown_dispatch_deadline: Option<Instant>,
+        dispatch_route: Option<&str>,
     ) -> anyhow::Result<CallContext> {
         let cooldown_wait_started_at = Instant::now();
         let request_weight_units = normalize_capacity_weight_units(request_weight_units);
@@ -8307,10 +8360,6 @@ impl MultiTokenManager {
                             let entries = self.entries.lock();
                             let proxy_resources = self.proxy_resources.lock();
                             let config = self.runtime_config_snapshot();
-                            // 注意：必须在 bail! 之前计算 available_count，
-                            // 因为 available_count() 会尝试获取 entries 锁，
-                            // 而此时我们已经持有该锁，会导致死锁
-                            let available = entries.iter().filter(|e| !e.disabled).count();
                             let now = Instant::now();
                             let max_concurrent_requests = config.credential_max_concurrent_requests;
                             let global_rpm = config.credential_rpm.unwrap_or(0);
@@ -8323,62 +8372,56 @@ impl MultiTokenManager {
                                 config.dispatch_global_max_concurrent_requests,
                                 request_weight_units,
                             );
-                            let model_usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
+                            // Route rules define the candidate pool. Only exclusions *within* this
+                            // pool are temporary (previous attempts, forced targets, slot races).
+                            let mut total = 0;
+                            let mut available = 0;
+                            let mut model_usable = 0;
+                            let mut usable = 0;
+                            let mut dispatchable = 0;
+                            let mut excluded_usable = 0;
+                            let mut hard_excluded_usable = 0;
+                            for entry in entries.iter() {
+                                if dispatch_route
+                                    .is_some_and(|route| !entry.credentials.allows_route(route))
+                                {
+                                    continue;
+                                }
+                                total += 1;
+                                available += usize::from(!entry.disabled);
+                                if !credential_is_usable_for_model(
+                                    entry,
+                                    model,
+                                    &config.subscription_model_lists,
+                                ) {
+                                    continue;
+                                }
+                                model_usable += 1;
+                                if !credential_proxy_is_dispatchable(
+                                    &entry.credentials,
+                                    &proxy_resources,
+                                ) {
+                                    continue;
+                                }
+                                usable += 1;
+                                if selection_excluded_ids.contains(&entry.id) {
+                                    excluded_usable += 1;
+                                    hard_excluded_usable +=
+                                        usize::from(local_excluded_ids.contains(&entry.id));
+                                } else if global_has_capacity
+                                    && eligible_credential_has_capacity(
+                                        entry,
                                         model,
-                                        &config.subscription_model_lists,
+                                        now,
+                                        max_concurrent_requests,
+                                        global_rpm,
+                                        request_weight_units,
                                     )
-                                })
-                                .count();
-                            let usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
-                                        model,
-                                        &config.subscription_model_lists,
-                                    ) && credential_proxy_is_dispatchable(
-                                        &e.credentials,
-                                        &proxy_resources,
-                                    )
-                                })
-                                .count();
-                            let proxy_blocked = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
-                                        model,
-                                        &config.subscription_model_lists,
-                                    ) && !credential_proxy_is_dispatchable(
-                                        &e.credentials,
-                                        &proxy_resources,
-                                    )
-                                })
-                                .count();
-                            let dispatchable = if global_has_capacity {
-                                entries
-                                    .iter()
-                                    .filter(|e| {
-                                        !selection_excluded_ids.contains(&e.id)
-                                            && credential_is_dispatchable(
-                                                &proxy_resources,
-                                                e,
-                                                model,
-                                                now,
-                                                max_concurrent_requests,
-                                                global_rpm,
-                                                request_weight_units,
-                                                &config.subscription_model_lists,
-                                            )
-                                    })
-                                    .count()
-                            } else {
-                                0
-                            };
+                                {
+                                    dispatchable += 1;
+                                }
+                            }
+                            let proxy_blocked = model_usable - usable;
                             let effective_concurrency_range = format_effective_concurrency_range(
                                 effective_concurrency_range_for_candidates(
                                     &entries,
@@ -8389,37 +8432,7 @@ impl MultiTokenManager {
                                     &config.subscription_model_lists,
                                 ),
                             );
-                            let excluded_usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    selection_excluded_ids.contains(&e.id)
-                                        && credential_is_usable_for_model(
-                                            e,
-                                            model,
-                                            &config.subscription_model_lists,
-                                        )
-                                        && credential_proxy_is_dispatchable(
-                                            &e.credentials,
-                                            &proxy_resources,
-                                        )
-                                })
-                                .count();
                             if usable > 0 && excluded_usable >= usable {
-                                let hard_excluded_usable = entries
-                                    .iter()
-                                    .filter(|e| {
-                                        local_excluded_ids.contains(&e.id)
-                                            && credential_is_usable_for_model(
-                                                e,
-                                                model,
-                                                &config.subscription_model_lists,
-                                            )
-                                            && credential_proxy_is_dispatchable(
-                                                &e.credentials,
-                                                &proxy_resources,
-                                            )
-                                    })
-                                    .count();
                                 if hard_excluded_usable < usable {
                                     break 'selection AcquireDecision::WaitForDispatch {
                                         reason: DispatchWaitReason::CoolingDown,

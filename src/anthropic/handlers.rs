@@ -2292,9 +2292,9 @@ async fn raw_external_pool_has_eligible_pool(
     let Some(model) = model else {
         return false;
     };
-    manager.has_cached_eligible_pool_for_route_and_model(config, endpoint, model)
+    manager.has_cached_eligible_pool_for_route_and_model(config, endpoint, model, Some(model))
         || manager
-            .has_eligible_pool_for_route_and_model(config, endpoint, model)
+            .has_eligible_pool_for_route_and_model(config, endpoint, model, Some(model))
             .await
 }
 
@@ -2309,15 +2309,20 @@ async fn raw_external_pool_ready_for_route_reason(
         let Some(model) = model else {
             return false;
         };
-        manager.has_cached_immediately_available_pool_for_route_and_model(config, endpoint, model)
-            || manager
-                .has_immediately_available_pool_for_route_and_model(
-                    config,
-                    endpoint,
-                    model,
-                    EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT,
-                )
-                .await
+        manager.has_cached_immediately_available_pool_for_route_and_model(
+            config,
+            endpoint,
+            model,
+            Some(model),
+        ) || manager
+            .has_immediately_available_pool_for_route_and_model(
+                config,
+                endpoint,
+                model,
+                Some(model),
+                EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT,
+            )
+            .await
     } else {
         raw_external_pool_has_eligible_pool(manager, config, endpoint, model).await
     }
@@ -2661,6 +2666,7 @@ impl ExternalFallbackContext {
         let config = self.config.clone();
         let endpoint = self.endpoint.clone();
         let model = self.payload.model.clone();
+        let processed = self.external_mapping_model(&model).to_owned();
         budget.configure_local_retry_handoff(
             config.local_retry_handoff_after_failures.clamp(
                 MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES,
@@ -2671,14 +2677,19 @@ impl ExternalFallbackContext {
                 let config = config.clone();
                 let endpoint = endpoint.clone();
                 let model = model.clone();
+                let processed = processed.clone();
                 Box::pin(async move {
                     manager.has_cached_immediately_available_pool_for_route_and_model(
-                        &config, &endpoint, &model,
+                        &config,
+                        &endpoint,
+                        &model,
+                        Some(&processed),
                     ) || manager
                         .has_immediately_available_pool_for_route_and_model(
                             &config,
                             &endpoint,
                             &model,
+                            Some(&processed),
                             EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT,
                         )
                         .await
@@ -2687,11 +2698,20 @@ impl ExternalFallbackContext {
         );
     }
 
+    fn external_mapping_model<'a>(&'a self, original: &'a str) -> &'a str {
+        self.model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.upstream_model.as_deref())
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or(original)
+    }
+
     fn has_cached_eligible_external_pool_for_model(&self, model: &str) -> bool {
         self.manager.has_cached_eligible_pool_for_route_and_model(
             &self.config,
             &self.endpoint,
             model,
+            Some(self.external_mapping_model(model)),
         )
     }
 
@@ -2699,7 +2719,12 @@ impl ExternalFallbackContext {
         self.has_cached_eligible_external_pool_for_model(model)
             || self
                 .manager
-                .has_eligible_pool_for_route_and_model(&self.config, &self.endpoint, model)
+                .has_eligible_pool_for_route_and_model(
+                    &self.config,
+                    &self.endpoint,
+                    model,
+                    Some(self.external_mapping_model(model)),
+                )
                 .await
     }
 
@@ -2709,6 +2734,7 @@ impl ExternalFallbackContext {
                 &self.config,
                 &self.endpoint,
                 model,
+                Some(self.external_mapping_model(model)),
             )
     }
 
@@ -2720,6 +2746,7 @@ impl ExternalFallbackContext {
                     &self.config,
                     &self.endpoint,
                     model,
+                    Some(self.external_mapping_model(model)),
                     EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT,
                 )
                 .await
@@ -10102,13 +10129,13 @@ async fn post_messages_inner_impl(
     websearch::normalize_web_search_max_uses(&mut payload);
     // Per-credential route rules behave like the pool-wide rule once no local credential
     // accepts this route: the external pool's own route rules decide whether it takes over.
-    let local_route_allowed = runtime_config
+    let local_route_permitted_by_config = runtime_config
         .external_pools
         .local_pool_route_allowed(&endpoint)
-        && !provider.route_rejected_by_all_credentials(&endpoint)
-        // 风险 handoff 已把请求指向外部池后，本地侧不再承接。
-        && inference_attempt_budget.permits_pool(super::pool_screening::PoolSide::Local);
-    if !local_route_allowed {
+        && !provider.route_rejected_by_all_credentials(&endpoint);
+    if !local_route_permitted_by_config
+        || !inference_attempt_budget.permits_pool(super::pool_screening::PoolSide::Local)
+    {
         if let Some(external) = external_fallback.as_mut() {
             let mut external_payload = payload.clone();
             super::prompt_injection::apply_to_messages_request(
@@ -10132,7 +10159,7 @@ async fn post_messages_inner_impl(
             "request route is blocked by local pool route policy",
         );
         let pools = &runtime_config.external_pools;
-        if !pools.local_pool_route_allowed(&endpoint)
+        if !local_route_permitted_by_config
             && !external_pool_enabled_for_endpoint(pools, &endpoint)
             && inference_attempt_budget.snapshot().consumed == 0
             && inference_attempt_budget.auxiliary_snapshot().consumed == 0
@@ -10992,14 +11019,22 @@ async fn post_messages_inner_impl(
         let external_stop = if external.external_pools_enabled
             && let Some(manager) = state.external_pool_manager.as_ref()
         {
+            let wait_secs =
+                (no_local && fallback_allowed && external.external_pool_route_allowed(&endpoint))
+                    .then(|| external.effective_dispatch_max_wait_secs());
             manager
-                .confirm_external_retry_stop(&client_model, &endpoint)
+                .confirm_external_retry_stop(&client_model, &endpoint, wait_secs)
                 .await
         } else {
-            Some(envelope::GatewayRetryStop::Source)
+            Some((envelope::GatewayRetryStop::Source, None))
         };
-        if no_local && external_stop == Some(envelope::GatewayRetryStop::Source) {
+        if no_local && let Some((envelope::GatewayRetryStop::Source, retry_after)) = external_stop {
             envelope::GatewayRetryStop::Source.apply(response.headers_mut());
+            if let Some(seconds) = retry_after {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, seconds.into());
+            }
         } else if external_stop.is_some()
             || !fallback_allowed
             || !external.external_pool_route_allowed(&endpoint)

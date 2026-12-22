@@ -1816,7 +1816,6 @@ fn websearch_handler_test_router_with_external_options_and_model_fallback(
     config.external_pools.external_pools_enabled = true;
     config.defined_cache_routes = vec!["/dfcache/demo".to_string()];
     config.external_pools.fallback_on_unsupported_model = true;
-    configure(&mut config.external_pools);
     config.external_pools.external_direct_policy_enabled = external_direct_policy_enabled;
     config.external_pools.local_pool_preflight_enabled = local_pool_preflight_enabled;
     config.external_pools.fallback_on_no_available_credentials = true;
@@ -1833,6 +1832,7 @@ fn websearch_handler_test_router_with_external_options_and_model_fallback(
         .external_pools
         .external_pool_stream_request_timeout_secs = 10;
     config.external_pools.external_pool_stream_idle_timeout_secs = 10;
+    configure(&mut config.external_pools);
 
     let manager = Arc::new(
         MultiTokenManager::new(config.clone(), credentials, None, None, false)
@@ -1975,6 +1975,28 @@ fn empty_external_pool_with_no_local_model_stops_gateway_replay_and_recovers() {
             .unwrap()
             .unwrap();
         manager.notify_external_pool_data_changed_with_local_pool("enable", &enabled);
+        postgres
+            .auto_disable_external_pool(pool_id, "auth_error", "fixture", 90)
+            .await
+            .unwrap();
+        manager.invalidate_static_pool_snapshot();
+        let response = request(path, unsupported, false).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[envelope::SHOULD_RETRY_HEADER], "false");
+        let wait = response.headers()["retry-after"]
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!((1..=90).contains(&wait));
+        assert_eq!(external.state.hits(), 0);
+        assert_eq!(local.state.normal_hits(), 2);
+        let restored = postgres
+            .clear_external_pool_auto_disabled_unmasked(pool_id)
+            .await
+            .unwrap()
+            .unwrap();
+        manager.notify_external_pool_data_changed_with_local_pool("restore", &restored);
         for stream in [false, true] {
             let response = request(path, unsupported, stream).await.unwrap();
             let id = response_request_id(&response);
@@ -2001,7 +2023,7 @@ fn empty_external_pool_with_no_local_model_stops_gateway_replay_and_recovers() {
 }
 
 #[test]
-fn model_available_on_alternate_local_route_does_not_stop_gateway_replay() {
+fn model_available_on_alternate_local_route_stops_only_current_route() {
     run_handler_fixture_on_large_stack_thread("alternate-local-route", || async {
         let local = WebSearchHandlerUpstream::start().await;
         let external = ExternalMessagesUpstream::start().await;
@@ -2069,7 +2091,8 @@ fn model_available_on_alternate_local_route_does_not_stop_gateway_replay() {
         };
 
         let current = request("/v1/messages").await.unwrap();
-        assert_eq!(current.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(current.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(current.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
         assert!(
             !current
                 .headers()
@@ -2088,6 +2111,95 @@ fn model_available_on_alternate_local_route_does_not_stop_gateway_replay() {
         assert!(String::from_utf8_lossy(&body).contains("normal-tool-path"));
         assert_eq!(local.state.normal_hits(), 1);
         assert_eq!(external.state.hits(), 0);
+        postgres.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn route_model_mismatch_uses_model_fallback_policy_even_without_preflight() {
+    use crate::model::config::ExternalPoolRouteMode;
+    use crate::model::model_support::ModelFilterMode;
+    run_handler_fixture_on_large_stack_thread("route-model-policy", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((manager, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let model = "claude-sonnet-4-20250514";
+        let current = KiroCredentials {
+            id: Some(1),
+            access_token: Some("current-test-token".into()),
+            route_mode: ExternalPoolRouteMode::AllowList,
+            route_rules: vec!["/v1".into()],
+            model_filter_mode: ModelFilterMode::Denylist,
+            supported_models: vec![model.into()],
+            ..Default::default()
+        };
+        let other = KiroCredentials {
+            id: Some(2),
+            access_token: Some("other-test-token".into()),
+            route_mode: ExternalPoolRouteMode::AllowList,
+            route_rules: vec!["/ha".into()],
+            supported_models: vec![model.into()],
+            ..Default::default()
+        };
+        for (preflight, allow_model_fallback) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let (router, recorder) =
+                websearch_handler_test_router_with_external_options_and_model_fallback(
+                    &local.base_url,
+                    manager.clone(),
+                    vec![current.clone(), other.clone()],
+                    preflight,
+                    false,
+                    |config| {
+                        config.fallback_on_unsupported_model = allow_model_fallback;
+                        config.fallback_on_no_available_credentials = !allow_model_fallback;
+                    },
+                );
+            let before = external.state.hits();
+            let response = router
+                .oneshot(multimodal_handler_request(
+                    "/v1/messages",
+                    json!({
+                        "model":model, "max_tokens":32,
+                        "messages":[{"role":"user","content":"route model policy"}]
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let id = response_request_id(&response);
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
+            if allow_model_fallback {
+                assert_eq!(response.status(), StatusCode::OK);
+            } else {
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+            }
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            let record = usage_record_for_request(&recorder, &id);
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(attempts.local_attempts, 0);
+            assert_eq!(attempts.external_attempts, u32::from(allow_model_fallback));
+            assert_eq!(
+                external.state.hits() - before,
+                usize::from(allow_model_fallback)
+            );
+        }
+        assert_eq!(local.state.normal_hits(), 0);
         postgres.drop_test_schema().await.unwrap();
     });
 }
@@ -20587,9 +20699,123 @@ async fn run_full_dispatch_queue_is_rejected_before_body_processing() {
     let record = usage_record_for_request(&usage_recorder, &request_id);
     assert_eq!(record.status, UsageRecordStatus::Error);
 
+    token_manager
+        .set_credential_supported_models(1, vec!["claude-opus-4.6".into()])
+        .unwrap();
+    let mismatch = app
+        .clone()
+        .oneshot(handler_eventstream_fault_request_for_path(
+            "/cc/v1/messages",
+            false,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mismatch.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(mismatch.headers()[envelope::SHOULD_RETRY_HEADER], "false");
+    assert!(!mismatch.headers().contains_key("retry-after"));
+
     // With room in the queue the request goes on to the scheduler as before.
     token_manager.set_queued_requests_for_test(0);
     assert_eq!(token_manager.dispatch_queue_full_retry_after(None), None);
+}
+
+#[test]
+fn all_credentials_reject_route_stops_only_that_route() {
+    run_handler_fixture_on_large_stack_thread("credential-route-stop", || async {
+        let (app, _, manager) =
+            handler_eventstream_fault_router_with_manager("http://127.0.0.1:9", 1, 1, |_| {}, None);
+        manager
+            .set_credential_route_policy(
+                1,
+                crate::model::config::ExternalPoolRouteMode::AllowList,
+                vec!["/ha".into()],
+            )
+            .unwrap();
+        let response = app
+            .oneshot(handler_eventstream_fault_request_for_path(
+                "/cc/v1/messages",
+                false,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+        assert!(
+            !response
+                .headers()
+                .contains_key(envelope::SHOULD_RETRY_HEADER)
+        );
+    });
+}
+
+#[test]
+fn disabled_only_route_match_stops_at_external_deny_and_recovers_locally() {
+    use crate::model::config::ExternalPoolRouteMode;
+
+    run_handler_fixture_on_large_stack_thread("disabled-route-recovery", || async {
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((pools, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let (app, _, manager) = handler_eventstream_fault_router_with_manager(
+            &local.base_url,
+            2,
+            1,
+            |config| {
+                let pools = &mut config.external_pools;
+                pools.external_pools_enabled = true;
+                pools.local_pool_preflight_enabled = true;
+                pools.fallback_on_no_available_credentials = true;
+                pools.external_pool_route_mode = ExternalPoolRouteMode::DenyList;
+                pools.external_pool_route_rules = vec!["/cc".into()];
+            },
+            Some(pools),
+        );
+        manager
+            .set_credential_route_policy(1, ExternalPoolRouteMode::AllowList, vec!["/ha".into()])
+            .unwrap();
+        manager.set_disabled(2, true).unwrap();
+        for stream in [false, true] {
+            let response = app
+                .clone()
+                .oneshot(handler_eventstream_fault_request_for_path(
+                    "/cc/v1/messages",
+                    stream,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+        }
+        assert_eq!(local.hits(), 0);
+        assert_eq!(external.state.hits(), 0);
+
+        manager.set_disabled(2, false).unwrap();
+        for stream in [false, true] {
+            let (status, _, body) = call_handler_eventstream_fault(app.clone(), stream).await;
+            assert_eq!(status, StatusCode::OK, "stream={stream} body={body}");
+            assert!(body.contains("recovered-ok"));
+        }
+        assert_eq!(local.hits(), 2);
+        assert_eq!(external.state.hits(), 0);
+        postgres.drop_test_schema().await.unwrap();
+    });
 }
 
 #[test]
@@ -26880,6 +27106,7 @@ async fn ready_external_fee_fixture(
                 &manager.runtime_config_snapshot().external_pools,
                 endpoint,
                 "claude-sonnet-4-20250514",
+                Some("claude-sonnet-4-20250514"),
                 Duration::from_secs(5),
             )
             .await

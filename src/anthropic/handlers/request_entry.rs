@@ -1008,6 +1008,7 @@ async fn screening_external_only_response(
                 &runtime.external_pools,
                 endpoint,
                 probe.model.as_deref().unwrap_or(""),
+                probe.model.as_deref(),
             )
             .await
     {
@@ -1215,6 +1216,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
                 &runtime_config.external_pools,
                 endpoint,
                 model,
+                None,
             )
         });
     // A forced model mapping dispatches the local request under its target model.
@@ -1224,8 +1226,11 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         .map(|forced| forced.target_model);
     let dispatch_model = dispatch_model.as_deref().unwrap_or(model);
     if !external_can_take_route
+        && runtime_config
+            .external_pools
+            .local_pool_route_allowed(endpoint)
         && let Some(retry_after_secs) =
-            provider.dispatch_queue_full_retry_after(Some(dispatch_model))
+            provider.dispatch_queue_full_retry_after(dispatch_model, endpoint)
     {
         if let Some(attribution) = attribution {
             attribution.apply_local_temporary_backoff(retry_after_secs);
@@ -1335,20 +1340,19 @@ fn local_pool_fast_fail_response(
             [("retry-after", retry_after_secs.to_string())],
         );
     }
+    let mut response = envelope::error_response_with_id(status, error_type, message, request_id);
     if matches!(
         kind,
         LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
-    ) && no_local_candidate_for_any_route
-    {
-        return envelope::error_response_with_id_and_headers(
-            status,
-            error_type,
-            message,
-            request_id,
-            [(envelope::SHOULD_RETRY_HEADER, "false".to_string())],
-        );
+    ) {
+        let stop = if no_local_candidate_for_any_route {
+            envelope::GatewayRetryStop::Source
+        } else {
+            envelope::GatewayRetryStop::Route
+        };
+        stop.apply(response.headers_mut());
     }
-    envelope::error_response_with_id(status, error_type, message, request_id)
+    response
 }
 
 fn local_pool_fast_fail_response_parts(
@@ -3421,6 +3425,22 @@ mod tests {
                     "round {round}: {kind:?} terminal retry header"
                 );
             }
+
+            let response = local_pool_fast_fail_response(
+                LocalPoolRouteStateKind::AllDisabled,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                envelope::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE.to_string(),
+                "req_route_disabled",
+                None,
+                false,
+            );
+            assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
 
             // A degraded Redis scheduler is served from local state by the dispatch path, so the
             // entry must not turn it into a pool-wide rejection.
