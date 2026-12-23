@@ -291,7 +291,7 @@ pub(crate) const DISPLAY_MODEL_SPECS: &[DisplayModelSpec] = &[
         ThinkingDefault::Off,
         Some("high"),
         false,
-        Some("2025-05"),
+        Some("2025-08"),
         Some("max"),
         1_770_249_600,
     ),
@@ -317,7 +317,7 @@ pub(crate) const DISPLAY_MODEL_SPECS: &[DisplayModelSpec] = &[
         ThinkingDefault::Off,
         None,
         false,
-        Some("2025-02"),
+        Some("2025-07"),
         Some("max"),
         1_760_486_400,
     ),
@@ -1268,21 +1268,21 @@ fn knowledge_cutoff(display_id: &str) -> &'static str {
     }
     match display_id {
         "claude-opus-5-5" => "2026-06",
-        "claude-sonnet-5-5" => "2025-03",
-        "claude-haiku-5-5" => "2025-02",
+        "claude-sonnet-5-5" => "2026-06",
+        "claude-haiku-5-5" => "2026-06",
         "claude-fable-5-2" => "2026-06",
-        "claude-fable-5-1" => "2025-11",
+        "claude-fable-5-1" => "2026-06",
         "claude-fable-5" => "2026-01",
-        "claude-opus-4-8" => "2025-10",
-        "claude-opus-4-7" => "2025-11",
-        "claude-opus-4-6" => "2025-04",
-        "claude-opus-4-5" => "2025-02",
-        "claude-sonnet-4-6" => "2025-11",
-        "claude-sonnet-4-5" => "2025-02",
-        "claude-haiku-4-5" => "2025-02",
-        "claude-opus-5" => "2025-01",
-        "claude-sonnet-5" => "2024-06",
-        "claude-mythos-5-2" | "claude-mythos-5-1" => "2025-11",
+        "claude-opus-4-8" => "2026-01",
+        "claude-opus-4-7" => "2026-01",
+        "claude-opus-4-6" => "2025-08",
+        "claude-opus-4-5" => "2025-05",
+        "claude-sonnet-4-6" => "2025-08",
+        "claude-sonnet-4-5" => "2025-01",
+        "claude-haiku-4-5" => "2025-07",
+        "claude-opus-5" => "2026-05",
+        "claude-sonnet-5" => "2026-01",
+        "claude-mythos-5-2" | "claude-mythos-5-1" => "2026-06",
         _ => "2025-02",
     }
 }
@@ -2447,7 +2447,7 @@ mod tests {
         assert_eq!(haiku.context_window, 200_000);
         assert_eq!(haiku.thinking_default, ThinkingDefault::Off);
         assert_eq!(haiku.effort_default, None);
-        assert_eq!(haiku.knowledge_cutoff, Some("2025-02"));
+        assert_eq!(haiku.knowledge_cutoff, Some("2025-07"));
         let opus46 = display_spec_for("claude-opus-4-6").unwrap();
         assert!(!opus46.hides_thinking_by_default);
         let fable52 = display_spec_for("claude-fable-5-2").unwrap();
@@ -2734,14 +2734,14 @@ mod tests {
                 card.contains("Your reliable knowledge extends to June 2026"),
                 "{target}: {card}"
             );
-            assert!(!card.contains("February 2025"), "{target}: {card}");
+            assert!(!card.contains("July 2025"), "{target}: {card}");
         }
         forced.target_model = "claude-unknown-6".to_string();
         let card = identity_card(&forced, false);
         // The target publishes no spec, so its metadata contributes no cutoff: the card states
         // only the display model's published one.
         assert!(card.contains("Your reliable knowledge extends to June 2026"));
-        assert!(!card.contains("February 2025"));
+        assert!(!card.contains("July 2025"));
     }
 
     /// A request for the serving model itself states that model's own cutoff.
@@ -2751,9 +2751,9 @@ mod tests {
         config.default_target = "claude-haiku-4-5".to_string();
         config.rules.clear();
         for (model, cutoff) in [
-            ("claude-haiku-4-5", "February 2025"),
-            ("claude-haiku-4-5-20251001", "February 2025"),
-            ("haiku", "February 2025"),
+            ("claude-haiku-4-5", "July 2025"),
+            ("claude-haiku-4-5-20251001", "July 2025"),
+            ("haiku", "July 2025"),
         ] {
             let mut payload = request(model, serde_json::json!({}));
             apply_forced_mapping(&mut payload, &config).expect("forced");
@@ -2775,7 +2775,7 @@ mod tests {
         apply_forced_mapping(&mut payload, &config).expect("forced");
         let card = &payload.system.as_ref().unwrap()[0].text;
         assert!(
-            card.contains("Your reliable knowledge extends to February 2025"),
+            card.contains("Your reliable knowledge extends to July 2025"),
             "{card}"
         );
     }
@@ -3498,7 +3498,7 @@ mod tests {
             card.contains("model named Haiku 4.5") && card.contains("200K tokens"),
             "{card}"
         );
-        assert!(card.contains("February 2025"), "{card}");
+        assert!(card.contains("July 2025"), "{card}");
     }
 
     #[test]
