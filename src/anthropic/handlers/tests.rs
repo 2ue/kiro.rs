@@ -21,6 +21,7 @@ fn request_runtime_pre_output_hold_accepts_extended_window_and_clamps_overflow()
 use crate::anthropic::cache::{self, CacheUsage};
 use crate::anthropic::model_capabilities::ModelCapabilitiesCatalog;
 use crate::anthropic::pricing::PricingCatalog;
+use crate::http_client::ProxyConfig;
 use crate::anthropic::prompt_cache::PromptCacheTracker;
 use crate::anthropic::prompt_cache_creation_control::PromptCacheCreationController;
 use crate::anthropic::request_admission::RequestAdmissionController;
@@ -810,7 +811,7 @@ fn multimodal_handler_test_provider(config: Config) -> Arc<KiroProvider> {
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     Arc::new(KiroProvider::with_proxy(
         manager,
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ))
@@ -1043,7 +1044,7 @@ async fn run_local_dispatch_filters_accounts_by_resolved_upstream_model_for_five
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     let provider = Arc::new(KiroProvider::with_proxy(
         manager,
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ));
@@ -1666,7 +1667,7 @@ fn websearch_handler_test_router_with_config(
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     let provider = Arc::new(KiroProvider::with_proxy(
         manager,
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ));
@@ -1842,7 +1843,7 @@ fn websearch_handler_test_router_with_external_options_and_model_fallback(
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     let provider = Arc::new(KiroProvider::with_proxy(
         manager,
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ));
@@ -5999,7 +6000,7 @@ fn handler_eventstream_fault_router_with_store_and_pricing(
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     let provider = Arc::new(KiroProvider::with_proxy(
         manager.clone(),
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ));
@@ -23992,7 +23993,7 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
             endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
             let provider = Arc::new(KiroProvider::with_proxy(
                 manager.clone(),
-                None,
+                Some(ProxyConfig::new(ProxyConfig::DIRECT)),
                 endpoints,
                 "ide".into(),
             ));
@@ -25965,9 +25966,13 @@ fn screening_admin_router(
     let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
     endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
     endpoints.insert("cli".into(), Arc::new(crate::kiro::endpoint::CliEndpoint));
+    endpoints.insert(
+        "cli-responses".into(),
+        Arc::new(crate::kiro::endpoint::ResponsesEndpoint::cli()),
+    );
     let provider = Arc::new(KiroProvider::with_proxy(
         manager.clone(),
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".into(),
     ));
@@ -25976,6 +25981,8 @@ fn screening_admin_router(
         known_endpoints: vec![
             "ide".into(),
             "cli".into(),
+            "ide-responses".into(),
+            "cli-responses".into(),
             "codewhisperer".into(),
             "runtime".into(),
             "amazonq".into(),
@@ -26033,13 +26040,42 @@ fn admin_import_discovers_paginated_models_before_publishing_oauth_and_api_key_a
                 }
             }
         };
+        let management_catalog_handler = {
+            let calls = catalogs.clone();
+            move |headers: axum::http::HeaderMap, body: axum::Json<serde_json::Value>| {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    let origin = body["origin"].as_str().unwrap_or_default().to_string();
+                    let cursor = body["nextToken"].as_str().map(str::to_string);
+                    match headers["authorization"].to_str().unwrap() {
+                        "Bearer fixture-oauth" => {
+                            assert_eq!(headers["tokentype"], "EXTERNAL_IDP");
+                            assert_eq!(origin, "AI_EDITOR");
+                        }
+                        "Bearer ksk_fixture_catalog" => {
+                            assert_eq!(headers["tokentype"], "API_KEY");
+                            assert_eq!(origin, "KIRO_CLI");
+                        }
+                        "Bearer ksk_fixture_empty" => return Json(json!({"models":[]})),
+                        _ => panic!("manual or opted-out accounts must not be queried"),
+                    }
+                    if let Some(cursor) = cursor {
+                        assert_eq!(cursor, "more+/=");
+                        Json(json!({"models":[{"modelId":"model-A"},{"modelId":"model-b"}]}))
+                    } else {
+                        Json(json!({"models":[{"modelId":"model-a"}],"nextToken":"more+/="}))
+                    }
+                }
+            }
+        };
         let upstream = Router::new()
             .route("/token", post(move || async move {
                 token_calls.fetch_add(1, Ordering::Relaxed);
                 Json(json!({"access_token":"fixture-oauth","refresh_token":"s".repeat(160),"expires_in":3600}))
             }))
             .route("/ListAvailableModels", get(catalog_handler.clone()))
-            .route("/", post(catalog_handler))
+            .route("/", post(management_catalog_handler))
             .route("/getUsageLimits", get(|| async {
                 Json(json!({"subscriptionInfo":{"subscriptionTitle":"KIRO TEST"},"usageBreakdownList":[]}))
             }));
@@ -28928,7 +28964,7 @@ fn multimodal_handler_test_provider_with_accounts(
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
     Arc::new(KiroProvider::with_proxy(
         manager,
-        None,
+        Some(ProxyConfig::new(ProxyConfig::DIRECT)),
         endpoints,
         "ide".to_string(),
     ))

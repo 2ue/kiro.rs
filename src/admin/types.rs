@@ -2109,11 +2109,19 @@ pub struct RuntimeConfigResponse {
     pub credential_prompt_logic_retry_max_attempts: u32,
     pub kiro_upstream_region_rotation_enabled: bool,
     pub kiro_region_profile_arn_mismatch_allowed: bool,
+    pub default_endpoint: String,
+    pub cli_protocol_version: String,
+    pub ide_protocol_version: String,
     pub kiro_endpoint_fallback_enabled: bool,
     pub kiro_endpoint_fallback_order: Vec<String>,
     pub local_berserk_mode_enabled: bool,
     pub local_berserk_max_rounds: u32,
     pub local_berserk_round_delay_ms: u64,
+    pub account_protection_enabled: bool,
+    pub account_protection_session_sticky_enabled: bool,
+    pub account_protection_request_jitter_enabled: bool,
+    pub account_protection_request_jitter_min_ms: u64,
+    pub account_protection_request_jitter_max_ms: u64,
     pub credential_in_flight_lease_max_secs: u64,
     pub dispatch_global_max_concurrent_requests: u32,
     pub dispatch_max_queued_requests: u32,
@@ -2350,6 +2358,12 @@ pub struct UpdateRuntimeConfigRequest {
     #[serde(default)]
     pub kiro_region_profile_arn_mismatch_allowed: Option<bool>,
     #[serde(default)]
+    pub default_endpoint: Option<String>,
+    #[serde(default)]
+    pub cli_protocol_version: Option<String>,
+    #[serde(default)]
+    pub ide_protocol_version: Option<String>,
+    #[serde(default)]
     pub kiro_endpoint_fallback_enabled: Option<bool>,
     #[serde(default)]
     pub kiro_endpoint_fallback_order: Option<Vec<String>>,
@@ -2359,6 +2373,16 @@ pub struct UpdateRuntimeConfigRequest {
     pub local_berserk_max_rounds: Option<u32>,
     #[serde(default)]
     pub local_berserk_round_delay_ms: Option<u64>,
+    #[serde(default)]
+    pub account_protection_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_session_sticky_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_request_jitter_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_request_jitter_min_ms: Option<u64>,
+    #[serde(default)]
+    pub account_protection_request_jitter_max_ms: Option<u64>,
     #[serde(default)]
     pub credential_in_flight_lease_max_secs: Option<u64>,
     #[serde(default)]

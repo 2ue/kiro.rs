@@ -436,6 +436,9 @@ pub async fn response_text_with_limit_and_body_timeout(
 }
 
 impl ProxyConfig {
+    /// 特殊代理地址：显式直连，不走任何系统/环境代理。
+    pub const DIRECT: &'static str = "direct";
+
     /// 从 url 创建代理配置
     pub fn new(url: impl Into<String>) -> Self {
         Self {
@@ -505,18 +508,24 @@ pub fn build_client(
     }
 
     if let Some(proxy_config) = proxy {
-        let mut proxy = Proxy::all(&proxy_config.url)?;
+        if proxy_config.url.trim().eq_ignore_ascii_case(ProxyConfig::DIRECT) {
+            builder = builder.no_proxy();
+        } else {
+            let mut proxy = Proxy::all(&proxy_config.url)?;
 
-        // 设置代理认证
-        if let (Some(username), Some(password)) = (&proxy_config.username, &proxy_config.password) {
-            proxy = proxy.basic_auth(username, password);
+            // 设置代理认证
+            if let (Some(username), Some(password)) =
+                (&proxy_config.username, &proxy_config.password)
+            {
+                proxy = proxy.basic_auth(username, password);
+            }
+
+            builder = builder.proxy(proxy);
+            tracing::debug!(
+                scheme = proxy_config.scheme_for_log(),
+                "HTTP Client 使用代理"
+            );
         }
-
-        builder = builder.proxy(proxy);
-        tracing::debug!(
-            scheme = proxy_config.scheme_for_log(),
-            "HTTP Client 使用代理"
-        );
     }
 
     Ok(builder.build()?)

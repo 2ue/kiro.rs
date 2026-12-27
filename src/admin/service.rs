@@ -7655,11 +7655,23 @@ impl AdminService {
             kiro_upstream_region_rotation_enabled: config.kiro_upstream_region_rotation_enabled,
             kiro_region_profile_arn_mismatch_allowed: config
                 .kiro_region_profile_arn_mismatch_allowed,
+            default_endpoint: config.default_endpoint.clone(),
+            cli_protocol_version: config.cli_protocol_version.clone(),
+            ide_protocol_version: config.ide_protocol_version.clone(),
             kiro_endpoint_fallback_enabled: config.kiro_endpoint_fallback_enabled,
             kiro_endpoint_fallback_order: config.kiro_endpoint_fallback_order.clone(),
             local_berserk_mode_enabled: config.local_berserk_mode_enabled,
             local_berserk_max_rounds: config.local_berserk_max_rounds,
             local_berserk_round_delay_ms: config.local_berserk_round_delay_ms,
+            account_protection_enabled: config.account_protection_enabled,
+            account_protection_session_sticky_enabled: config
+                .account_protection_session_sticky_enabled,
+            account_protection_request_jitter_enabled: config
+                .account_protection_request_jitter_enabled,
+            account_protection_request_jitter_min_ms: config
+                .account_protection_request_jitter_min_ms,
+            account_protection_request_jitter_max_ms: config
+                .account_protection_request_jitter_max_ms,
             credential_in_flight_lease_max_secs: config.credential_in_flight_lease_max_secs,
             dispatch_global_max_concurrent_requests: config.dispatch_global_max_concurrent_requests,
             dispatch_max_queued_requests: config.dispatch_max_queued_requests,
@@ -8014,6 +8026,28 @@ impl AdminService {
         let kiro_region_profile_arn_mismatch_allowed = req
             .kiro_region_profile_arn_mismatch_allowed
             .unwrap_or(current_config.kiro_region_profile_arn_mismatch_allowed);
+        let default_endpoint = req
+            .default_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| current_config.default_endpoint.clone());
+        if !self.known_endpoints.contains(&default_endpoint) {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "未知 Kiro 默认端点: {default_endpoint}"
+            )));
+        }
+        let cli_protocol_version = normalize_protocol_version(
+            req.cli_protocol_version.as_deref(),
+            &current_config.cli_protocol_version,
+            "cli",
+        )?;
+        let ide_protocol_version = normalize_protocol_version(
+            req.ide_protocol_version.as_deref(),
+            &current_config.ide_protocol_version,
+            "ide",
+        )?;
         let kiro_endpoint_fallback_enabled = req
             .kiro_endpoint_fallback_enabled
             .unwrap_or(current_config.kiro_endpoint_fallback_enabled);
@@ -8048,6 +8082,33 @@ impl AdminService {
         let local_berserk_round_delay_ms = req
             .local_berserk_round_delay_ms
             .unwrap_or(current_config.local_berserk_round_delay_ms);
+        let account_protection_enabled = req
+            .account_protection_enabled
+            .unwrap_or(current_config.account_protection_enabled);
+        let account_protection_session_sticky_enabled = req
+            .account_protection_session_sticky_enabled
+            .unwrap_or(current_config.account_protection_session_sticky_enabled);
+        let account_protection_request_jitter_enabled = req
+            .account_protection_request_jitter_enabled
+            .unwrap_or(current_config.account_protection_request_jitter_enabled);
+        let account_protection_request_jitter_min_ms = req
+            .account_protection_request_jitter_min_ms
+            .unwrap_or(current_config.account_protection_request_jitter_min_ms);
+        let account_protection_request_jitter_max_ms = req
+            .account_protection_request_jitter_max_ms
+            .unwrap_or(current_config.account_protection_request_jitter_max_ms);
+        if account_protection_request_jitter_max_ms > 60_000 {
+            return Err(AdminServiceError::InvalidCredential(
+                "accountProtectionRequestJitterMaxMs 不能超过 60000".to_string(),
+            ));
+        }
+        if account_protection_request_jitter_min_ms
+            > account_protection_request_jitter_max_ms
+        {
+            return Err(AdminServiceError::InvalidCredential(
+                "accountProtectionRequestJitterMinMs 不能大于 MaxMs".to_string(),
+            ));
+        }
         let credential_in_flight_lease_max_secs = req
             .credential_in_flight_lease_max_secs
             .unwrap_or(current_config.credential_in_flight_lease_max_secs);
@@ -8806,11 +8867,23 @@ impl AdminService {
                     kiro_upstream_region_rotation_enabled;
                 config.kiro_region_profile_arn_mismatch_allowed =
                     kiro_region_profile_arn_mismatch_allowed;
+                config.default_endpoint = default_endpoint;
+                config.cli_protocol_version = cli_protocol_version;
+                config.ide_protocol_version = ide_protocol_version;
                 config.kiro_endpoint_fallback_enabled = kiro_endpoint_fallback_enabled;
                 config.kiro_endpoint_fallback_order = normalized_endpoint_fallback_order;
                 config.local_berserk_mode_enabled = local_berserk_mode_enabled;
                 config.local_berserk_max_rounds = local_berserk_max_rounds;
                 config.local_berserk_round_delay_ms = local_berserk_round_delay_ms;
+                config.account_protection_enabled = account_protection_enabled;
+                config.account_protection_session_sticky_enabled =
+                    account_protection_session_sticky_enabled;
+                config.account_protection_request_jitter_enabled =
+                    account_protection_request_jitter_enabled;
+                config.account_protection_request_jitter_min_ms =
+                    account_protection_request_jitter_min_ms;
+                config.account_protection_request_jitter_max_ms =
+                    account_protection_request_jitter_max_ms;
                 config.credential_in_flight_lease_max_secs = credential_in_flight_lease_max_secs;
                 config.dispatch_global_max_concurrent_requests =
                     dispatch_global_max_concurrent_requests;
@@ -9677,6 +9750,24 @@ fn validate_runtime_cooldown_settings(
         ));
     }
     Ok(())
+}
+
+/// 归一化协议版本：只接受 `legacy` / `responses`，空值沿用当前值。
+fn normalize_protocol_version(
+    requested: Option<&str>,
+    current: &str,
+    family: &str,
+) -> Result<String, AdminServiceError> {
+    let Some(value) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(current.to_string());
+    };
+    let normalized = value.to_ascii_lowercase();
+    match normalized.as_str() {
+        "legacy" | "responses" => Ok(normalized),
+        _ => Err(AdminServiceError::InvalidCredential(format!(
+            "{family}ProtocolVersion 只支持 legacy 或 responses，收到: {value}"
+        ))),
+    }
 }
 
 /// 校验狂暴模式的两个数值参数。

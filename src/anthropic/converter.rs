@@ -709,7 +709,9 @@ fn convert_request_with_model_id(
     let current_message = CurrentMessage::new(user_input);
 
     // 13. 构建 ConversationState
+    let root_conversation_id = conversation_id.clone();
     let conversation_state = ConversationState::new(conversation_id)
+        .with_root_conversation_id(root_conversation_id)
         .with_agent_continuation_id(agent_continuation_id)
         .with_agent_task_type("vibe")
         .with_chat_trigger_type(chat_trigger_type)

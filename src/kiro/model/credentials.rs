@@ -20,7 +20,7 @@ use crate::model::model_support::{model_is_supported_by_list, normalize_supporte
 /// `Config.defaultEndpoint` 默认为 `ide`，OAuth/IDE 登录账号继续使用该默认值；
 /// 但 `ksk_...` API Key 是 Kiro CLI/headless 认证形态，默认走 `cli` 可以避免
 /// 误带 IDE/profile 语义。
-pub const KIRO_API_KEY_DEFAULT_ENDPOINT: &str = "cli";
+pub const KIRO_API_KEY_DEFAULT_ENDPOINT: &str = "cli-responses";
 pub const MAX_CREDENTIAL_TAGS: usize = 32;
 pub const MAX_CREDENTIAL_TAG_LENGTH: usize = 64;
 pub const MAX_CREDENTIAL_TAGS_TOTAL_CHARS: usize = 1024;
@@ -576,7 +576,11 @@ impl KiroCredentials {
     /// 特殊值 "direct" 表示显式不使用代理（即使全局配置了代理）
     pub fn effective_proxy(&self, global_proxy: Option<&ProxyConfig>) -> Option<ProxyConfig> {
         match self.proxy_url.as_deref() {
-            Some(url) if url.eq_ignore_ascii_case(Self::PROXY_DIRECT) => None,
+            // "direct" 是显式直连：返回 direct 配置而不是 None，避免 build_client
+            // 把 None 当作"未配置代理"而跟随系统/环境代理。
+            Some(url) if url.eq_ignore_ascii_case(Self::PROXY_DIRECT) => {
+                Some(ProxyConfig::new(Self::PROXY_DIRECT))
+            }
             Some(url) => {
                 let mut proxy = ProxyConfig::new(url);
                 if let (Some(username), Some(password)) =
@@ -2078,8 +2082,10 @@ mod tests {
         let mut creds = KiroCredentials::default();
         creds.proxy_url = Some("direct".to_string());
 
+        // "direct" 是显式直连：返回 direct 配置（build_client 会据此 no_proxy），
+        // 而不是 None——None 会被 build_client 当作"未配置代理"而跟随系统代理。
         let result = creds.effective_proxy(Some(&global));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(ProxyConfig::new("direct")));
     }
 
     #[test]
@@ -2089,7 +2095,7 @@ mod tests {
         creds.proxy_url = Some("DIRECT".to_string());
 
         let result = creds.effective_proxy(Some(&global));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(ProxyConfig::new("direct")));
     }
 
     #[test]

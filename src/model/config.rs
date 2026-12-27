@@ -5893,6 +5893,37 @@ pub struct Config {
     #[serde(default = "default_local_berserk_round_delay_ms")]
     pub local_berserk_round_delay_ms: u64,
 
+    /// 账号防封总开关。
+    ///
+    /// 默认开启。关闭后本区块里的行为开关（会话粘住账号、请求节拍抖动）全部
+    /// 停用，调度退回"每次请求独立选号、无延迟发送"的原始行为；设备指纹、
+    /// 代理、Region 轮换、429 冷却等基础能力不受它影响，仍按各自配置生效。
+    #[serde(default = "default_true")]
+    pub account_protection_enabled: bool,
+
+    /// 会话粘住账号：同一会话固定由同一账号处理。
+    ///
+    /// 默认开启。避免"同一个对话在多个账号之间漂移"的关联特征。
+    /// 需 `accountProtectionEnabled` 同时为 true 才生效。
+    #[serde(default = "default_true")]
+    pub account_protection_session_sticky_enabled: bool,
+
+    /// 上游请求节拍抖动。
+    ///
+    /// 默认关闭。开启后每次上游对话发送（含换账号重试的首个路由）在真正发出
+    /// 前随机等待 `requestJitterMinMs..requestJitterMaxMs` 毫秒，打散固定请求
+    /// 节拍。需 `accountProtectionEnabled` 同时为 true 才生效。
+    #[serde(default)]
+    pub account_protection_request_jitter_enabled: bool,
+
+    /// 请求节拍抖动的最小等待毫秒数。默认 30。
+    #[serde(default = "default_account_protection_jitter_min_ms")]
+    pub account_protection_request_jitter_min_ms: u64,
+
+    /// 请求节拍抖动的最大等待毫秒数。默认 400。
+    #[serde(default = "default_account_protection_jitter_max_ms")]
+    pub account_protection_request_jitter_max_ms: u64,
+
     /// 并发占用 lease 的最大存活秒数。
     ///
     /// `0` 表示不自动回收；`>0` 时，调度前会清理超过该时间仍未释放的占用，
@@ -6248,9 +6279,24 @@ pub struct Config {
     #[serde(default = "default_high_cache_threshold")]
     pub high_cache_threshold: i32,
 
-    /// 默认端点名称（凭据未显式指定 endpoint 时使用，默认 "ide"）
+    /// 默认端点名称（凭据未显式指定 endpoint 时使用，默认 "cli"）。
+    ///
+    /// 端点族 `cli` / `ide` 会按 [`Self::cli_protocol_version`] /
+    /// [`Self::ide_protocol_version`] 解析到具体协议版本（legacy 或 responses）。
     #[serde(default = "default_endpoint")]
     pub default_endpoint: String,
+
+    /// CLI 协议版本：`legacy`（generateAssistantResponse）或 `responses`（/v1/responses，默认）。
+    ///
+    /// 仅当凭据未显式指定 endpoint 且全局端点为 `cli` 族时生效。
+    #[serde(default = "default_cli_protocol_version")]
+    pub cli_protocol_version: String,
+
+    /// IDE 协议版本：`legacy`（generateAssistantResponse，默认）或 `responses`（/v1/responses）。
+    ///
+    /// 仅当凭据未显式指定 endpoint 且全局端点为 `ide` 族时生效。
+    #[serde(default = "default_ide_protocol_version")]
+    pub ide_protocol_version: String,
 
     /// 是否允许一次请求在同认证类型的协议端点之间故障转移。
     ///
@@ -6354,6 +6400,58 @@ impl Config {
 
     pub(crate) fn clear_legacy_auto_sync_migration_marker(&mut self) {
         self.kiro_version_legacy_auto_sync_migration = false;
+    }
+
+    /// 解析全局默认端点：端点族 `cli` / `ide` 按协议版本映射到具体端点。
+    ///
+    /// - `cli` + `responses`（默认）→ `cli-responses`
+    /// - `cli` + `legacy` → `cli`
+    /// - `ide` + `responses` → `ide-responses`
+    /// - `ide` + `legacy`（默认）→ `ide`
+    /// - 其它端点名原样返回。
+    pub fn resolve_default_endpoint(&self) -> String {
+        let endpoint = self.default_endpoint.trim();
+        match endpoint {
+            "cli" => {
+                if self
+                    .cli_protocol_version
+                    .trim()
+                    .eq_ignore_ascii_case("legacy")
+                {
+                    "cli".to_string()
+                } else {
+                    "cli-responses".to_string()
+                }
+            }
+            "ide" => {
+                if self
+                    .ide_protocol_version
+                    .trim()
+                    .eq_ignore_ascii_case("responses")
+                {
+                    "ide-responses".to_string()
+                } else {
+                    "ide".to_string()
+                }
+            }
+            other => other.to_string(),
+        }
+    }
+
+    /// 解析凭据实际使用的端点名：凭据显式 endpoint 优先，否则走全局默认端点。
+    pub fn resolve_endpoint_for_credentials(
+        &self,
+        credentials: &crate::kiro::model::credentials::KiroCredentials,
+    ) -> String {
+        if let Some(endpoint) = credentials
+            .endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|endpoint| !endpoint.is_empty())
+        {
+            return endpoint.to_string();
+        }
+        self.resolve_default_endpoint()
     }
 }
 
@@ -6555,6 +6653,14 @@ fn default_stream_keepalive_interval_secs() -> u64 {
 
 fn default_kiro_upstream_stream_retry_enabled() -> bool {
     true
+}
+
+fn default_account_protection_jitter_min_ms() -> u64 {
+    30
+}
+
+fn default_account_protection_jitter_max_ms() -> u64 {
+    400
 }
 
 /// Default cap on ordinary pre-output upstream attempts, first call included.
@@ -7069,7 +7175,15 @@ fn default_high_cache_threshold() -> i32 {
 }
 
 fn default_endpoint() -> String {
-    crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string()
+    crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()
+}
+
+fn default_cli_protocol_version() -> String {
+    "responses".to_string()
+}
+
+fn default_ide_protocol_version() -> String {
+    "legacy".to_string()
 }
 
 fn default_expose_proxy_warnings() -> bool {
@@ -7664,6 +7778,11 @@ impl Default for Config {
             local_berserk_mode_enabled: false,
             local_berserk_max_rounds: default_local_berserk_max_rounds(),
             local_berserk_round_delay_ms: default_local_berserk_round_delay_ms(),
+            account_protection_enabled: true,
+            account_protection_session_sticky_enabled: true,
+            account_protection_request_jitter_enabled: false,
+            account_protection_request_jitter_min_ms: default_account_protection_jitter_min_ms(),
+            account_protection_request_jitter_max_ms: default_account_protection_jitter_max_ms(),
             credential_in_flight_lease_max_secs: default_credential_in_flight_lease_max_secs(),
             dispatch_global_max_concurrent_requests:
                 default_dispatch_global_max_concurrent_requests(),
@@ -7740,6 +7859,8 @@ impl Default for Config {
             request_capture: RequestCaptureConfig::default(),
             high_cache_threshold: default_high_cache_threshold(),
             default_endpoint: default_endpoint(),
+            cli_protocol_version: default_cli_protocol_version(),
+            ide_protocol_version: default_ide_protocol_version(),
             kiro_endpoint_fallback_enabled: false,
             kiro_endpoint_fallback_order: default_kiro_endpoint_fallback_order(),
             expose_proxy_warnings: default_expose_proxy_warnings(),

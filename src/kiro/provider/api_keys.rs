@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::KiroProvider;
 use crate::http_client::{
-    response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
+    ProxyConfig, response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
 };
 use crate::kiro::endpoint::configured_upstream_url;
 use crate::kiro::machine_id;
@@ -451,8 +451,12 @@ mod tests {
             "ide".to_string(),
             Arc::new(crate::kiro::endpoint::IdeEndpoint),
         );
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            Some(ProxyConfig::new(ProxyConfig::DIRECT)),
+            endpoints,
+            "ide".to_string(),
+        );
         let before = manager.snapshot();
         let result = provider
             .create_kiro_api_key_for_credential(1, "created")

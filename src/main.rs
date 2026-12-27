@@ -461,18 +461,23 @@ async fn async_main() {
         endpoints.insert(runtime.name().to_string(), Arc::new(runtime));
         let responses = ResponsesEndpoint::new();
         endpoints.insert(responses.name().to_string(), Arc::new(responses));
+        let cli_responses = ResponsesEndpoint::cli();
+        endpoints.insert(cli_responses.name().to_string(), Arc::new(cli_responses));
+        let ide_responses = ResponsesEndpoint::ide();
+        endpoints.insert(ide_responses.name().to_string(), Arc::new(ide_responses));
     }
 
-    // 校验默认端点存在
-    if !endpoints.contains_key(&config.default_endpoint) {
-        tracing::error!("默认端点 \"{}\" 未注册", config.default_endpoint);
+    // 校验默认端点存在（端点族按协议版本解析后校验）
+    let resolved_default_endpoint = config.resolve_default_endpoint();
+    if !endpoints.contains_key(&resolved_default_endpoint) {
+        tracing::error!("默认端点 \"{}\" 未注册", resolved_default_endpoint);
         std::process::exit(1);
     }
 
     // 校验所有凭据声明的端点都已注册
     for cred in &credentials_list {
-        let name = cred.endpoint.as_deref().unwrap_or(&config.default_endpoint);
-        if !endpoints.contains_key(name) {
+        let name = config.resolve_endpoint_for_credentials(cred);
+        if !endpoints.contains_key(&name) {
             tracing::error!(
                 "凭据 id={:?} 指定了未知端点 \"{}\"（已注册: {:?}）",
                 cred.id,
@@ -603,7 +608,7 @@ async fn async_main() {
         token_manager.clone(),
         proxy_config.clone(),
         endpoints,
-        config.default_endpoint.clone(),
+        resolved_default_endpoint.clone(),
     );
     let kiro_provider = Arc::new(kiro_provider);
     kiro_provider.attach_runtime();

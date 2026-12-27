@@ -14,6 +14,9 @@ pub struct ConversationState {
     /// 代理延续 ID
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_continuation_id: Option<String>,
+    /// 根会话 ID（多轮续写时与 conversationId 一起出现）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_conversation_id: Option<String>,
     /// 代理任务类型（通常为 "vibe"）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_task_type: Option<String>,
@@ -34,6 +37,7 @@ impl ConversationState {
     pub fn new(conversation_id: impl Into<String>) -> Self {
         Self {
             agent_continuation_id: None,
+            root_conversation_id: None,
             agent_task_type: None,
             chat_trigger_type: None,
             current_message: CurrentMessage::default(),
@@ -45,6 +49,12 @@ impl ConversationState {
     /// 设置代理延续 ID
     pub fn with_agent_continuation_id(mut self, id: impl Into<String>) -> Self {
         self.agent_continuation_id = Some(id.into());
+        self
+    }
+
+    /// 设置根会话 ID
+    pub fn with_root_conversation_id(mut self, id: impl Into<String>) -> Self {
+        self.root_conversation_id = Some(id.into());
         self
     }
 
@@ -194,6 +204,9 @@ pub struct UserInputMessage {
     /// 图片列表
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<KiroImage>,
+    /// 文档列表
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<KiroDocument>,
     /// 消息来源（通常为 "AI_EDITOR"）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
@@ -207,6 +220,7 @@ impl UserInputMessage {
             content: content.into(),
             model_id: model_id.into(),
             images: Vec::new(),
+            documents: Vec::new(),
             origin: Some("AI_EDITOR".to_string()),
         }
     }
@@ -291,6 +305,33 @@ pub struct KiroImageSource {
     /// base64 编码的图片数据
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<String>,
+}
+
+/// Kiro 文档（PDF / 文本等，base64 内联）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KiroDocument {
+    /// 文档格式（"pdf", "txt", "md" 等）
+    pub format: String,
+    /// 文档名称（不含扩展名）
+    pub name: String,
+    /// 文档数据源
+    pub source: KiroImageSource,
+}
+
+impl KiroDocument {
+    /// 从 base64 数据创建文档
+    #[allow(dead_code)]
+    pub fn from_base64(
+        format: impl Into<String>,
+        name: impl Into<String>,
+        data: impl Into<String>,
+    ) -> Self {
+        Self {
+            format: format.into(),
+            name: name.into(),
+            source: KiroImageSource::from_bytes(data),
+        }
+    }
 }
 
 impl KiroImageSource {

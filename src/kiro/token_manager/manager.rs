@@ -3065,6 +3065,12 @@ impl MultiTokenManager {
             .credential_upstream_failure_cooldown_enabled
     }
 
+    /// 会话粘住账号是否生效（账号防封总开关 + 会话粘性开关同时为 true）。
+    pub fn account_protection_sticky_enabled(&self) -> bool {
+        let config = self.config.read();
+        config.account_protection_enabled && config.account_protection_session_sticky_enabled
+    }
+
     /// 记一次「值得怀疑账号、但不值得冷却」的失败（空轮次、流截断等）。
     ///
     /// 只是在本进程里给该账号当前模型加一点劣化分，不冷却、不写 Redis、不写 PgSQL：
@@ -8091,8 +8097,10 @@ impl MultiTokenManager {
         let mut auxiliary_refresh_error: Option<anyhow::Error> = None;
         let mut health_neutral_refresh_error: Option<anyhow::Error> = None;
         let request_bound_id = match session_id {
-            Some(session_id) => self.bound_credential_id_for_request(session_id).await,
-            None => None,
+            Some(session_id) if self.account_protection_sticky_enabled() => {
+                self.bound_credential_id_for_request(session_id).await
+            }
+            _ => None,
         };
 
         'acquire: loop {
@@ -9323,7 +9331,8 @@ impl MultiTokenManager {
                         // bound credential itself (bound_id == ctx.id) only refreshes its binding.
                         let should_bind = should_bind
                             && (request_bound_id == Some(ctx.id)
-                                || self.credential_accepts_session_binding(ctx.id, model));
+                                || self.credential_accepts_session_binding(ctx.id, model))
+                            && self.account_protection_sticky_enabled();
                         if should_bind {
                             self.bind_session_to_credential_for_request(sid, ctx.id)
                                 .await;

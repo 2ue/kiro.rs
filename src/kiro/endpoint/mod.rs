@@ -25,7 +25,9 @@ pub use amazonq::AmazonqEndpoint;
 pub use cli::CliEndpoint;
 pub use codewhisperer::CodewhispererEndpoint;
 pub use ide::IdeEndpoint;
-pub use responses::ResponsesEndpoint;
+pub use responses::{
+    CLI_RESPONSES_ENDPOINT_NAME, IDE_RESPONSES_ENDPOINT_NAME, ResponsesEndpoint,
+};
 pub use runtime::RuntimeEndpoint;
 
 /// 端点候选链使用的凭据认证类型。
@@ -118,10 +120,10 @@ impl EndpointRoutingPlan {
     }
 
     /// 从运行时配置构建候选计划；`default_endpoint` 是全局 preferred endpoint，
-    /// 凭据显式 endpoint 仍由调用方优先传入 candidate resolver。
+    /// 端点族 `cli` / `ide` 会按协议版本解析到具体端点。
     pub fn from_config(config: &Config) -> Self {
         Self::new(
-            config.default_endpoint.clone(),
+            config.resolve_default_endpoint(),
             config.kiro_endpoint_fallback_enabled,
             config.kiro_endpoint_fallback_order.clone(),
         )

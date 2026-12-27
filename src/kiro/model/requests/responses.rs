@@ -172,7 +172,9 @@ fn push_user_message(input: &mut Vec<Value>, user: &Value, allow_empty: bool) {
     let content = user.get("content").and_then(Value::as_str).unwrap_or("");
     let images = user.get("images").and_then(Value::as_array);
     let has_images = images.is_some_and(|images| !images.is_empty());
-    if content.is_empty() && !has_images {
+    let documents = user.get("documents").and_then(Value::as_array);
+    let has_documents = documents.is_some_and(|documents| !documents.is_empty());
+    if content.is_empty() && !has_images && !has_documents {
         // The upstream accepts an empty user turn but rejects an empty `input`
         // array, so keep the current turn even when the client sent nothing.
         if allow_empty {
@@ -180,7 +182,7 @@ fn push_user_message(input: &mut Vec<Value>, user: &Value, allow_empty: bool) {
         }
         return;
     }
-    let value = if has_images {
+    let value = if has_images || has_documents {
         let mut parts = Vec::new();
         if !content.is_empty() {
             parts.push(json!({"type": "input_text", "text": content}));
@@ -202,6 +204,31 @@ fn push_user_message(input: &mut Vec<Value>, user: &Value, allow_empty: bool) {
                 "image_url": format!("data:image/{format};base64,{bytes}"),
             }));
         }
+        for document in documents.into_iter().flatten() {
+            let format = document
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("txt");
+            let name = document
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("document");
+            let Some(bytes) = document
+                .get("source")
+                .and_then(|source| source.get("bytes"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            if bytes.is_empty() {
+                continue;
+            }
+            parts.push(json!({
+                "type": "input_file",
+                "filename": format!("{name}.{format}"),
+                "file_data": format!("data:{};base64,{bytes}", document_mime_type(format)),
+            }));
+        }
         if parts.is_empty() {
             Value::String(String::new())
         } else {
@@ -211,6 +238,25 @@ fn push_user_message(input: &mut Vec<Value>, user: &Value, allow_empty: bool) {
         Value::String(content.to_string())
     };
     input.push(json!({"role": "user", "content": value}));
+}
+
+/// Kiro document format → MIME type, mirroring the official client's extension table.
+fn document_mime_type(format: &str) -> &'static str {
+    match format.trim().to_ascii_lowercase().as_str() {
+        "pdf" => "application/pdf",
+        "txt" | "text" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
 }
 
 fn push_assistant_message(input: &mut Vec<Value>, assistant: &Value, structured: bool) {
