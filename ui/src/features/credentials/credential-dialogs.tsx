@@ -49,6 +49,18 @@ import {
   testModelLabel,
 } from '@/lib/test-models'
 import { extractErrorMessage } from '@/lib/utils'
+
+const CREDENTIAL_ENDPOINT_OPTIONS = [
+  { value: '__default__', label: '跟随全局默认' },
+  { value: 'cli', label: 'CLI 协议（按 CLI 协议版本）' },
+  { value: 'ide', label: 'IDE 协议（按 IDE 协议版本）' },
+  { value: 'cli-responses', label: 'CLI · /v1/responses（最新）' },
+  { value: 'ide-responses', label: 'IDE · /v1/responses（最新）' },
+  { value: 'responses', label: 'Responses 兼容（自动身份）' },
+  { value: 'runtime', label: 'Runtime 兼容' },
+  { value: 'codewhisperer', label: 'CodeWhisperer 兼容' },
+  { value: 'amazonq', label: 'Amazon Q 兼容' },
+] as const
 import { downloadBlob, timestampedFilename } from '@/lib/download'
 import { useAddCredential, useBatchUpdateCredentials, useCredentials, useProxyResources, useTestCredential } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
@@ -345,7 +357,14 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
           </Field>
           <Field label="默认优先级" description="数字越小越优先"><Input type="number" min={0} value={defaults.priority} disabled={disabled} onChange={(e) => update('priority', e.target.value)} /></Field>
           <Field label="默认 Fast" description="数字越大越先打满；留空或 0 关闭"><Input type="number" min={0} value={defaults.fast} disabled={disabled} onChange={(e) => update('fast', e.target.value)} placeholder="留空关闭" /></Field>
-          <Field label="端点"><Input value={defaults.endpoint} disabled={disabled} onChange={(e) => update('endpoint', e.target.value)} placeholder="ide / cli" /></Field>
+          <Field label="端点" description="留空跟随全局默认端点">
+            <Select value={defaults.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={disabled}>
+              <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {CREDENTIAL_ENDPOINT_OPTIONS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </Field>
           <Field label="默认账号并发" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.maxConcurrentRequests} disabled={disabled} onChange={(e) => update('maxConcurrentRequests', e.target.value)} /></Field>
           <Field label="默认账号 RPM" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.rpm} disabled={disabled} onChange={(e) => update('rpm', e.target.value)} /></Field>
           <Field label="Machine ID"><Input value={defaults.machineId} disabled={disabled} onChange={(e) => update('machineId', e.target.value)} /></Field>
@@ -606,7 +625,14 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
               </SelectContent>
             </Select>
           </Field>
-          <Field label="端点"><Input value={form.endpoint} disabled={add.isPending} onChange={(e) => update('endpoint', e.target.value)} placeholder="ide / cli" /></Field>
+          <Field label="端点" description="留空跟随全局默认端点">
+            <Select value={form.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={add.isPending}>
+              <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {CREDENTIAL_ENDPOINT_OPTIONS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </Field>
         </FieldGrid>
 
         <div className="flex justify-end gap-2 pt-2">

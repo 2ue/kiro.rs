@@ -2838,6 +2838,12 @@ export interface RuntimeConfig {
   kiroUpstreamRegionRotationEnabled: boolean
   /** 允许 Region rotation 使用与 Profile ARN 区域不一致的候选。 */
   kiroRegionProfileArnMismatchAllowed: boolean
+  /** 全局默认端点：cli / ide / cli-responses / ide-responses / responses / runtime / codewhisperer / amazonq。 */
+  defaultEndpoint: string
+  /** CLI 协议版本：legacy（generateAssistantResponse）或 responses（/v1/responses）。 */
+  cliProtocolVersion: string
+  /** IDE 协议版本：legacy（generateAssistantResponse）或 responses（/v1/responses）。 */
+  ideProtocolVersion: string
   /** 同一认证类型的协议端点故障转移开关。 */
   kiroEndpointFallbackEnabled: boolean
   /** 协议端点候选顺序，例如 ide, runtime。 */
@@ -2845,6 +2851,16 @@ export interface RuntimeConfig {
   localBerserkModeEnabled: boolean
   localBerserkMaxRounds: number
   localBerserkRoundDelayMs: number
+  /** 账号防封总开关：关闭后会话粘性与请求抖动全部停用。 */
+  accountProtectionEnabled: boolean
+  /** 会话粘住账号：同一会话固定由同一账号处理。 */
+  accountProtectionSessionStickyEnabled: boolean
+  /** 上游请求节拍抖动开关。 */
+  accountProtectionRequestJitterEnabled: boolean
+  /** 请求节拍抖动最小毫秒数。 */
+  accountProtectionRequestJitterMinMs: number
+  /** 请求节拍抖动最大毫秒数。 */
+  accountProtectionRequestJitterMaxMs: number
   credentialInFlightLeaseMaxSecs: number
   dispatchGlobalMaxConcurrentRequests: number
   dispatchMaxQueuedRequests: number

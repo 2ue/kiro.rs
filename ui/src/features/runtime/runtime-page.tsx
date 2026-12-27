@@ -80,8 +80,9 @@ import {
 import { useModelCapabilities } from '@/hooks/use-usage'
 import { knownRoutes } from '@/features/prompt-injection/injection-model'
 import { ForcedModelMappingSection, ForcedThinkingDefaultsSection } from './forced-model-mapping-section'
-import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
+import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
+import { AccountProtectionSection } from './account-protection-section'
 import { ThinkingPolicySection } from './thinking-policy-section'
 import { RequestScreeningSection } from './request-screening-section'
 import {
@@ -108,6 +109,7 @@ type RuntimeSectionKey =
   | 'thinking'
   | 'screening'
   | 'versionEndpoint'
+  | 'accountProtection'
 
 const runtimeSections: Array<{
   key: RuntimeSectionKey
@@ -128,10 +130,20 @@ const runtimeSections: Array<{
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
-  { key: 'versionEndpoint', title: '版本与端点', desc: '客户端版本生命周期和同账号端点故障转移', icon: <GitBranch className="h-4 w-4" /> },
+  { key: 'versionEndpoint', title: '版本与端点', desc: '协议版本、端点选择、狂暴模式、端点轮换与客户端版本生命周期', icon: <GitBranch className="h-4 w-4" /> },
+  { key: 'accountProtection', title: '账号防封', desc: '会话粘住账号、请求节拍抖动等防风控开关', icon: <Shield className="h-4 w-4" /> },
 ]
 
-const SUPPORTED_OAUTH_ENDPOINT_FALLBACKS = new Set(['codewhisperer', 'amazonq', 'runtime'])
+const SUPPORTED_OAUTH_ENDPOINT_FALLBACKS = new Set([
+  'cli-responses',
+  'ide-responses',
+  'cli',
+  'ide',
+  'responses',
+  'runtime',
+  'codewhisperer',
+  'amazonq',
+])
 
 // ─── 原子组件 ──────────────────────────────────────────────────────────────────
 
@@ -441,6 +453,9 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     credentialPromptLogicRetryMaxAttempts: toWhole(draft.credentialPromptLogicRetryMaxAttempts),
     kiroUpstreamRegionRotationEnabled: Boolean(draft.kiroUpstreamRegionRotationEnabled),
     kiroRegionProfileArnMismatchAllowed: Boolean(draft.kiroRegionProfileArnMismatchAllowed),
+    defaultEndpoint: (draft.defaultEndpoint || 'cli').trim(),
+    cliProtocolVersion: (draft.cliProtocolVersion || 'responses').trim().toLowerCase(),
+    ideProtocolVersion: (draft.ideProtocolVersion || 'legacy').trim().toLowerCase(),
     kiroEndpointFallbackEnabled: Boolean(draft.kiroEndpointFallbackEnabled),
     kiroEndpointFallbackOrder: [...new Set(draft.kiroEndpointFallbackOrder.map((name) => name.trim().toLowerCase()))]
       .filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name))
@@ -448,6 +463,11 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     localBerserkModeEnabled: Boolean(draft.localBerserkModeEnabled),
     localBerserkMaxRounds: toWhole(draft.localBerserkMaxRounds, 1, 10),
     localBerserkRoundDelayMs: toWhole(draft.localBerserkRoundDelayMs, 0, 60_000),
+    accountProtectionEnabled: Boolean(draft.accountProtectionEnabled),
+    accountProtectionSessionStickyEnabled: Boolean(draft.accountProtectionSessionStickyEnabled),
+    accountProtectionRequestJitterEnabled: Boolean(draft.accountProtectionRequestJitterEnabled),
+    accountProtectionRequestJitterMinMs: toWhole(draft.accountProtectionRequestJitterMinMs, 0, 60_000),
+    accountProtectionRequestJitterMaxMs: toWhole(draft.accountProtectionRequestJitterMaxMs, 0, 60_000),
     credentialInFlightLeaseMaxSecs: toWhole(draft.credentialInFlightLeaseMaxSecs),
     dispatchGlobalMaxConcurrentRequests: toWhole(draft.dispatchGlobalMaxConcurrentRequests),
     dispatchMaxQueuedRequests: toWhole(draft.dispatchMaxQueuedRequests),
@@ -1061,7 +1081,6 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                 </div>
                 <NumField label="单请求最长排队等待" desc="一个请求最多等账号空闲多久；0 表示不限制。建议 30 到 60 秒，过载时快速返回，避免请求一直挂起。" value={draft.credentialDispatchMaxWaitSecs} min={0} suffix="秒" onChange={set('credentialDispatchMaxWaitSecs')} />
                 <NumField label="单会话单账号最大并发" desc="同一会话在绑定账号上最多同时跑几个请求，超出的临时借用其他账号，不改绑；没有其他空闲账号时仍用绑定账号。0 表示等于账号自身的并发上限。" value={draft.credentialSessionMaxConcurrentRequests} min={0} max={1000} suffix="个" onChange={set('credentialSessionMaxConcurrentRequests')} />
-                <TogField label="对话改走 Kiro 新域名" desc="默认关闭。打开后 IDE 端点的对话和联网搜索改发到 runtime.{区域}.kiro.dev，请求头不变；模型列表、额度查询、令牌刷新不受影响。注意：实测 FREE 账号打开后对话全部被新域名限流（429），打开前请先用自己的账号小范围验证。" checked={draft.kiroRuntimeDomainEnabled} onChange={set('kiroRuntimeDomainEnabled')} />
                 <NumField label="开始响应等待时间" desc="发给上游后，多久还没开始返回就认为超时；0 表示使用默认超时。" value={draft.kiroUpstreamResponseTimeoutSecs} min={0} suffix="秒" onChange={set('kiroUpstreamResponseTimeoutSecs')} />
                 <NumField label="流式静默超时" desc="流式响应长时间没有新内容时，结束本次请求。" value={draft.kiroUpstreamStreamIdleTimeoutSecs} min={0} suffix="秒" onChange={set('kiroUpstreamStreamIdleTimeoutSecs')} />
                 <NumField label="单次响应总时长上限" desc="一次上游响应最多持续多久；上游持续慢慢输出、一直不结束时，到点结束本次响应并释放账号并发。0 表示不限制；默认 3600 秒。" value={draft.kiroUpstreamStreamMaxDurationSecs} min={0} max={86400} suffix="秒" onChange={set('kiroUpstreamStreamMaxDurationSecs')} />
@@ -1089,11 +1108,6 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                 <NumField label="本地 provider 尝试上限" desc="单次本地调用最多尝试多少个凭据；0 表示默认 3，且仍受共享硬上限约束。" value={draft.credentialRetryMaxAttempts} min={0} suffix="次" onChange={set('credentialRetryMaxAttempts')} />
                 <TogField label="提示逻辑错误换号" desc="开启后，部分模型已解析成功但上游返回提示/工具协议 400 的请求，会换未尝试账号重试。" checked={draft.credentialPromptLogicRetryEnabled} onChange={set('credentialPromptLogicRetryEnabled')} />
                 <NumField label="提示逻辑最多换号" desc="仅在上方开关开启时生效；0 表示默认 1 次。" value={draft.credentialPromptLogicRetryMaxAttempts} min={0} suffix="次" disabled={!draft.credentialPromptLogicRetryEnabled} onChange={set('credentialPromptLogicRetryMaxAttempts')} />
-                <TogField label="跨 Region 轮换（既有策略）" desc="同一协议端点按账号 Region 顺序在 us-east-1 / eu-central-1 间尝试；此开关与下方协议端点 fallback 分开生效。" checked={draft.kiroUpstreamRegionRotationEnabled} onChange={set('kiroUpstreamRegionRotationEnabled')} />
-                <TogField label="允许 Profile ARN 跨 Region" desc="默认关闭。仅当上方跨 Region 轮换也开启时才生效；打开后允许使用与 Profile ARN 所在 Region 不同的候选，可能导致上游拒绝。" checked={draft.kiroRegionProfileArnMismatchAllowed} disabled={!draft.kiroUpstreamRegionRotationEnabled} onChange={set('kiroRegionProfileArnMismatchAllowed')} />
-                <TogField label="狂暴模式（429 暴力轮换）" desc="仅作用于本地账号。开启后遇到普通 429 会优先换号重试，把所有账号轮一遍后再换端点，直到成功或轮次耗尽。会显著放大上游请求量，默认关闭。风控型 429 与带 Retry-After 的 429 不受影响。" checked={draft.localBerserkModeEnabled} onChange={set('localBerserkModeEnabled')} />
-                <NumField label="狂暴模式最多轮换几轮" desc="仅在狂暴模式开启时生效。一轮 = 所有账号 × 所有端点各试一遍。" value={draft.localBerserkMaxRounds} min={1} max={10} suffix="轮" disabled={!draft.localBerserkModeEnabled} onChange={set('localBerserkMaxRounds')} />
-                <NumField label="狂暴模式轮次间隔" desc="仅在狂暴模式开启时生效。同一轮内换号不等待；只有进入下一轮时才退避这么久。0 表示完全不等待。" value={draft.localBerserkRoundDelayMs} min={0} max={60000} suffix="毫秒" disabled={!draft.localBerserkModeEnabled} onChange={set('localBerserkRoundDelayMs')} />
                 <NumField label="异常并发自动回收" desc="请求长时间没有结束时自动释放占用，避免账号并发数被卡住；0 表示关闭。" value={draft.credentialInFlightLeaseMaxSecs} min={0} suffix="秒" onChange={set('credentialInFlightLeaseMaxSecs')} />
               </TwoCol>
             )}
@@ -1870,6 +1884,10 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
+            {activeSection === 'accountProtection' && (
+              <AccountProtectionSection draft={draft} setConfig={set} />
+            )}
+
             {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
             {activeSection === 'screening' && savedDraft && <RequestScreeningSection
               value={draft.requestScreening} saved={savedDraft.requestScreening} onChange={set('requestScreening')}
@@ -1899,24 +1917,6 @@ export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean
                         : draft.compatProfile === 'anthropic-strict'
                           ? '尽量保持 Anthropic 原始接口格式，少做兼容修正。'
                           : '保留更多排查信息，适合本地调试，不建议用于正式流量。'}
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold">Kiro 工作模式</div>
-                    <Select value={draft.kiroAgentModeStrategy} onValueChange={(v) => set('kiroAgentModeStrategy')(v as KiroAgentModeStrategy)}>
-                      <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="vibe">Vibe</SelectItem>
-                        <SelectItem value="spec">Spec</SelectItem>
-                        <SelectItem value="auto">自动</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs leading-5 text-muted-foreground">
-                      {draft.kiroAgentModeStrategy === 'auto'
-                        ? '根据请求内容自动选择工作方式。'
-                        : draft.kiroAgentModeStrategy === 'spec'
-                          ? '偏向规格化流程，适合明确需求和分步骤实现。'
-                          : '偏向自由对话流程，适合快速探索和直接执行。'}
                     </p>
                   </div>
                   <div className="space-y-1.5">

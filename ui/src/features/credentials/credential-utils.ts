@@ -309,6 +309,13 @@ export function endpointLabel(endpoint?: string | null): string {
   if (!v) return ''
   const lower = v.toLowerCase()
   if (lower === 'ide') return 'IDE'
+  if (lower === 'cli') return 'CLI'
+  if (lower === 'cli-responses') return 'CLI · Responses'
+  if (lower === 'ide-responses') return 'IDE · Responses'
+  if (lower === 'responses') return 'Responses'
+  if (lower === 'runtime') return 'Runtime'
+  if (lower === 'codewhisperer') return 'CodeWhisperer'
+  if (lower === 'amazonq') return 'Amazon Q'
   if (lower === 'idc') return 'IDC'
   if (lower === 'api_key') return 'API Key'
   if (lower.includes('power')) return 'Power'
