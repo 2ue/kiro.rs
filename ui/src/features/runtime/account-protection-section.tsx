@@ -125,6 +125,23 @@ export function AccountProtectionSection({
             </div>
           )}
       </section>
+
+      <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
+        <div>
+          <div className="text-sm font-semibold">注入内容丢弃</div>
+          <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
+            Claude Code 会把项目/用户指令（如 AGENTS.md 全文）以 &lt;system-reminder&gt; 块
+            注入每条请求；上游内容审查可能因此拒绝响应。开启后这些块在进入转换前被整块
+            丢弃，变空的消息一并移除；客户端自身的 system 身份提示不受影响。默认关闭。
+          </div>
+        </div>
+        <SwitchRow
+          label="丢弃会话中的系统注入块"
+          desc="按 <system-reminder> 开头的文本块整块移除，包含上面的 AGENTS.md 注入内容与任务提醒。"
+          checked={Boolean(draft.stripSystemRemindersEnabled)}
+          onChange={setConfig('stripSystemRemindersEnabled')}
+        />
+      </section>
     </div>
   )
 }

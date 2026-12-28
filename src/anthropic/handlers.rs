@@ -1161,6 +1161,7 @@ struct RequestRuntimeConfig {
     image_processing: ImageProcessingConfig,
     body_conversion: BodyConversionConfig,
     prompt_injection: PromptInjectionConfig,
+    strip_system_reminders_enabled: bool,
     route_features: RouteFeaturesConfig,
     claude_models_only: bool,
     missing_max_tokens: MissingMaxTokensConfig,
@@ -1274,6 +1275,15 @@ impl RequestRuntimeConfig {
             image_processing: state.image_processing.normalized(),
             body_conversion: BodyConversionConfig::clone(&state.body_conversion),
             prompt_injection: PromptInjectionConfig::clone(&state.prompt_injection).normalized(),
+            strip_system_reminders_enabled: state
+                .kiro_provider
+                .as_ref()
+                .map(|provider| {
+                    provider
+                        .runtime_config_snapshot()
+                        .strip_system_reminders_enabled
+                })
+                .unwrap_or(false),
             route_features: RouteFeaturesConfig::clone(&state.route_features).normalized(),
             claude_models_only: state.claude_models_only,
             missing_max_tokens: state.missing_max_tokens.normalized(),
@@ -1399,6 +1409,7 @@ impl RequestRuntimeConfig {
             image_processing: config.image_processing.normalized(),
             body_conversion: config.body_conversion.clone(),
             prompt_injection: config.prompt_injection.clone().normalized(),
+            strip_system_reminders_enabled: config.strip_system_reminders_enabled,
             route_features: config.route_features.clone().normalized(),
             claude_models_only: config.claude_models_only,
             missing_max_tokens: config.missing_max_tokens.normalized(),

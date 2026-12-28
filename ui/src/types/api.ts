@@ -2861,6 +2861,8 @@ export interface RuntimeConfig {
   accountProtectionRequestJitterMinMs: number
   /** 请求节拍抖动最大毫秒数。 */
   accountProtectionRequestJitterMaxMs: number
+  /** 丢弃会话消息里注入的系统提示块（如 AGENTS.md 全文）。 */
+  stripSystemRemindersEnabled: boolean
   credentialInFlightLeaseMaxSecs: number
   dispatchGlobalMaxConcurrentRequests: number
   dispatchMaxQueuedRequests: number

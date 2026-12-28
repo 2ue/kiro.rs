@@ -2890,9 +2890,14 @@ mod tests {
         config.kiro_upstream_region_rotation_enabled = true;
         config.kiro_region_profile_arn_mismatch_allowed = true;
 
-        let usage = get_usage_limits(&credentials, &config, "idc-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let usage = get_usage_limits(
+            &credentials,
+            &config,
+            "idc-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(usage.subscription_title(), Some("KIRO REGION FALLBACK"));
@@ -2967,9 +2972,14 @@ mod tests {
         let mut config = test_config_with_direct_proxy();
         config.kiro_upstream_base_url = Some(format!("http://{addr}/fake"));
 
-        get_usage_limits(&credentials, &config, "idc-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        get_usage_limits(
+            &credentials,
+            &config,
+            "idc-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         let (_, authorization, token_type, uri) = captured.lock().unwrap().clone().unwrap();
@@ -3012,9 +3022,14 @@ mod tests {
         let mut config = test_config_with_direct_proxy();
         config.kiro_upstream_base_url = Some(format!("http://{addr}/fake"));
 
-        get_usage_limits(&credentials, &config, "idc-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        get_usage_limits(
+            &credentials,
+            &config,
+            "idc-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         let (_, authorization, token_type, uri) = captured.lock().unwrap().clone().unwrap();
@@ -3058,9 +3073,14 @@ mod tests {
         let mut config = test_config_with_direct_proxy();
         config.kiro_upstream_base_url = Some(format!("http://{addr}/fake"));
 
-        let usage = get_usage_limits(&credentials, &config, "social-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let usage = get_usage_limits(
+            &credentials,
+            &config,
+            "social-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(usage.subscription_title(), Some("KIRO PORTAL"));
@@ -3099,9 +3119,14 @@ mod tests {
         let mut config = test_config_with_direct_proxy();
         config.kiro_upstream_base_url = Some(format!("http://{addr}/fake"));
 
-        let usage = get_usage_limits(&credentials, &config, "social-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let usage = get_usage_limits(
+            &credentials,
+            &config,
+            "social-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(usage.subscription_title(), Some("KIRO PORTAL"));
@@ -3140,9 +3165,14 @@ mod tests {
         let mut config = test_config_with_direct_proxy();
         config.kiro_upstream_base_url = Some(format!("http://{addr}/fake"));
 
-        let usage = get_usage_limits(&credentials, &config, "enterprise-token", Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let usage = get_usage_limits(
+            &credentials,
+            &config,
+            "enterprise-token",
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(usage.subscription_title(), Some("KIRO TEST"));
@@ -3256,9 +3286,13 @@ mod tests {
             ..Default::default()
         };
 
-        let refreshed = refresh_token(&credentials, &test_config_with_direct_proxy(), Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let refreshed = refresh_token(
+            &credentials,
+            &test_config_with_direct_proxy(),
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(refreshed.access_token.as_deref(), Some("new-access-token"));
@@ -3296,9 +3330,13 @@ mod tests {
             ..Default::default()
         };
 
-        let refreshed = refresh_token(&credentials, &test_config_with_direct_proxy(), Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .unwrap();
+        let refreshed = refresh_token(
+            &credentials,
+            &test_config_with_direct_proxy(),
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .unwrap();
 
         server.abort();
 
@@ -4312,9 +4350,13 @@ mod tests {
                 &server.token_endpoint,
             )
             .remove(0);
-            let error = refresh_token(&credentials, &test_config_with_direct_proxy(), Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-                .await
-                .unwrap_err();
+            let error = refresh_token(
+                &credentials,
+                &test_config_with_direct_proxy(),
+                Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+            )
+            .await
+            .unwrap_err();
             let typed = error
                 .downcast_ref::<RefreshFailure>()
                 .expect("all fake token-service failures must remain typed");
@@ -4915,9 +4957,13 @@ mod tests {
         );
 
         let config = test_config_with_direct_proxy();
-        let refreshed = refresh_token(&credentials, &config, Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .expect("refresh real external_idp credential");
+        let refreshed = refresh_token(
+            &credentials,
+            &config,
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .expect("refresh real external_idp credential");
         let access_token = refreshed
             .access_token
             .as_deref()
@@ -4940,9 +4986,14 @@ mod tests {
         assert_eq!(refreshed.issuer_url, credentials.issuer_url);
         assert_eq!(refreshed.profile_arn, credentials.profile_arn);
 
-        let usage = super::get_usage_limits(&refreshed, &config, access_token, Some(&ProxyConfig::new(ProxyConfig::DIRECT)))
-            .await
-            .expect("query usage with real external_idp credential");
+        let usage = super::get_usage_limits(
+            &refreshed,
+            &config,
+            access_token,
+            Some(&ProxyConfig::new(ProxyConfig::DIRECT)),
+        )
+        .await
+        .expect("query usage with real external_idp credential");
         assert!(usage.usage_limit() >= usage.current_usage());
 
         if let Ok(output_path) = std::env::var("KIRO_RS_REAL_EXTERNAL_IDP_REFRESH_OUTPUT") {

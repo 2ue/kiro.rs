@@ -7672,6 +7672,7 @@ impl AdminService {
                 .account_protection_request_jitter_min_ms,
             account_protection_request_jitter_max_ms: config
                 .account_protection_request_jitter_max_ms,
+            strip_system_reminders_enabled: config.strip_system_reminders_enabled,
             credential_in_flight_lease_max_secs: config.credential_in_flight_lease_max_secs,
             dispatch_global_max_concurrent_requests: config.dispatch_global_max_concurrent_requests,
             dispatch_max_queued_requests: config.dispatch_max_queued_requests,
@@ -8097,14 +8098,15 @@ impl AdminService {
         let account_protection_request_jitter_max_ms = req
             .account_protection_request_jitter_max_ms
             .unwrap_or(current_config.account_protection_request_jitter_max_ms);
+        let strip_system_reminders_enabled = req
+            .strip_system_reminders_enabled
+            .unwrap_or(current_config.strip_system_reminders_enabled);
         if account_protection_request_jitter_max_ms > 60_000 {
             return Err(AdminServiceError::InvalidCredential(
                 "accountProtectionRequestJitterMaxMs 不能超过 60000".to_string(),
             ));
         }
-        if account_protection_request_jitter_min_ms
-            > account_protection_request_jitter_max_ms
-        {
+        if account_protection_request_jitter_min_ms > account_protection_request_jitter_max_ms {
             return Err(AdminServiceError::InvalidCredential(
                 "accountProtectionRequestJitterMinMs 不能大于 MaxMs".to_string(),
             ));
@@ -8884,6 +8886,7 @@ impl AdminService {
                     account_protection_request_jitter_min_ms;
                 config.account_protection_request_jitter_max_ms =
                     account_protection_request_jitter_max_ms;
+                config.strip_system_reminders_enabled = strip_system_reminders_enabled;
                 config.credential_in_flight_lease_max_secs = credential_in_flight_lease_max_secs;
                 config.dispatch_global_max_concurrent_requests =
                     dispatch_global_max_concurrent_requests;

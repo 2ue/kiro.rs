@@ -2122,6 +2122,7 @@ pub struct RuntimeConfigResponse {
     pub account_protection_request_jitter_enabled: bool,
     pub account_protection_request_jitter_min_ms: u64,
     pub account_protection_request_jitter_max_ms: u64,
+    pub strip_system_reminders_enabled: bool,
     pub credential_in_flight_lease_max_secs: u64,
     pub dispatch_global_max_concurrent_requests: u32,
     pub dispatch_max_queued_requests: u32,
@@ -2383,6 +2384,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub account_protection_request_jitter_min_ms: Option<u64>,
     #[serde(default)]
     pub account_protection_request_jitter_max_ms: Option<u64>,
+    #[serde(default)]
+    pub strip_system_reminders_enabled: Option<bool>,
     #[serde(default)]
     pub credential_in_flight_lease_max_secs: Option<u64>,
     #[serde(default)]

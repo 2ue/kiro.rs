@@ -937,6 +937,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   accountProtectionRequestJitterEnabled: false,
   accountProtectionRequestJitterMinMs: 30,
   accountProtectionRequestJitterMaxMs: 400,
+  stripSystemRemindersEnabled: false,
   credentialInFlightLeaseMaxSecs: 900,
   dispatchGlobalMaxConcurrentRequests: 0,
   dispatchMaxQueuedRequests: 0,

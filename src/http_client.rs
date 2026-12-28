@@ -508,7 +508,11 @@ pub fn build_client(
     }
 
     if let Some(proxy_config) = proxy {
-        if proxy_config.url.trim().eq_ignore_ascii_case(ProxyConfig::DIRECT) {
+        if proxy_config
+            .url
+            .trim()
+            .eq_ignore_ascii_case(ProxyConfig::DIRECT)
+        {
             builder = builder.no_proxy();
         } else {
             let mut proxy = Proxy::all(&proxy_config.url)?;

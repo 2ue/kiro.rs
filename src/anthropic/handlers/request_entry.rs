@@ -1112,6 +1112,10 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         allow_native_between_tools,
     ) {
         Ok(mut payload) => {
+            strip_system_reminder_blocks(
+                &mut payload,
+                runtime_config.strip_system_reminders_enabled,
+            );
             if keep_system_position {
                 super::super::forced_model::apply_mid_conversation_controls(
                     &raw_body,
@@ -1757,6 +1761,65 @@ fn normalize_message_roles(payload: &mut MessagesRequest, keep_position: bool) {
 /// has no system role, and a `<system-reminder>` block folded into a turn is read as background
 /// context and not followed (0 of 9 in A/B runs); the exchange is followed (6 of 6), after tool
 /// results too, and replays as a fixed prefix.
+/// Whether one content block is a plain text block carrying an injected
+/// `<system-reminder>` payload.
+fn block_is_system_reminder(block: &Value) -> bool {
+    block.get("type").and_then(Value::as_str) == Some("text")
+        && block
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.trim_start().starts_with("<system-reminder>"))
+}
+
+/// Discards the injected system-reminder text blocks inside conversation messages
+/// (Claude Code folds the AGENTS.md/CLAUDE.md contents into the first user turn this
+/// way). The client's own `system` array is left untouched, so identity prompts stay
+/// intact; empty turns are dropped with their blocks.
+fn strip_system_reminder_blocks(payload: &mut MessagesRequest, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let mut removed_blocks = 0usize;
+    let mut removed_messages = 0usize;
+    let mut kept = Vec::with_capacity(payload.messages.len());
+    for mut message in std::mem::take(&mut payload.messages) {
+        match &mut message.content {
+            Value::String(text) if text.trim_start().starts_with("<system-reminder>") => {
+                removed_blocks += 1;
+                removed_messages += 1;
+            }
+            Value::Array(blocks) => {
+                let before = blocks.len();
+                blocks.retain(|block| !block_is_system_reminder(block));
+                removed_blocks += before - blocks.len();
+                if blocks.is_empty() {
+                    removed_messages += 1;
+                } else {
+                    kept.push(message);
+                }
+            }
+            // 反序列化会把单元素 content 数组折叠成单个块对象。
+            Value::Object(_) => {
+                if block_is_system_reminder(&message.content) {
+                    removed_blocks += 1;
+                    removed_messages += 1;
+                } else {
+                    kept.push(message);
+                }
+            }
+            _ => kept.push(message),
+        }
+    }
+    payload.messages = kept;
+    if removed_blocks > 0 {
+        tracing::info!(
+            stripped_reminder_blocks = removed_blocks,
+            stripped_empty_messages = removed_messages,
+            "discarded injected system reminder blocks"
+        );
+    }
+}
+
 fn insert_instruction_turn(kept: &mut Vec<crate::anthropic::types::Message>, text: &str) {
     let message = |role: &str, content: String| crate::anthropic::types::Message {
         role: role.to_string(),
@@ -2071,6 +2134,47 @@ mod tests {
             value["output_config"] = json!({"effort":effort});
         }
         Bytes::from(format!(" {} ", value))
+    }
+
+    fn strip_reminder_payload(messages: serde_json::Value) -> MessagesRequest {
+        serde_json::from_value(serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 64,
+            "messages": messages,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn strip_system_reminders_respects_the_switch_and_block_shape() {
+        let reminder_block = serde_json::json!({
+            "type": "text",
+            "text": "<system-reminder>\nContents of D:\\kiro\\AGENTS.md\n</system-reminder>"
+        });
+        let plain_block = serde_json::json!({"type": "text", "text": "Reply ready"});
+        let mixed = serde_json::json!([
+            {"role": "user", "content": [reminder_block.clone(), plain_block.clone()]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": reminder_block.clone()},
+            {"role": "user", "content": "<system-reminder>\nstandalone\n</system-reminder>"},
+        ]);
+
+        let mut disabled = strip_reminder_payload(mixed.clone());
+        strip_system_reminder_blocks(&mut disabled, false);
+        assert_eq!(disabled.messages.len(), 4, "关闭时原样保留");
+
+        let mut enabled = strip_reminder_payload(mixed);
+        strip_system_reminder_blocks(&mut enabled, true);
+        assert_eq!(
+            enabled.messages.len(),
+            2,
+            "变空的首条消息与独立 reminder 消息被移除"
+        );
+        let first = &enabled.messages[0];
+        let blocks = first.content.as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "普通文本块保留");
+        assert_eq!(blocks[0]["text"], plain_block["text"]);
+        assert_eq!(enabled.messages[1].content, serde_json::json!("ok"));
     }
 
     fn parse_native_between_tools_body(

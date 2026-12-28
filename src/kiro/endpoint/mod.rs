@@ -25,9 +25,7 @@ pub use amazonq::AmazonqEndpoint;
 pub use cli::CliEndpoint;
 pub use codewhisperer::CodewhispererEndpoint;
 pub use ide::IdeEndpoint;
-pub use responses::{
-    CLI_RESPONSES_ENDPOINT_NAME, IDE_RESPONSES_ENDPOINT_NAME, ResponsesEndpoint,
-};
+pub use responses::{CLI_RESPONSES_ENDPOINT_NAME, IDE_RESPONSES_ENDPOINT_NAME, ResponsesEndpoint};
 pub use runtime::RuntimeEndpoint;
 
 /// 端点候选链使用的凭据认证类型。

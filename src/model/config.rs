@@ -5924,6 +5924,15 @@ pub struct Config {
     #[serde(default = "default_account_protection_jitter_max_ms")]
     pub account_protection_request_jitter_max_ms: u64,
 
+    /// 丢弃会话消息里注入的系统提示块。
+    ///
+    /// 默认关闭。开启后，消息文本里以 `<system-reminder>` 开头的整块内容
+    /// （Claude Code 注入的项目/用户指令，如 AGENTS.md 全文）会在进入转换
+    /// 前被整块移除；某个消息因此变空时该消息一并移除。客户端自身的
+    /// `system` 数组不受影响，身份提示保持完整。
+    #[serde(default)]
+    pub strip_system_reminders_enabled: bool,
+
     /// 并发占用 lease 的最大存活秒数。
     ///
     /// `0` 表示不自动回收；`>0` 时，调度前会清理超过该时间仍未释放的占用，
@@ -7783,6 +7792,7 @@ impl Default for Config {
             account_protection_request_jitter_enabled: false,
             account_protection_request_jitter_min_ms: default_account_protection_jitter_min_ms(),
             account_protection_request_jitter_max_ms: default_account_protection_jitter_max_ms(),
+            strip_system_reminders_enabled: false,
             credential_in_flight_lease_max_secs: default_credential_in_flight_lease_max_secs(),
             dispatch_global_max_concurrent_requests:
                 default_dispatch_global_max_concurrent_requests(),

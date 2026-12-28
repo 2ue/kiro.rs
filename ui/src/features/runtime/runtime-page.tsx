@@ -468,6 +468,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     accountProtectionRequestJitterEnabled: Boolean(draft.accountProtectionRequestJitterEnabled),
     accountProtectionRequestJitterMinMs: toWhole(draft.accountProtectionRequestJitterMinMs, 0, 60_000),
     accountProtectionRequestJitterMaxMs: toWhole(draft.accountProtectionRequestJitterMaxMs, 0, 60_000),
+    stripSystemRemindersEnabled: Boolean(draft.stripSystemRemindersEnabled),
     credentialInFlightLeaseMaxSecs: toWhole(draft.credentialInFlightLeaseMaxSecs),
     dispatchGlobalMaxConcurrentRequests: toWhole(draft.dispatchGlobalMaxConcurrentRequests),
     dispatchMaxQueuedRequests: toWhole(draft.dispatchMaxQueuedRequests),

@@ -2247,8 +2247,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "conv-model-unavailable",
@@ -2310,7 +2314,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "endpoint-fallback",
@@ -2368,7 +2373,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "single-send-cap",
@@ -2648,7 +2654,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "server-error-no-fallback",
@@ -2700,7 +2707,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "model-unavailable-503",
@@ -2772,8 +2780,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
 
         for round in 0..3 {
             let request_body = serde_json::json!({
@@ -4573,8 +4585,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let mut provider =
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+        let mut provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
         if let Some(policy) = policy {
             provider.profile_arn_discovery_policy = policy;
         }
@@ -4961,7 +4977,12 @@ mod tests {
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         endpoints.insert("cli".to_string(), Arc::new(CliEndpoint::new()));
-        KiroProvider::with_proxy(manager, direct_proxy(), endpoints, endpoint_name.to_string())
+        KiroProvider::with_proxy(
+            manager,
+            direct_proxy(),
+            endpoints,
+            endpoint_name.to_string(),
+        )
     }
 
     async fn call_body_capture_provider(provider: &KiroProvider, body: &str, is_stream: bool) {
@@ -6689,7 +6710,8 @@ mod tests {
             "codewhisperer".to_string(),
             Arc::new(crate::kiro::endpoint::CodewhispererEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let models = provider
             .list_available_models_for_credential(1)
@@ -6734,7 +6756,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let models = provider
             .list_available_models_for_credential(1)
@@ -6771,7 +6794,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let error = provider
             .list_available_models_for_credential(2)
             .await
@@ -6825,7 +6849,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "testScenario": scenario,
             "conversationState": {
@@ -6913,7 +6938,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "testScenario": scenario,
             "conversationState": {
@@ -6984,7 +7010,12 @@ mod tests {
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         (
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string()),
+            KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".to_string(),
+            ),
             manager,
         )
     }
@@ -9027,8 +9058,12 @@ mod tests {
 
             let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
             endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-            let provider =
-                KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+            let provider = KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".to_string(),
+            );
             let request_body = serde_json::json!({
                 "testScenario": "invalid_model",
                 "conversationState": {
@@ -9576,8 +9611,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let failed_body = serde_json::json!({
                     "testScenario": "provider_status_500",
                     "secretMarker": format!("RECOVERY_PRIVATE_MARKER_{is_stream}_{round}"),
@@ -9719,8 +9758,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let marker = format!("EVENTSTREAM_JSON_PRIVATE_MARKER_{is_stream}_{round}");
                 let request_body = serde_json::json!({
                     "testScenario": "provider_eventstream_json_exception",
@@ -9823,8 +9866,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let request_body = serde_json::json!({
                     "testScenario": "provider_json_headers",
                     "conversationState": {
@@ -11550,7 +11597,8 @@ mod tests {
             Arc::new(MultiTokenManager::new(config, vec![disabled], None, None, false).unwrap());
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let err = tokio::time::timeout(
             std::time::Duration::from_millis(200),
@@ -11607,8 +11655,12 @@ mod tests {
             .unwrap();
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
         let budget = Arc::new(InferenceAttemptBudget::new(4));
         budget.set_dispatch_deadline_after(std::time::Duration::from_millis(80));
         let error = tokio::time::timeout(
@@ -11645,8 +11697,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
 
         for round in 1..=5 {
             let response = provider
@@ -11714,8 +11770,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let budget = Arc::new(InferenceAttemptBudget::new(4));
                 let hits_before = server.state.mcp_hits.load(Ordering::Relaxed);
 
@@ -11800,8 +11860,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), direct_proxy(), endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let budget = Arc::new(InferenceAttemptBudget::new(4));
                 let started = Instant::now();
                 let error = provider
@@ -11871,7 +11935,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(4));
 
         let error = provider
@@ -11954,7 +12019,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(3));
 
         let response = provider
@@ -12019,7 +12085,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
 
         let response = provider
@@ -12070,7 +12137,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
 
         let response = provider
@@ -12099,7 +12167,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
         let error = provider
             .call_mcp(
@@ -12129,7 +12198,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         for round in 1..=5 {
             let request_body = serde_json::json!({
@@ -12220,7 +12290,8 @@ mod tests {
             Arc::new(MultiTokenManager::new(config, vec![disabled], None, None, false).unwrap());
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let body = r#"{
             "conversationState": {
                 "currentMessage": {

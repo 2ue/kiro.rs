@@ -21,7 +21,6 @@ fn request_runtime_pre_output_hold_accepts_extended_window_and_clamps_overflow()
 use crate::anthropic::cache::{self, CacheUsage};
 use crate::anthropic::model_capabilities::ModelCapabilitiesCatalog;
 use crate::anthropic::pricing::PricingCatalog;
-use crate::http_client::ProxyConfig;
 use crate::anthropic::prompt_cache::PromptCacheTracker;
 use crate::anthropic::prompt_cache_creation_control::PromptCacheCreationController;
 use crate::anthropic::request_admission::RequestAdmissionController;
@@ -39,6 +38,7 @@ use crate::external_pool::{
     ExternalPoolRawModelMode, ExternalPoolRequestBodyMode, ExternalPoolStreamRetryMode,
     ExternalPoolTlsProfile, ExternalPoolUsageProjectionMode, ExternalPoolWireProfile,
 };
+use crate::http_client::ProxyConfig;
 use crate::kiro::call_trace::{
     AccountRejectReason, KiroCallError, SelectionFailureStage, SelectionFailureSummary,
 };
@@ -10319,6 +10319,7 @@ fn runtime_config_for_payload_guard(
         provider_config: None,
         subscription_model_lists: Default::default(),
         forced_model_mapping: Default::default(),
+        strip_system_reminders_enabled: false,
         empty_response_policy: Default::default(),
         extract_thinking: true,
         force_hide_thinking: false,
