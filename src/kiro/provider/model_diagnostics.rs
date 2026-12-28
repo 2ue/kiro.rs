@@ -1,5 +1,4 @@
 use super::*;
-use crate::http_client::ProxyConfig;
 use crate::kiro::endpoint::{CliEndpoint, EndpointAuthKind, IdeEndpoint, endpoint_auth_kind};
 use serde::{Deserialize, Serialize};
 
@@ -219,6 +218,7 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
+    use crate::http_client::ProxyConfig;
     use axum::{
         Json, Router,
         extract::{Query, State},

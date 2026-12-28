@@ -1914,7 +1914,7 @@ mod tests {
     use crate::kiro::token_manager::{
         AcquireMode, AutomaticTokenRecoveryOutcome, AuxiliaryConcurrencyKind, MultiTokenManager,
     };
-    use crate::model::config::{Config, TlsBackend};
+    use crate::model::config::TlsBackend;
 
     #[test]
     fn token_refresh_admission_rejections_are_typed_pre_send_failures() {

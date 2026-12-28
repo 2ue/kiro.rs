@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::KiroProvider;
 use crate::http_client::{
-    ProxyConfig, response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
+    response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
 };
 use crate::kiro::endpoint::configured_upstream_url;
 use crate::kiro::machine_id;
@@ -285,6 +285,7 @@ impl KiroProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_client::ProxyConfig;
     use axum::{
         Json, Router,
         extract::State,
