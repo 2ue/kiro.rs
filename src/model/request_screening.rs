@@ -10,6 +10,23 @@ pub enum ScreeningAction {
     Block,
 }
 
+/// What happens to a request when the content review itself cannot run
+/// (a moderation channel failure or an evaluation error).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreeningEvaluationFailureAction {
+    /// Keep the historical behavior: HTTP 503, request is not sent upstream.
+    #[default]
+    ServiceUnavailable,
+    /// Let the request continue to the pool it was routed to.
+    Allow,
+    /// Hand the request to the other (uninspected) pool when exactly one side
+    /// is under inspection; otherwise fall back to HTTP 503.
+    TransferFallback,
+    /// Reject the request with HTTP 400 so clients stop retrying.
+    RejectBadRequest,
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreeningMatch {
@@ -293,6 +310,7 @@ pub struct RequestScreeningConfigResponse {
     pub moderation_stages: Vec<ModerationStage<ThirdPartyModerationConfigResponse>>,
     #[serde(skip_serializing_if = "is_false")]
     pub observe_only: bool,
+    pub evaluation_failure_action: ScreeningEvaluationFailureAction,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -444,6 +462,7 @@ pub struct RequestScreeningConfig {
     pub moderation_stages: Vec<ModerationStage>,
     #[serde(skip_serializing_if = "is_false")]
     pub observe_only: bool,
+    pub evaluation_failure_action: ScreeningEvaluationFailureAction,
 }
 
 impl<'de> Deserialize<'de> for RequestScreeningConfig {
@@ -463,6 +482,8 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             moderation_stages: Vec<ModerationStage>,
             #[serde(default)]
             observe_only: bool,
+            #[serde(default)]
+            evaluation_failure_action: ScreeningEvaluationFailureAction,
             #[serde(default)]
             global_policy: Option<serde_json::Value>,
         }
@@ -503,6 +524,7 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
             third_party_moderation: wire.third_party_moderation,
             moderation_stages: wire.moderation_stages,
             observe_only: wire.observe_only,
+            evaluation_failure_action: wire.evaluation_failure_action,
         })
     }
 }
@@ -919,6 +941,7 @@ impl Default for RequestScreeningConfig {
             third_party_moderation: ThirdPartyModerationConfig::default(),
             moderation_stages: Vec::new(),
             observe_only: false,
+            evaluation_failure_action: ScreeningEvaluationFailureAction::default(),
         }
     }
 }
@@ -1345,6 +1368,7 @@ impl RequestScreeningConfig {
                 .map(ModerationStage::response_view)
                 .collect(),
             observe_only: self.observe_only,
+            evaluation_failure_action: self.evaluation_failure_action,
         }
     }
 }

@@ -46,7 +46,18 @@ export function ResponsePanel({ config, onChange, protection: p, update }: Actio
         onChange={v => update({ nonRetryableUpstreamRefusal: v === '400' })}
         hint="适用于因上游拒绝而终止的请求，以及已封禁会话的后续请求。" />
     </Group>
-    <Notice>审核超时或无法判定时，按「审核阶段」中的渠道故障设置处理。输入提取失败或超限时固定返回 503。</Notice>
+    <Group title="审核异常处置" hint="审核渠道故障或整体无法判定时的处置方式。默认固定返回 503；「转免检池」仅在只勾选一侧受检时生效，两侧都受检时退回 503。">
+      <Choice label="审核无法判定时" value={config.evaluationFailureAction || 'service_unavailable'}
+        options={{
+          service_unavailable: '固定 503',
+          allow: '放行发原池',
+          transfer_fallback: '转免检池',
+          reject_bad_request: '400 拒绝',
+        }}
+        onChange={v => onChange({ ...config, evaluationFailureAction: v })}
+        hint="放行会保留审核失败证据但不拦截；转免检池同转池约束，目标不可用仍按 503 处理。" />
+    </Group>
+    <Notice>审核渠道的超时与失败按「审核阶段」中的渠道故障设置处理。输入提取失败或超限时固定返回 503。</Notice>
   </>
 }
 

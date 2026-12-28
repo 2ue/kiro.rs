@@ -4,7 +4,9 @@
 use super::{request_screening, risk_error::RiskError, session_protection::ProtectionContext};
 use crate::model::{
     config::ReasoningExtractionGuard,
-    request_screening::{RequestScreeningConfig, ScreeningAction},
+    request_screening::{
+        RequestScreeningConfig, ScreeningAction, ScreeningEvaluationFailureAction,
+    },
 };
 use axum::{http::StatusCode, response::Response};
 use bytes::Bytes;
@@ -47,8 +49,12 @@ impl std::fmt::Display for PoolScreeningControl {
 impl std::error::Error for PoolScreeningControl {}
 impl PoolScreeningControl {
     pub fn public_status(&self) -> StatusCode {
-        if self.cause == "evaluation_unavailable" {
-            StatusCode::SERVICE_UNAVAILABLE
+        if self.cause.starts_with("evaluation_unavailable") {
+            if self.cause == "evaluation_unavailable_reject" {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         } else if self.risk.is_non_retryable_request() {
             StatusCode::BAD_REQUEST
         } else {
@@ -56,8 +62,12 @@ impl PoolScreeningControl {
         }
     }
     pub fn public_type(&self) -> &'static str {
-        if self.cause == "evaluation_unavailable" {
-            "api_error"
+        if self.cause.starts_with("evaluation_unavailable") {
+            if self.cause == "evaluation_unavailable_reject" {
+                "permission_error"
+            } else {
+                "api_error"
+            }
         } else {
             "permission_error"
         }
@@ -81,7 +91,7 @@ impl PoolScreeningControl {
         let mut risk = self.risk.clone();
         risk.rule_ids.clear();
         risk.tags.retain(|tag| !tag.starts_with("local:rule:"));
-        if self.cause != "evaluation_unavailable" {
+        if !self.cause.starts_with("evaluation_unavailable") {
             risk.message="Request blocked by the content risk protection policy. Review the request or contact the service operator.".into();
         }
         risk
@@ -473,6 +483,27 @@ impl RequestPoolScreening {
             })
             .await;
         if facts.error.is_some() {
+            let failure_action = self.config.evaluation_failure_action;
+            if failure_action == ScreeningEvaluationFailureAction::Allow {
+                // Review could not run and the operator chose fail-open: continue
+                // on the routed pool, but keep the error in the audit metadata.
+                let mut state = self.state.lock();
+                if let Some(existing) = &state.pending {
+                    return Err(existing.clone());
+                }
+                let mut metadata = json!({"globalMode":self.config.global_mode(),"from":side,
+                    "cause":"evaluation_unavailable","evaluationFailed":true,
+                    "evaluationFailureAction":"allow","evaluationError":facts.error,
+                    "riskFallbackEligible":false,
+                    "moderationProvider": facts.third_party.as_ref().and_then(|trace| trace.get("provider")),
+                    "thirdPartyModeration":facts.third_party,
+                    "hits": facts.hits.iter().take(16).collect::<Vec<_>>(),
+                });
+                metadata["localScreening"] = self.local_screening_receipt();
+                metadata["action"] = json!("allow");
+                state.metadata = Some(metadata);
+                return Ok(());
+            }
             let risk = RiskError {
                 code: "screening_evaluation_unavailable".into(),
                 source: "local".into(),
@@ -482,15 +513,41 @@ impl RequestPoolScreening {
                         .into(),
                 rule_ids: vec![],
             };
+            let transfer_target = if failure_action
+                == ScreeningEvaluationFailureAction::TransferFallback
+                && self
+                    .config
+                    .global_policy
+                    .as_ref()
+                    .is_some_and(|policy| policy.single_side())
+            {
+                Some(side.other())
+            } else {
+                None
+            };
+            let cause = match (failure_action, transfer_target) {
+                (_, Some(_)) => "evaluation_unavailable_transfer",
+                (ScreeningEvaluationFailureAction::RejectBadRequest, _) => {
+                    "evaluation_unavailable_reject"
+                }
+                _ => "evaluation_unavailable",
+            };
             let control = PoolScreeningControl {
                 from: side,
-                to: None,
-                cause: "evaluation_unavailable",
+                to: transfer_target,
+                cause,
                 risk,
                 receipt_id: uuid::Uuid::new_v4().to_string(),
             };
-            let mut metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":"evaluation_unavailable",
-                "evaluationFailed":true, "evaluationError":facts.error,"target":null,"riskFallbackEligible":false,
+            let mut metadata = json!({"globalMode":self.config.global_mode(),"from":side,"cause":cause,
+                "evaluationFailed":true, "evaluationError":facts.error,
+                "evaluationFailureAction":match failure_action {
+                    ScreeningEvaluationFailureAction::ServiceUnavailable => "service_unavailable",
+                    ScreeningEvaluationFailureAction::Allow => "allow",
+                    ScreeningEvaluationFailureAction::TransferFallback => "transfer_fallback",
+                    ScreeningEvaluationFailureAction::RejectBadRequest => "reject_bad_request",
+                },
+                "target":transfer_target,"riskFallbackEligible":transfer_target.is_some(),
                 "moderationProvider": facts.third_party.as_ref().and_then(|trace| trace.get("provider")),
                 "thirdPartyModeration":facts.third_party,
                 "hits": facts.hits.iter().take(16).collect::<Vec<_>>(),
@@ -1263,6 +1320,63 @@ mod tests {
         assert_eq!(evidence["evaluationFailed"], true);
         assert_eq!(evidence["localScreening"]["decision"], "error");
         assert_eq!(evidence["localScreening"]["hitCount"], 0);
+    }
+
+    #[tokio::test]
+    async fn screening_evaluation_failure_actions_control_the_response() {
+        async fn inject_error(screening: &mut RequestPoolScreening) {
+            screening
+                .facts
+                .get_or_init(|| async {
+                    Facts {
+                        error: Some("synthetic screening failure".into()),
+                        ..Default::default()
+                    }
+                })
+                .await;
+        }
+
+        // Single inspected side + transfer action hands off to the free side.
+        let mut screening = policy(true, false, true, true, true);
+        let screening = Arc::get_mut(&mut screening).unwrap();
+        screening.config.evaluation_failure_action =
+            ScreeningEvaluationFailureAction::TransferFallback;
+        inject_error(screening).await;
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "evaluation_unavailable_transfer");
+        assert_eq!(control.to, Some(PoolSide::External));
+        assert_eq!(control.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        // Both sides inspected: transfer has no free target and stays on 503.
+        let mut screening = policy(true, true, true, true, true);
+        let screening = Arc::get_mut(&mut screening).unwrap();
+        screening.config.evaluation_failure_action =
+            ScreeningEvaluationFailureAction::TransferFallback;
+        inject_error(screening).await;
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "evaluation_unavailable");
+        assert_eq!(control.to, None);
+
+        // Explicit 400 rejection keeps the terminal response cheap for clients.
+        let mut screening = policy(true, false, true, true, true);
+        let screening = Arc::get_mut(&mut screening).unwrap();
+        screening.config.evaluation_failure_action =
+            ScreeningEvaluationFailureAction::RejectBadRequest;
+        inject_error(screening).await;
+        let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(control.cause, "evaluation_unavailable_reject");
+        assert_eq!(control.public_status(), StatusCode::BAD_REQUEST);
+
+        // Fail-open lets the request continue on its routed pool.
+        let mut screening = policy(true, false, true, true, true);
+        let screening = Arc::get_mut(&mut screening).unwrap();
+        screening.config.evaluation_failure_action = ScreeningEvaluationFailureAction::Allow;
+        inject_error(screening).await;
+        screening.gate(PoolSide::Local, None).await.unwrap();
+        assert_eq!(
+            screening.metadata().unwrap()["evaluationFailureAction"],
+            "allow"
+        );
     }
 
     #[tokio::test]

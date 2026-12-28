@@ -3816,6 +3816,8 @@ export interface RequestScreeningConfig {
   thirdPartyModeration: ThirdPartyModerationConfig
   moderationStages?: ModerationStage[]
   observeOnly?: boolean
+  /** 审核渠道故障或整体无法判定时的处置方式。 */
+  evaluationFailureAction?: 'service_unavailable' | 'allow' | 'transfer_fallback' | 'reject_bad_request'
 }
 
 export interface ThinkingDefaults {
