@@ -595,6 +595,7 @@ export function RuntimePage() {
   const [draft, setDraft] = useState<RuntimeConfig>(emptyRuntimeConfig)
   const [savedDraft, setSavedDraft] = useState<RuntimeConfig | null>(null)
   const [activeSection, setActiveSection] = useState<RuntimeSectionKey>('loadBalancing')
+  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
 
   useEffect(() => {
     if (config.data) {
@@ -790,7 +791,6 @@ export function RuntimePage() {
   const imageProcessingMode = draft.imageProcessing?.mode ?? 'safe'
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
   const saveDisabled = updateConfig.isPending || !hasDraftChanges
-  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
 
   return (
     <PageContainer className="pb-24">
