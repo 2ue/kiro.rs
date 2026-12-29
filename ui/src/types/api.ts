@@ -71,6 +71,8 @@ export interface CredentialSummaryResponse {
 
 export interface SystemVersionResponse {
   version: string
+  /** 发布构建烧录的 tag（如 v0.0.344-4b3b7d7）；本地构建没有该字段。 */
+  buildTag?: string
 }
 
 export interface ScoreProfileRow {

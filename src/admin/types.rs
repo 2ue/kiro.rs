@@ -1883,6 +1883,9 @@ pub struct ScoreProfileRestoreResponse {
 pub struct SystemVersionResponse {
     /// 当前服务版本，来自 Cargo package version。
     pub version: &'static str,
+    /// 发布构建烧录的 tag（如 `v0.0.344-4b3b7d7`）；本地/无标注构建为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_tag: Option<&'static str>,
 }
 
 /// 设置负载均衡模式请求

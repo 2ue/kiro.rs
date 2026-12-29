@@ -299,6 +299,7 @@ pub async fn restore_score_profile(
 pub async fn get_system_version() -> Json<SystemVersionResponse> {
     Json(SystemVersionResponse {
         version: env!("CARGO_PKG_VERSION"),
+        build_tag: option_env!("KIRO_RELEASE_TAG"),
     })
 }
 
