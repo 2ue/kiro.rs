@@ -18277,6 +18277,11 @@ fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_tr
         local_pool_enabled: true,
         external_pool_enabled: false,
         risk_fallback_enabled: true,
+        transfer_on_local_rule: true,
+        transfer_on_content_filtered: true,
+        transfer_on_model_access: true,
+        transfer_on_cyber: true,
+        transfer_on_session_hold: true,
     });
     let manager = Arc::new(
         MultiTokenManager::new(config, vec![KiroCredentials::default()], None, None, false)

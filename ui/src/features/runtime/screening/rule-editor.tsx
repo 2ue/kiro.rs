@@ -68,12 +68,16 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
       <div className="grid gap-3 @lg:grid-cols-[1.3fr_1fr]">
         <Field label="规则名称"><Input aria-label="规则名称" value={rule.name} onChange={e => change({ name: e.target.value })} /></Field>
         <Choice label="规则动作" value={rule.action}
-          options={{ off: '关闭', observe: '仅记录', block: '拦截',
-            ...(rule.action === 'external_only' ? { external_only: ruleActionLabel(rule.action, legacy) } : {}) } as Record<ScreeningRule['action'], string>}
-          onChange={action => change({ action })} />
+          options={{ observe: '仅记录', block: '拦截',
+            ...(rule.action === 'external_only' ? { external_only: ruleActionLabel(rule.action, legacy) } : {}),
+            ...(rule.action === 'off' ? { off: '关闭（旧版停用）' } : {}) } as Record<ScreeningRule['action'], string>}
+          onChange={action => change({ action, ...(action !== 'off' ? { enabled: true } : {}) })} />
+        <Toggle label="规则启用" checked={rule.enabled !== false && rule.action !== 'off'}
+          onChange={enabled => change({ enabled, ...(enabled && rule.action === 'off' ? { action: 'observe' as const } : {}) })}
+          hint="停用后本条规则完全不进入筛查与试测，与命中动作无关。" />
       </div>
       {problem ? <Notice warn>{problem}</Notice> : <p className="text-[13px] leading-5 text-muted-foreground">
-        {rule.action === 'off' ? '本条规则不参与筛查或试测。可先改为「仅记录」验证命中情况。'
+        {rule.enabled === false || rule.action === 'off' ? '本条规则已停用，不参与筛查或试测。'
           : rule.action === 'observe' ? '命中后保留风控记录，继续后续检查。' : rule.action === 'external_only' && legacy
             ? '按旧策略只使用外部池。' : '命中后按「命中处置」设置处理。'}
       </p>}

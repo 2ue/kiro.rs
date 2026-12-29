@@ -22201,6 +22201,8 @@ fn handling_fee_e2e_enabled_policy_config(config: &mut Config, stop: bool) {
         local_pool_enabled: true,
         external_pool_enabled: true,
         risk_fallback_enabled: false,
+
+        ..GlobalScreeningPolicy::default()
     });
     let policy = &mut config.request_screening.session_protection;
     policy.enabled = true;
@@ -23189,6 +23191,12 @@ fn handling_fee_e2e_screening_external_direct_and_risk_transfer() {
                         local_pool_enabled: transfer,
                         external_pool_enabled: !transfer,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.rules.push(ScreeningRule {
                         id: "local-rule".into(),
@@ -24842,6 +24850,12 @@ fn global_pool_screening_presend_wire_matrix() {
                                 local_pool_enabled: local_scope,
                                 external_pool_enabled: external_scope,
                                 risk_fallback_enabled: fallback,
+
+                                transfer_on_local_rule: fallback,
+                                transfer_on_content_filtered: fallback,
+                                transfer_on_model_access: fallback,
+                                transfer_on_cyber: fallback,
+                                transfer_on_session_hold: fallback,
                             });
                             config.request_screening.rules = vec![ScreeningRule {
                                 id: "sensitive-internal-id".into(),
@@ -24943,6 +24957,12 @@ fn global_pool_screening_external_to_local_real_route_and_lock() {
                                 local_pool_enabled: false,
                                 external_pool_enabled: true,
                                 risk_fallback_enabled: true,
+
+                                transfer_on_local_rule: true,
+                                transfer_on_content_filtered: true,
+                                transfer_on_model_access: true,
+                                transfer_on_cyber: true,
+                                transfer_on_session_hold: true,
                             });
                             config.request_screening.rules = vec![ScreeningRule {
                                 id: "external-risk".into(),
@@ -25040,6 +25060,12 @@ fn global_pool_screening_upstream_local_refusal_handoff_preserves_hold_and_fee()
                         local_pool_enabled: true,
                         external_pool_enabled: false,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.session_protection = SessionProtectionConfig {
                         enabled: true,
@@ -25104,6 +25130,12 @@ fn global_pool_screening_risk_target_external_failure_never_returns_local() {
                             local_pool_enabled: true,
                             external_pool_enabled: false,
                             risk_fallback_enabled: true,
+
+                            transfer_on_local_rule: true,
+                            transfer_on_content_filtered: true,
+                            transfer_on_model_access: true,
+                            transfer_on_cyber: true,
+                            transfer_on_session_hold: true,
                         });
                         config.request_screening.rules = vec![ScreeningRule {
                             id: "risk-target".into(),
@@ -25175,6 +25207,12 @@ fn global_pool_screening_committed_local_refusal_cannot_transfer() {
                     local_pool_enabled: true,
                     external_pool_enabled: false,
                     risk_fallback_enabled: true,
+
+                    transfer_on_local_rule: true,
+                    transfer_on_content_filtered: true,
+                    transfer_on_model_access: true,
+                    transfer_on_cyber: true,
+                    transfer_on_session_hold: true,
                 });
                 config.request_screening.session_protection = SessionProtectionConfig {
                     enabled: true,
@@ -25293,6 +25331,12 @@ fn global_pool_screening_existing_hold_uses_uninspected_side_without_release() {
                             local_pool_enabled: local_scope,
                             external_pool_enabled: external_scope,
                             risk_fallback_enabled: fallback,
+
+                            transfer_on_local_rule: fallback,
+                            transfer_on_content_filtered: fallback,
+                            transfer_on_model_access: fallback,
+                            transfer_on_cyber: fallback,
+                            transfer_on_session_hold: fallback,
                         });
                         config.request_screening.session_protection = SessionProtectionConfig {
                             enabled: true,
@@ -25404,6 +25448,12 @@ fn global_pool_screening_external_lookup_unavailable_is_technical_503_in_wire_an
                     local_pool_enabled: false,
                     external_pool_enabled: true,
                     risk_fallback_enabled: true,
+
+                    transfer_on_local_rule: true,
+                    transfer_on_content_filtered: true,
+                    transfer_on_model_access: true,
+                    transfer_on_cyber: true,
+                    transfer_on_session_hold: true,
                 });
                 config.request_screening.session_protection.enabled = true;
             },
@@ -25457,6 +25507,8 @@ fn screening_local_refusals_and_empty_turns_preserve_evidence_without_enforcemen
                         local_pool_enabled: true,
                         external_pool_enabled: false,
                         risk_fallback_enabled: false,
+
+                        ..GlobalScreeningPolicy::default()
                     });
                     config.request_screening.session_protection.enabled = false;
                     config.kiro_upstream_stream_idle_timeout_secs = 30;
@@ -25546,6 +25598,12 @@ fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
                         local_pool_enabled: !scope,
                         external_pool_enabled: scope,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.session_protection = SessionProtectionConfig {
                         enabled: true,
@@ -25644,6 +25702,12 @@ fn global_pool_screening_external_risk_target_local_keeps_third_same_side_attemp
                         local_pool_enabled: false,
                         external_pool_enabled: true,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.rules = vec![ScreeningRule {
                         id: "local-third".into(),
@@ -25721,6 +25785,12 @@ fn global_pool_screening_mcp_and_model_driven_presend_transfer_are_typed() {
                             local_pool_enabled: true,
                             external_pool_enabled: false,
                             risk_fallback_enabled: true,
+
+                            transfer_on_local_rule: true,
+                            transfer_on_content_filtered: true,
+                            transfer_on_model_access: true,
+                            transfer_on_cyber: true,
+                            transfer_on_session_hold: true,
                         });
                         config.request_screening.rules = vec![ScreeningRule {
                             id: "mcp-presend".into(),
@@ -25784,6 +25854,12 @@ fn global_pool_screening_late_model_driven_refusal_keeps_terminal_accounting() {
                     local_pool_enabled: true,
                     external_pool_enabled: false,
                     risk_fallback_enabled: true,
+
+                    transfer_on_local_rule: true,
+                    transfer_on_content_filtered: true,
+                    transfer_on_model_access: true,
+                    transfer_on_cyber: true,
+                    transfer_on_session_hold: true,
                 });
                 config.request_screening.session_protection = SessionProtectionConfig {
                     enabled: true,
@@ -25880,6 +25956,12 @@ fn global_pool_screening_runtime_snapshot_survives_hot_update_barrier() {
                     local_pool_enabled: false,
                     external_pool_enabled: true,
                     risk_fallback_enabled: true,
+
+                    transfer_on_local_rule: true,
+                    transfer_on_content_filtered: true,
+                    transfer_on_model_access: true,
+                    transfer_on_cyber: true,
+                    transfer_on_session_hold: true,
                 });
                 config.request_screening.rules = vec![ScreeningRule {
                     id: "frozen-risk".into(),
@@ -26177,6 +26259,12 @@ fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
             local_pool_enabled: true,
             external_pool_enabled: false,
             risk_fallback_enabled: true,
+
+            transfer_on_local_rule: true,
+            transfer_on_content_filtered: true,
+            transfer_on_model_access: true,
+            transfer_on_cyber: true,
+            transfer_on_session_hold: true,
         });
         config.request_screening.rules[0].action = ScreeningAction::Block;
         store.save_runtime_config(&config).await.unwrap();
@@ -26627,6 +26715,8 @@ fn global_pool_screening_selected_credential_revoked_during_gate_never_sends() {
                         local_pool_enabled: true,
                         external_pool_enabled: false,
                         risk_fallback_enabled: false,
+
+                        ..GlobalScreeningPolicy::default()
                     });
                     config.request_screening.session_protection = SessionProtectionConfig {
                         enabled: true,
@@ -26801,6 +26891,8 @@ fn background_summary_terminal_refusal_blocks_prepared_external_dispatch() {
                     local_pool_enabled: true,
                     external_pool_enabled: false,
                     risk_fallback_enabled: false,
+
+                    ..GlobalScreeningPolicy::default()
                 });
                 config.request_screening.session_protection = SessionProtectionConfig {
                     enabled: true,
@@ -27013,6 +27105,12 @@ fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_
                         local_pool_enabled: false,
                         external_pool_enabled: true,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.session_protection = SessionProtectionConfig {
                         enabled: true,
@@ -27226,6 +27324,12 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                                 local_pool_enabled: local_source,
                                 external_pool_enabled: !local_source,
                                 risk_fallback_enabled: true,
+
+                                transfer_on_local_rule: true,
+                                transfer_on_content_filtered: true,
+                                transfer_on_model_access: true,
+                                transfer_on_cyber: true,
+                                transfer_on_session_hold: true,
                             });
                             config.request_screening.session_protection = SessionProtectionConfig {
                                 enabled: true,
@@ -27415,6 +27519,12 @@ fn global_pool_screening_target_local_queue_full_and_cancel_keep_identity_and_re
                             local_pool_enabled: false,
                             external_pool_enabled: true,
                             risk_fallback_enabled: true,
+
+                            transfer_on_local_rule: true,
+                            transfer_on_content_filtered: true,
+                            transfer_on_model_access: true,
+                            transfer_on_cyber: true,
+                            transfer_on_session_hold: true,
                         });
                         config.request_screening.rules.clear();
                         config.request_screening.session_protection = SessionProtectionConfig {
@@ -27563,6 +27673,12 @@ fn global_pool_screening_technical_external_local_risk_external_keeps_original_s
                         local_pool_enabled: true,
                         external_pool_enabled: false,
                         risk_fallback_enabled: true,
+
+                        transfer_on_local_rule: true,
+                        transfer_on_content_filtered: true,
+                        transfer_on_model_access: true,
+                        transfer_on_cyber: true,
+                        transfer_on_session_hold: true,
                     });
                     config.request_screening.rules = vec![ScreeningRule {
                         id: "technical-risk".into(),
@@ -28507,6 +28623,12 @@ fn global_pool_screening_external_risk_target_header_cancel_has_one_exact_owner(
                                 local_pool_enabled: true,
                                 external_pool_enabled: false,
                                 risk_fallback_enabled: true,
+
+                                transfer_on_local_rule: true,
+                                transfer_on_content_filtered: true,
+                                transfer_on_model_access: true,
+                                transfer_on_cyber: true,
+                                transfer_on_session_hold: true,
                             });
                             config.request_screening.session_protection = SessionProtectionConfig {
                                 enabled: true,
@@ -29941,6 +30063,12 @@ fn global_pool_screening_forced_summary_shares_review_and_handoff() {
                             local_pool_enabled: true,
                             external_pool_enabled: false,
                             risk_fallback_enabled: true,
+
+                            transfer_on_local_rule: true,
+                            transfer_on_content_filtered: true,
+                            transfer_on_model_access: true,
+                            transfer_on_cyber: true,
+                            transfer_on_session_hold: true,
                         });
                         screening.third_party_moderation.enabled = true;
                         screening.third_party_moderation.base_url = base_url.clone();

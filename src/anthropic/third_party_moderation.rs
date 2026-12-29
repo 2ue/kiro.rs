@@ -493,6 +493,7 @@ mod tests {
             &body,
             &config.scopes,
             config.max_input_chars,
+            crate::model::request_screening::ModerationMediaMode::Strip,
         )
         .unwrap();
         assert_eq!(input, text);

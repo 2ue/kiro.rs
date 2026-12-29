@@ -267,7 +267,7 @@ fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
     config.validate()?;
     let mut rules = Vec::new();
     for rule in &config.rules {
-        if rule.action == ScreeningAction::Off {
+        if rule.action == ScreeningAction::Off || !rule.enabled {
             continue;
         }
         let regex = rule
@@ -1191,14 +1191,18 @@ pub(crate) fn extract_third_party_input(
     body: &[u8],
     scopes: &[ScreeningScope],
     max_chars: usize,
-) -> Result<String, String> {
-    let request = serde_json::from_slice::<Request<'_>>(body)
-        .map_err(|_| "审核请求必须是含messages数组的JSON".to_string())?;
+    media_mode: crate::model::request_screening::ModerationMediaMode,
+) -> Result<String, crate::model::request_screening::ThirdPartyInputError> {
+    use crate::model::request_screening::ThirdPartyInputError;
+    let request = serde_json::from_slice::<Request<'_>>(body).map_err(|_| {
+        ThirdPartyInputError::Malformed("审核请求必须是含messages数组的JSON".to_string())
+    })?;
     let message_contents = request
         .messages
         .iter()
         .map(|message| super::screening_input::extract_content(message.content))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ThirdPartyInputError::Malformed)?;
     let current = request
         .messages
         .iter()
@@ -1208,7 +1212,8 @@ pub(crate) fn extract_third_party_input(
         });
     let mut sections = Vec::new();
     if scopes.contains(&ScreeningScope::System) {
-        let value = system_text(request.system, &request.messages, &message_contents)?;
+        let value = system_text(request.system, &request.messages, &message_contents)
+            .map_err(ThirdPartyInputError::Malformed)?;
         if !value.trim().is_empty() {
             sections.push(("system", value));
         }
@@ -1245,7 +1250,7 @@ pub(crate) fn extract_third_party_input(
             sections.push(("current_user", value));
         }
     }
-    let input = if sections.len() == 1 {
+    let mut input = if sections.len() == 1 {
         sections.remove(0).1
     } else {
         sections
@@ -1254,12 +1259,67 @@ pub(crate) fn extract_third_party_input(
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    if input.chars().count() > max_chars {
-        return Err(format!(
-            "审核文本超过配置上限{max_chars}个字符，未截断或发送"
-        ));
+    if media_mode == crate::model::request_screening::ModerationMediaMode::Placeholder
+        && let Some(summary) = media_placeholder_summary(&request)
+    {
+        if !input.is_empty() {
+            input.push_str("\n\n");
+        }
+        input.push_str(&format!("[media]\n{summary}"));
+    }
+    let chars = input.chars().count();
+    if chars > max_chars {
+        return Err(ThirdPartyInputError::TooLong {
+            chars,
+            max: max_chars,
+        });
     }
     Ok(input)
+}
+
+/// Counts the image blocks in the request so a channel can at least see that
+/// media was present when it is configured not to strip media.
+fn media_placeholder_summary(request: &Request<'_>) -> Option<String> {
+    let mut total_bytes = 0usize;
+    let mut count = 0usize;
+    let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+    for message in &request.messages {
+        let Ok(blocks) = serde_json::from_str::<Vec<serde_json::Value>>(message.content.get())
+        else {
+            continue;
+        };
+        for block in blocks {
+            if block.get("type").and_then(serde_json::Value::as_str) != Some("image") {
+                continue;
+            }
+            count += 1;
+            let media_type = block
+                .get("source")
+                .and_then(|source| source.get("media_type"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            let bytes = block
+                .get("source")
+                .and_then(|source| source.get("data"))
+                .and_then(serde_json::Value::as_str)
+                .map(|data| data.len() * 3 / 4)
+                .unwrap_or(0);
+            total_bytes += bytes;
+            *kinds.entry(media_type).or_default() += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let kinds = kinds
+        .iter()
+        .map(|(kind, times)| format!("{kind} x{times}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "media present (not auditable as text): {kinds}, approx {total_bytes} bytes total"
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1293,6 +1353,7 @@ pub(crate) fn preview(request: PreviewRequest) -> Result<serde_json::Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::request_screening::ModerationMediaMode;
     use serde_json::json;
     fn cfg() -> RequestScreeningConfig {
         let mut c = RequestScreeningConfig::default();
@@ -1329,6 +1390,7 @@ mod tests {
             body.to_string().as_bytes(),
             &[ScreeningScope::CurrentUser],
             500,
+            ModerationMediaMode::Strip,
         )
         .unwrap();
         assert!(current_only.contains("current user text"));
@@ -1345,6 +1407,7 @@ mod tests {
                 ScreeningScope::ToolResults,
             ],
             500,
+            ModerationMediaMode::Strip,
         )
         .unwrap();
         for text in [
@@ -1363,6 +1426,7 @@ mod tests {
                 body.to_string().as_bytes(),
                 &[ScreeningScope::CurrentUser],
                 1,
+                ModerationMediaMode::Strip,
             )
             .is_err()
         );
@@ -1413,6 +1477,7 @@ mod tests {
             body.to_string().as_bytes(),
             &[ScreeningScope::System, ScreeningScope::CurrentUser],
             256,
+            ModerationMediaMode::Strip,
         )
         .unwrap();
         assert!(sent.contains("developer-scope-fixture"));

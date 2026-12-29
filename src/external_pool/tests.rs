@@ -6796,6 +6796,8 @@ async fn global_pool_screening_local_refusal_stops_prepared_external_dispatch() 
                 local_pool_enabled: true,
                 external_pool_enabled: false,
                 risk_fallback_enabled: false,
+
+                ..GlobalScreeningPolicy::default()
             }),
             session_protection: SessionProtectionConfig {
                 enabled: true,

@@ -679,6 +679,11 @@ mod tests {
                 local_pool_enabled: false,
                 external_pool_enabled: true,
                 risk_fallback_enabled: true,
+                transfer_on_local_rule: true,
+                transfer_on_content_filtered: true,
+                transfer_on_model_access: true,
+                transfer_on_cyber: true,
+                transfer_on_session_hold: true,
             });
             let policy = RequestPoolScreening::new(
                 config,

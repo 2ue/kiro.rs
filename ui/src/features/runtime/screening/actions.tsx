@@ -38,6 +38,20 @@ export function ResponsePanel({ config, onChange, protection: p, update }: Actio
       </div> : <Notice>当前沿用旧策略，配置全局范围后才能设置命中动作。</Notice>}
       {!legacy && <p className="text-xs leading-5 text-muted-foreground">已封控会话直接执行所选动作，跳过所有审核。关闭总开关或改为两侧受检时，转池自动关闭。</p>}
     </Group>
+    <Group title="转池策略" hint="命中信号是否允许转入免检池。总开关是上面的「转至免检池」，这里按信号细分；请求已对外输出过内容时一律不转。">
+      {policy ? <>
+        <Toggle label="本地规则命中" checked={policy.transferOnLocalRule ?? true}
+          onChange={value => onChange({ ...config, globalPolicy: changeGlobalScreeningPolicy(policy, { transferOnLocalRule: value }) })} />
+        <Toggle label="内容过滤与第三方审核命中" checked={policy.transferOnContentFiltered ?? true}
+          onChange={value => onChange({ ...config, globalPolicy: changeGlobalScreeningPolicy(policy, { transferOnContentFiltered: value }) })} />
+        <Toggle label="模型访问受限" checked={policy.transferOnModelAccess ?? true}
+          onChange={value => onChange({ ...config, globalPolicy: changeGlobalScreeningPolicy(policy, { transferOnModelAccess: value }) })} />
+        <Toggle label="网络安全风险（CYBER）" checked={policy.transferOnCyber ?? false}
+          onChange={value => onChange({ ...config, globalPolicy: changeGlobalScreeningPolicy(policy, { transferOnCyber: value }) })} />
+        <Toggle label="会话已封禁" checked={policy.transferOnSessionHold ?? false}
+          onChange={value => onChange({ ...config, globalPolicy: changeGlobalScreeningPolicy(policy, { transferOnSessionHold: value }) })} />
+      </> : <Notice>当前沿用旧策略，配置全局范围后才能设置转池策略。</Notice>}
+    </Group>
     <Group title="未附加处理费的拒绝响应" hint="成功附加处理费时以 HTTP 200 返回拒答及用量。其他拒绝可设置 400，提示接入方减少换号重试。">
       <Choice label="首次筛查拦截" value={p.nonRetryableLocalInterception ? '400' : '403'} options={codes}
         onChange={v => update({ nonRetryableLocalInterception: v === '400' })}

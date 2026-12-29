@@ -4,14 +4,35 @@ use super::{
     third_party_moderation::{ModerationResult, failure_summary, moderate},
 };
 use crate::model::request_screening::{
-    ModerationChannel, ModerationFailurePolicy, ModerationMode, ModerationStage, QwenAction,
-    QwenVerdict, RequestScreeningConfig, ScreeningAction, ScreeningMatch, ScreeningScope,
-    ThirdPartyModerationProvider,
+    ModerationChannel, ModerationFailurePolicy, ModerationMediaMode, ModerationMode,
+    ModerationStage, QwenAction, QwenVerdict, RequestScreeningConfig, ScreeningAction,
+    ScreeningMatch, ScreeningScope, ThirdPartyInputError, ThirdPartyModerationProvider,
 };
 use futures::future::join_all;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc};
+
+type ChannelInput = Result<Arc<str>, ThirdPartyInputError>;
+type ChannelPermits = std::sync::Mutex<HashMap<(String, u32), Arc<tokio::sync::Semaphore>>>;
+
+/// Process-wide in-flight caps per channel, keyed by channel id and cap. A
+/// full channel skips its review for that request so traffic overflows to the
+/// other channels instead of queueing and adding latency.
+fn channel_permit(channel_id: &str, max_concurrent: u32) -> Option<Arc<tokio::sync::Semaphore>> {
+    use std::sync::OnceLock;
+    static PERMITS: OnceLock<ChannelPermits> = OnceLock::new();
+    if max_concurrent == 0 {
+        return None;
+    }
+    let map = PERMITS.get_or_init(Default::default);
+    let mut map = map.lock().ok()?;
+    Some(
+        map.entry((channel_id.to_string(), max_concurrent))
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent as usize)))
+            .clone(),
+    )
+}
 
 #[derive(Default)]
 pub(super) struct ModerationEvaluation {
@@ -50,20 +71,24 @@ fn draws(request_id: &str, stage: usize) -> (u32, u32) {
     )
 }
 
-type InputCache<'a> = HashMap<(&'a [ScreeningScope], usize), Result<Arc<str>, String>>;
+type InputCache<'a> = HashMap<
+    (&'a [ScreeningScope], usize, ModerationMediaMode),
+    Result<Arc<str>, ThirdPartyInputError>,
+>;
 
 fn channel_input<'a, 'cache>(
     channel: &'a ModerationChannel,
     body: &[u8],
     inputs: &'cache mut InputCache<'a>,
-) -> &'cache Result<Arc<str>, String> {
+) -> &'cache ChannelInput {
     let key = (
         channel.config.scopes.as_slice(),
         channel.config.max_input_chars,
+        channel.config.media_mode,
     );
-    inputs
-        .entry(key)
-        .or_insert_with(|| extract_third_party_input(body, key.0, key.1).map(Arc::from))
+    inputs.entry(key).or_insert_with(|| {
+        extract_third_party_input(body, key.0, key.1, channel.config.media_mode).map(Arc::from)
+    })
 }
 
 fn weighted_channel<'a>(
@@ -76,10 +101,14 @@ fn weighted_channel<'a>(
         .channels
         .iter()
         .filter(|channel| channel.config.enabled)
-        // Keep errors eligible so a selected invalid input still fails closed.
-        .filter(
-            |channel| !matches!(channel_input(channel, body, inputs), Ok(text) if text.is_empty()),
-        )
+        // Overflow channels whose input exceeds their own limit so traffic can
+        // reach a channel with a higher limit; malformed bodies stay eligible
+        // so a selected invalid input still fails closed.
+        .filter(|channel| match channel_input(channel, body, inputs) {
+            Ok(text) => !text.is_empty(),
+            Err(ThirdPartyInputError::TooLong { .. }) => false,
+            Err(ThirdPartyInputError::Malformed(_)) => true,
+        })
         .collect();
     let total: u32 = candidates
         .iter()
@@ -127,18 +156,38 @@ async fn check_stage<'a>(
         } else {
             skip_stage.or(stop)
         };
+        let permit = channel_permit(&channel.id, settings.max_concurrent);
+        if permit.is_none() && settings.max_concurrent > 0 {
+            skip = Some("渠道并发许可不可用");
+        }
         let input = if skip.is_none() {
-            let input = channel_input(channel, body, inputs);
+            let owned = channel_input(channel, body, inputs).clone();
             if selected.is_some_and(|id| id != channel.id)
-                && !matches!(input, Ok(text) if text.is_empty())
+                && !matches!(&owned, Ok(text) if text.is_empty())
             {
                 skip = Some("分流至其他渠道");
             }
-            input.clone()
+            // Overflow: a channel whose own limit rejects this input is skipped
+            // when another enabled channel can still take it; a lone channel
+            // keeps the error so the evaluation failure policy decides.
+            if skip.is_none() && matches!(owned, Err(ThirdPartyInputError::TooLong { .. })) {
+                let has_alternative = stage.channels.iter().any(|other| {
+                    other.config.enabled
+                        && other.id != channel.id
+                        && matches!(
+                            channel_input(other, body, inputs),
+                            Ok(text) if !text.is_empty()
+                        )
+                });
+                if has_alternative {
+                    skip = Some("超过该渠道输入上限，已溢出到其他渠道");
+                }
+            }
+            owned
         } else {
             Ok(Arc::default())
         };
-        check(channel, input, skip)
+        check(channel, input, skip, permit)
     };
     let mut outcomes = if stage.mode == ModerationMode::Failover {
         let mut stop = None;
@@ -172,8 +221,9 @@ async fn check_stage<'a>(
 
 async fn check(
     channel: &ModerationChannel,
-    input: Result<Arc<str>, String>,
+    input: ChannelInput,
     skip: Option<&'static str>,
+    permit: Option<Arc<tokio::sync::Semaphore>>,
 ) -> Outcome {
     if let Some(reason) = skip {
         return Outcome::Skipped(reason);
@@ -181,7 +231,15 @@ async fn check(
     let input = match input {
         Ok(text) if text.is_empty() => return Outcome::Empty,
         Ok(text) => text,
-        Err(error) => return Outcome::InvalidInput(error),
+        Err(error) => return Outcome::InvalidInput(error.to_string()),
+    };
+    let _permit = match permit
+        .as_ref()
+        .map(|semaphore| semaphore.clone().try_acquire_owned())
+    {
+        Some(Ok(guard)) => Some(guard),
+        Some(Err(_)) => return Outcome::Skipped("渠道并发已满，流量溢出到其他渠道"),
+        None => None,
     };
     let mut result = match moderate(&channel.config, &input).await {
         Ok(result) => result,
@@ -873,19 +931,29 @@ mod tests {
         let mut small = channel(&base, "small");
         small["config"]["maxInputChars"] = json!(2);
         let config = policy(json!([{"mode":"failover","onFailure":"allow",
-            "channels":[small, channel(&base,"unused")]}]));
-        for body in [BODY, b"{}"] {
-            let result = evaluate(&config, body, "request", &mut Vec::new(), None).await;
-            assert!(result.error.is_some());
-            assert_eq!(result.trace.unwrap()["failureAction"], "reject");
-        }
-        assert!(calls.lock().is_empty());
+            "channels":[small.clone(), channel(&base,"unused")]}]));
+        // An oversized body overflows to the sibling channel instead of failing.
+        let result = evaluate(&config, BODY, "request", &mut Vec::new(), None).await;
+        assert_eq!(result.error, None);
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channels"][0]["status"], "skipped");
+        assert_eq!(trace["channels"][1]["status"], "passed");
+        // A malformed body keeps its channel error and rejects without failover.
+        let result = evaluate(&config, b"{}", "request", &mut Vec::new(), None).await;
+        assert!(result.error.is_some());
+        assert_eq!(result.trace.unwrap()["failureAction"], "reject");
+        assert_eq!(calls.lock().len(), 1);
+        // A channel outage stays a failure; the oversized sibling just skips out.
         let mixed = policy(json!([{"onFailure":"allow","channels":[channel(&base,"bad"),small]}]));
         let result = evaluate(&mixed, BODY, "request", &mut Vec::new(), None).await;
+        assert_eq!(result.error, None);
         let trace = result.trace.unwrap();
         assert_eq!(trace["channelId"], "bad");
-        assert_eq!(trace["reason"], result.error.unwrap());
-        assert_eq!(trace["channels"][1]["failureAction"], "reject");
+        assert_eq!(trace["channels"][1]["status"], "skipped");
+        assert_eq!(
+            trace["channels"][1]["reason"],
+            "超过该渠道输入上限，已溢出到其他渠道"
+        );
         task.abort();
     }
 
@@ -911,6 +979,78 @@ mod tests {
                 .all(|call| call["model"] == "block" && call["input"] == "prompt")
         );
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn media_placeholder_reaches_channel_when_not_stripped() {
+        let (base, calls, task) = fixture().await;
+        let mut seen = channel(&base, "block");
+        seen["config"]["mediaMode"] = json!("placeholder");
+        let config = policy(json!([{"channels":[seen]}]));
+        let body = serde_json::to_vec(&json!({"messages":[{"role":"user","content":[
+            {"type":"text","text":"look at this"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGVsbG8gd29ybGQ="}}
+        ]}]}))
+        .unwrap();
+        let outcomes = check_stage(
+            &config.moderation_stages[0],
+            &body,
+            &mut InputCache::new(),
+            0,
+            None,
+            false,
+        )
+        .await;
+        assert!(matches!(&outcomes[0], Outcome::Judged(result) if result.flagged));
+        let captured = calls.lock();
+        assert_eq!(captured.len(), 1);
+        let input = captured[0]["input"].as_str().unwrap();
+        assert!(input.contains("[media]"), "占位段落缺失: {input}");
+        assert!(input.contains("image/png"), "媒体类型缺失: {input}");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn oversized_channel_overflows_to_sibling() {
+        let (base, calls, task) = fixture().await;
+        let mut small = channel(&base, "review");
+        small["config"]["maxInputChars"] = json!(2);
+        let config = policy(json!([{"channels":[small, channel(&base, "block")]}]));
+        let outcomes = check_stage(
+            &config.moderation_stages[0],
+            BODY,
+            &mut InputCache::new(),
+            0,
+            None,
+            false,
+        )
+        .await;
+        assert!(
+            matches!(&outcomes[0], Outcome::Skipped(reason) if reason.contains("输入上限")),
+            "小上限渠道应被溢出跳过"
+        );
+        assert!(matches!(&outcomes[1], Outcome::Judged(result) if result.flagged));
+        let captured = calls.lock();
+        assert!(captured.iter().all(|call| call["model"] == "block"));
+        task.abort();
+    }
+
+    #[test]
+    fn channel_permit_caps_in_flight_reviews() {
+        assert!(channel_permit("unlimited", 0).is_none());
+        let permit = channel_permit("capped", 2).unwrap();
+        let first = permit.clone().try_acquire_owned().unwrap();
+        let second = permit.clone().try_acquire_owned().unwrap();
+        assert!(
+            permit.clone().try_acquire_owned().is_err(),
+            "第三个并发应被拒绝"
+        );
+        drop(first);
+        drop(second);
+        assert!(
+            permit.clone().try_acquire_owned().is_ok(),
+            "释放后应可再次获取"
+        );
     }
 
     #[tokio::test]

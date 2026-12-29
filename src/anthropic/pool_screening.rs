@@ -121,6 +121,37 @@ fn blocking_hit(hit: &request_screening::ScreeningHit) -> bool {
     )
 }
 
+/// Whether this signal is allowed to hand off to the uninspected side. Every
+/// state here is temporary, so each signal has its own switch; the request
+/// being already visible downstream is the only hard no (checked elsewhere).
+fn transfer_allowed_for(
+    cause: &str,
+    risk: &RiskError,
+    policy: &crate::model::request_screening::GlobalScreeningPolicy,
+    rule_override: Option<bool>,
+) -> bool {
+    if cause == "local_rule"
+        && let Some(override_value) = rule_override
+    {
+        return override_value;
+    }
+    match cause {
+        "local_rule" => policy.transfer_on_local_rule,
+        "third_party_moderation" => policy.transfer_on_content_filtered,
+        "existing_session_hold" => policy.transfer_on_session_hold,
+        "authoritative_upstream" => {
+            if risk.tags.iter().any(|tag| tag == "upstream:cyber") {
+                policy.transfer_on_cyber
+            } else if risk.code == "model_access_restricted" {
+                policy.transfer_on_model_access
+            } else {
+                policy.transfer_on_content_filtered
+            }
+        }
+        _ => true,
+    }
+}
+
 fn history_review_passed(trace: Option<&Value>) -> bool {
     trace
         .and_then(|trace| trace.get("channels"))
@@ -335,6 +366,32 @@ impl RequestPoolScreening {
             .as_ref()
             .is_none_or(|control| control.to == Some(side))
     }
+    /// Rule-level handoff override for local hits: a deny wins over any allow,
+    /// an allow wins over the global switch, otherwise the global switch rules.
+    fn rule_transfer_override(&self) -> Option<bool> {
+        let facts = self.facts.get()?;
+        let mut forbid = false;
+        for hit in &facts.hits {
+            if hit.action != ScreeningAction::Block {
+                continue;
+            }
+            let Some(rule) = self
+                .config
+                .rules
+                .iter()
+                .find(|rule| rule.id == hit.rule || hit.rule.ends_with(&rule.name))
+            else {
+                continue;
+            };
+            match rule.transfer_override {
+                Some(false) => return Some(false),
+                Some(true) => forbid = true,
+                None => {}
+            }
+        }
+        forbid.then_some(true)
+    }
+
     pub fn control(
         &self,
         from: PoolSide,
@@ -352,10 +409,13 @@ impl RequestPoolScreening {
             PoolSide::External => self.allowed_external,
         };
         let block_rule_ids = self.local_block_rule_ids(from, cause);
+        let rule_override = self.rule_transfer_override();
+        let signal_transfer = transfer_allowed_for(cause, &risk, &global, rule_override);
         let transfer = self.applies(from)
             && global.single_side()
             && !self.config.observe_only
             && global.risk_fallback_enabled
+            && signal_transfer
             && target_allowed
             && !self.public_committed.load(Ordering::Acquire)
             && !self.replay_unsafe.load(Ordering::Acquire);
@@ -719,6 +779,11 @@ mod tests {
                 local_pool_enabled: local,
                 external_pool_enabled: external,
                 risk_fallback_enabled: fallback,
+                transfer_on_local_rule: fallback,
+                transfer_on_content_filtered: fallback,
+                transfer_on_model_access: fallback,
+                transfer_on_cyber: fallback,
+                transfer_on_session_hold: fallback,
             }),
             rules: vec![ScreeningRule {
                 id: "private-rule".into(),

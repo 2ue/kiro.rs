@@ -27,6 +27,42 @@ pub enum ScreeningEvaluationFailureAction {
     RejectBadRequest,
 }
 
+/// How a moderation channel receives non-text content blocks.
+#[derive(Debug, Clone, Copy, Default, Hash, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModerationMediaMode {
+    /// Drop image/media blocks entirely; only text reaches the channel.
+    #[default]
+    Strip,
+    /// Keep a compact placeholder per media block so the channel at least sees
+    /// that media was present, with its type and size.
+    Placeholder,
+}
+
+/// Why a channel cannot receive the extracted moderation text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ThirdPartyInputError {
+    /// The composed text exceeds this channel's maxInputChars; another channel
+    /// with a higher limit may still accept it.
+    TooLong { chars: usize, max: usize },
+    /// The request body itself could not be parsed; no channel can fix this.
+    Malformed(String),
+}
+
+impl std::fmt::Display for ThirdPartyInputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLong { chars, max } => {
+                write!(
+                    f,
+                    "审核文本超过配置上限{max}个字符（实际{chars}），未截断或发送"
+                )
+            }
+            Self::Malformed(message) => write!(f, "{message}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreeningMatch {
@@ -123,6 +159,12 @@ pub struct ThirdPartyModerationConfig {
     pub timeout_ms: u64,
     pub max_input_chars: usize,
     pub block_threshold_percent: u8,
+    #[serde(default)]
+    pub media_mode: ModerationMediaMode,
+    /// Upper bound on in-flight review requests; 0 = unlimited. Full channels
+    /// are skipped so overflow reaches the other channels.
+    #[serde(default)]
+    pub max_concurrent: u32,
 }
 
 impl std::fmt::Debug for ThirdPartyModerationConfig {
@@ -147,6 +189,8 @@ impl Default for ThirdPartyModerationConfig {
             timeout_ms: 5_000,
             max_input_chars: DEFAULT_MODERATION_INPUT_CHARS,
             block_threshold_percent: 65,
+            media_mode: ModerationMediaMode::default(),
+            max_concurrent: 0,
         }
     }
 }
@@ -168,6 +212,8 @@ pub struct ThirdPartyModerationConfigResponse {
     pub timeout_ms: u64,
     pub max_input_chars: usize,
     pub block_threshold_percent: u8,
+    pub media_mode: ModerationMediaMode,
+    pub max_concurrent: u32,
 }
 
 impl From<&ThirdPartyModerationConfig> for ThirdPartyModerationConfigResponse {
@@ -188,6 +234,8 @@ impl From<&ThirdPartyModerationConfig> for ThirdPartyModerationConfigResponse {
             timeout_ms: value.timeout_ms,
             max_input_chars: value.max_input_chars,
             block_threshold_percent: value.block_threshold_percent,
+            media_mode: value.media_mode,
+            max_concurrent: value.max_concurrent,
         }
     }
 }
@@ -235,6 +283,10 @@ fn full_sample() -> u8 {
 
 fn default_weight() -> u16 {
     1
+}
+
+fn default_rule_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -353,7 +405,15 @@ pub struct ScreeningRule {
     pub id: String,
     pub name: String,
     pub category: String,
+    /// Disabled rules never enter evaluation, regardless of their action.
+    #[serde(default = "default_rule_enabled")]
+    pub enabled: bool,
     pub action: ScreeningAction,
+    /// Rule-level handoff override: None inherits the global transfer switch
+    /// for rule hits, Some(false) forbids the transfer, Some(true) allows it
+    /// even when the global switch is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_override: Option<bool>,
     pub match_type: ScreeningMatch,
     pub scopes: Vec<ScreeningScope>,
     pub keyword_groups: Vec<Vec<String>>,
@@ -388,7 +448,9 @@ impl Default for ScreeningRule {
             id: String::new(),
             name: String::new(),
             category: "custom".into(),
+            enabled: true,
             action: ScreeningAction::Off,
+            transfer_override: None,
             match_type: ScreeningMatch::Keywords,
             scopes: vec![ScreeningScope::System, ScreeningScope::CurrentUser],
             keyword_groups: vec![],
@@ -415,13 +477,60 @@ impl Default for ScreeningRule {
 }
 /// Global policy bounds every local content rule, guard and session action.
 /// Missing is deliberately legacy, distinct from an explicitly disabled policy.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct GlobalScreeningPolicy {
     pub enabled: bool,
     pub local_pool_enabled: bool,
     pub external_pool_enabled: bool,
     pub risk_fallback_enabled: bool,
+    /// Per-signal handoff switches; every one is temporary state, so each can
+    /// be flipped at any time. AND-combined with riskFallbackEnabled.
+    #[serde(default = "default_transfer_on_local_rule")]
+    pub transfer_on_local_rule: bool,
+    #[serde(default = "default_transfer_on_content_filtered")]
+    pub transfer_on_content_filtered: bool,
+    #[serde(default = "default_transfer_on_model_access")]
+    pub transfer_on_model_access: bool,
+    #[serde(default)]
+    pub transfer_on_cyber: bool,
+    #[serde(default)]
+    pub transfer_on_session_hold: bool,
+}
+
+fn default_transfer_on_local_rule() -> bool {
+    true
+}
+
+/// Persisted and admin policies must state these four switches explicitly;
+/// the per-signal handoff switches are optional with their own defaults.
+const PERSISTED_LEGACY_SWITCHES: [&str; 4] = [
+    "enabled",
+    "localPoolEnabled",
+    "externalPoolEnabled",
+    "riskFallbackEnabled",
+];
+fn default_transfer_on_content_filtered() -> bool {
+    true
+}
+fn default_transfer_on_model_access() -> bool {
+    true
+}
+
+impl Default for GlobalScreeningPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            local_pool_enabled: false,
+            external_pool_enabled: false,
+            risk_fallback_enabled: false,
+            transfer_on_local_rule: true,
+            transfer_on_content_filtered: true,
+            transfer_on_model_access: true,
+            transfer_on_cyber: false,
+            transfer_on_session_hold: false,
+        }
+    }
 }
 
 impl GlobalScreeningPolicy {
@@ -501,7 +610,11 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
         let global_policy = wire
             .global_policy
             .map(|value| {
-                if value.as_object().is_none_or(|o| o.len() != 4) {
+                if value.as_object().is_none_or(|o| {
+                    PERSISTED_LEGACY_SWITCHES
+                        .iter()
+                        .any(|key| !o.contains_key(*key))
+                }) {
                     return Err("持久化globalPolicy必须提供四个开关".to_string());
                 }
                 let policy: GlobalScreeningPolicy =
@@ -653,7 +766,11 @@ impl RequestScreeningUpdate {
             let fields = global
                 .as_object()
                 .ok_or("globalPolicy必须为对象，不能为null")?;
-            if current.global_policy.is_none() && fields.len() != 4 {
+            if current.global_policy.is_none()
+                && PERSISTED_LEGACY_SWITCHES
+                    .iter()
+                    .any(|key| !fields.contains_key(*key))
+            {
                 return Err("首次配置全局池策略须同时提供四个开关".into());
             }
         }
@@ -959,7 +1076,9 @@ impl RequestScreeningConfig {
             .map_or("legacy", GlobalScreeningPolicy::mode)
     }
     pub fn enabled(&self) -> bool {
-        self.rules.iter().any(|r| r.action != ScreeningAction::Off)
+        self.rules
+            .iter()
+            .any(|r| r.enabled && r.action != ScreeningAction::Off)
     }
     pub fn moderation_enabled(&self) -> bool {
         if self.moderation_stages.is_empty() {

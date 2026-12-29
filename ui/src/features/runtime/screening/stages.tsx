@@ -144,6 +144,15 @@ function StageChannel({ channel, stageIndex, stages, totalWeight, next, observeO
           options={Object.fromEntries(stages.map((_, index) => [String(index), '阶段 ' + (index + 1)]))}
           onChange={value => relocate(Number(value))}
           hint={stages[stageIndex].channels.length === 1 ? '移走后，本阶段会随之移除，其余阶段按顺序重新编号。' : undefined} />}
+        <Group title="送审内容" hint="送审范围在连接设置里；这里控制媒体内容与并发。">
+          <Choice label="媒体内容" value={m.mediaMode || 'strip'}
+            options={{ strip: '剥离媒体（仅文本送审）', placeholder: '保留媒体占位标记' }}
+            onChange={value => change({ config: { ...m, mediaMode: value } })}
+            hint="剥离后图片不进入审核；占位模式会让渠道看到媒体存在及其类型与大小。" />
+          <NumberField label="同时审核上限" min={0} max={10000} value={m.maxConcurrent ?? 0}
+            onChange={value => change({ config: { ...m, maxConcurrent: value } })}
+            hint="0 = 不限。达到上限的请求跳过本渠道，自动溢出到其他渠道，不排队。" />
+        </Group>
         <ChannelDecisionEditor channel={channel} next={next} change={change} observeOnly={observeOnly} weighted={totalWeight != null} />
       </div>
     </details>

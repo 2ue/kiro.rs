@@ -3723,6 +3723,10 @@ export interface ScreeningSequence {
 }
 export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
+  /** 禁用的规则不参与筛查与试测，与命中动作无关。 */
+  enabled?: boolean
+  /** 命中后转池覆盖：继承全局 / 总是允许 / 禁止转池。 */
+  transferOverride?: boolean | null
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
   requiredUserPatterns?: string[]
   requiredUserRawFullMatch?: boolean
@@ -3761,6 +3765,12 @@ export interface GlobalScreeningPolicy {
   localPoolEnabled: boolean
   externalPoolEnabled: boolean
   riskFallbackEnabled: boolean
+  /** 各类命中信号是否允许转免检池；与 riskFallbackEnabled 同时生效。 */
+  transferOnLocalRule?: boolean
+  transferOnContentFiltered?: boolean
+  transferOnModelAccess?: boolean
+  transferOnCyber?: boolean
+  transferOnSessionHold?: boolean
 }
 export type ThirdPartyModerationProvider = 'open_ai' | 'type_safe' | 'aliyun_guardrails' | 'qwen3_guard'
 export interface ThirdPartyModerationConfig {
@@ -3783,6 +3793,10 @@ export interface ThirdPartyModerationConfig {
   timeoutMs: number
   maxInputChars: number
   blockThresholdPercent: number
+  /** 媒体内容送审方式：剥离（默认）或保留占位标记。 */
+  mediaMode?: 'strip' | 'placeholder'
+  /** 同时审核上限，0 = 不限；满员的请求自动溢出到其他渠道。 */
+  maxConcurrent?: number
 }
 export interface ModerationChannel {
   id: string
