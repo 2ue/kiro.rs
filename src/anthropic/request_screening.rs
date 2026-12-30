@@ -7,7 +7,7 @@ use super::screening_sequence::{CompiledSequence, SequenceHit, SequenceMessage};
 use crate::model::request_screening::{
     RequestScreeningConfig, ScreeningAction, ScreeningMatch, ScreeningRule, ScreeningScope,
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -210,8 +210,9 @@ struct CompiledUserPattern {
     raw_full: Option<Regex>,
 }
 type CompiledRules = Arc<Vec<CompiledRule>>;
-type RuleCache = VecDeque<(String, CompiledRules)>;
-static CACHE: LazyLock<Mutex<RuleCache>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+// Bound the number of cached configurations, never the number of rules in one.
+type RuleCache = VecDeque<(Vec<ScreeningRule>, CompiledRules)>;
+static CACHE: LazyLock<RwLock<RuleCache>> = LazyLock::new(|| RwLock::new(VecDeque::new()));
 const MAX_REPEAT_ENTRIES: usize = 4096;
 
 #[derive(Default)]
@@ -260,9 +261,17 @@ impl RepeatTable {
 }
 
 fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
-    let key = serde_json::to_string(&config.rules).map_err(|e| e.to_string())?;
-    if let Some((_, value)) = CACHE.lock().iter().find(|(cached, _)| *cached == key) {
-        return Ok(value.clone());
+    // Compare the complete ordered rules, including disabled entries. Avoid
+    // serializing a potentially large configuration on every request.
+    let lookup = |cache: &RuleCache| {
+        cache
+            .iter()
+            .rev()
+            .find(|(key, _)| key == &config.rules)
+            .map(|(_, rules)| Arc::clone(rules))
+    };
+    if let Some(rules) = lookup(&CACHE.read()) {
+        return Ok(rules);
     }
     config.validate()?;
     let mut rules = Vec::new();
@@ -317,7 +326,12 @@ fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
         });
     }
     let rules = Arc::new(rules);
-    let mut cache = CACHE.lock();
+    let key = config.rules.clone();
+    let mut cache = CACHE.write();
+    // Another request may have populated the cache while we compiled.
+    if let Some(existing) = lookup(&cache) {
+        return Ok(existing);
+    }
     if cache.len() >= 4 {
         cache.pop_front();
     }
@@ -1373,6 +1387,36 @@ mod tests {
             true,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn request_screening_large_ruleset_checks_last_rule_and_same_id_edits() {
+        let mut config = RequestScreeningConfig {
+            rules: (1..=641)
+                .map(|index| ScreeningRule {
+                    id: format!("rule-{index}"),
+                    name: format!("rule {index}"),
+                    action: ScreeningAction::Block,
+                    match_type: ScreeningMatch::Regex,
+                    scopes: vec![ScreeningScope::CurrentUser],
+                    patterns: vec![format!(r"^sample-{index}\s*$")],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let body = br#"{"messages":[{"role":"user","content":"sample-641"}]}"#;
+        for preview in [true, false] {
+            let hits = inspect(body, &config, "/v1/messages", None, preview).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].rule, "rule-641");
+            assert_eq!(hits[0].action, ScreeningAction::Block);
+        }
+        config.rules.last_mut().unwrap().patterns = vec![r"^edited\s*$".into()];
+        assert!(check("", "sample-641", &config).is_empty());
+        assert_eq!(check("", "edited", &config)[0].rule, "rule-641");
+        config.rules.last_mut().unwrap().enabled = false;
+        assert!(check("", "edited", &config).is_empty());
     }
 
     #[test]

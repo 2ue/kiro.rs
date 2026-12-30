@@ -37,11 +37,12 @@ message index, source and bounded redacted match excerpt. The primary hit still
 identifies the system or other main source that matched.
 
 The admin rule editor exposes the extra condition. Defaults remain empty.
-Each rule permits at most four user-condition expressions; ordinary expressions
-remain capped at 64 across the configuration, with ordinary and user-condition
-expressions together capped at 96. Each expression retains the 512 KiB compiled
-regex limit, and all rule text retains the 128 KiB total budget. Patterns use
+Local screening imposes no fixed count on rules, ordinary or user-condition
+expressions, keywords, or total rule text. All positions accept the same rule
+types. Each expression retains the 512 KiB compiled regex limit. Patterns use
 Rust's regular expression engine, without backreferences or lookaround.
+The cache holds up to four compiled configurations. Each configuration includes
+all its enabled rules with an active action, in their configured order.
 
 Publishing a content rule remains a separate operation: retain the prior
 configuration, replay captured history, audit original contexts and normal/risk
@@ -71,7 +72,7 @@ only for current-user content rules, and never for repeated-request behavior.
 The current user's own main rule still has to match. Supporting tool or
 assistant content cannot independently block a request.
 
-The sequence contains 2–8 strictly ordered historical steps. Its first step must
+The sequence contains at least two strictly ordered historical steps. Its first step must
 be an actual user text instruction. A step selects `user`, `assistant`, or
 `tool_result`; all its `patterns` must match one message or one individual
 result block, without concatenating unrelated blocks. User steps use the rule's
@@ -87,7 +88,7 @@ inputs are only matched and are never copied into public evidence. Each step
 returns original message/block locations, linked call locations/name, and a
 bounded redacted match excerpt.
 
-Assistant/tool-result steps can additionally specify up to four
+Assistant/tool-result steps can additionally specify
 `forbiddenPatterns`. Any match makes only that exact indexed supporting
 fragment ineligible for that step. This can distinguish a document's old
 billing-abuse description followed by an explicit completed repair from a
@@ -99,17 +100,11 @@ that the negative conditions were checked on the same fragment. An ineligible
 sequence is not emitted as a fabricated blocking hit. Missing/empty lists are
 omitted during serialization, preserving old configuration hashes.
 
-`maxMessages` and `maxGapMessages` are bounded at 512, and `finalGapMessages` at
-16; the latter ensures the last supporting step is close to the current user
-turn. Matching uses an ordered frontier rather than recursive backtracking.
-At most 128 blocks per message, 4096 tool IDs, 8192 evidence fragments and 16MiB
-of text are considered. If an evidence bound is exceeded, that optional sequence
-is unsatisfied; ordinary unrelated screening rules continue to run. This does
-not change the request-size limit or disable the surrounding screening service.
-
-Each step allows up to four same-fragment expressions, four supporting-fragment
-negative expressions and four tool-input expressions. They share the existing 96-expression combined
-budget, 512KiB per-expression compilation budget and 128KiB rule-text budget.
+`maxMessages`, `maxGapMessages` and `finalGapMessages` must be positive.
+The last value controls how close the final supporting step must be to the
+current user turn. Matching uses an ordered frontier. Each step needs at
+least one pattern. The same per-expression compilation limit applies to
+supporting patterns, negative conditions and tool-input patterns.
 The rule editor accepts the optional sequence as JSON and applies server-side
 validation before saving. Unknown properties are rejected.
 

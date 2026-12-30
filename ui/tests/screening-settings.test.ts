@@ -52,7 +52,7 @@ test('保存校验定位到对应渠道的连接页或阶段判定表单', () =>
   assert.equal(check({ scopes: [] }), 'moderation')
   assert.equal(check({ blockThresholdPercent: 0 }), 'moderation')
   assert.equal(check({ timeoutMs: 0 }), 'moderation')
-  assert.equal(check({ maxInputChars: 64001 }), 'moderation')
+  assert.equal(check({ maxInputChars: 16 * 1024 * 1024 + 1 }), 'moderation')
 })
 
 test('new stages review all requests by default and keep sampling separate from suspicious review', () => {
@@ -364,11 +364,13 @@ test('local screening rules have no configured rule, entry, or text capacity cap
     exemptKeyIds: Array(129).fill('key'),
   })
   assert.equal(ruleProblem(largeRule), undefined)
-  const manyRules = Array.from({ length: 65 }, (_, index) => fullRule({
+  const manyRules = Array.from({ length: 641 }, (_, index) => fullRule({
     id: 'rule-' + index,
     name: '规则 ' + index,
-    keywordGroups: [['keyword']],
+    enabled: true, action: 'block', matchType: 'regex', patterns: ['^sample-' + index + '$'],
   }))
-  assert.equal(mergeRules([], manyRules).length, 65)
-  assert.equal(screeningProblem({ ...current, rules: manyRules }), undefined)
+  const rules = mergeRules(manyRules.slice(0, 68), importedRules(JSON.stringify(manyRules.slice(68))))
+  assert.equal(rules.length, 641)
+  assert.equal(screeningProblem({ ...current, rules }), undefined)
+  assert.equal(localPreviewConfig(current, rules).rules[640].id, 'rule-640')
 })
