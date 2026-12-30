@@ -9,9 +9,9 @@ mod context_usage;
 mod tool_use;
 
 pub use additional::{
-    CodeEvent, InvalidStateEvent, MessageMetadataEvent, MetadataEvent, MetadataRefusal,
-    MetadataStopDetails, MetadataTokenUsage, MetadataUpstreamError, MeteringEvent,
-    ReasoningContentEvent,
+    CONTENT_FILTERED_STOP_REASON, CodeEvent, InvalidStateEvent, MessageMetadataEvent,
+    MetadataEvent, MetadataRefusal, MetadataStopDetails, MetadataTokenUsage, MetadataUpstreamError,
+    MeteringEvent, ReasoningContentEvent,
 };
 pub use assistant::AssistantResponseEvent;
 pub use base::Event;

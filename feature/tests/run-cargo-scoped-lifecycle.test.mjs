@@ -32,6 +32,7 @@ function createFixture(label) {
       KIRO_VALIDATION_RESERVE_KIB: '1',
       KIRO_VALIDATION_MAX_BUILD_KIB: '1024',
       KIRO_VALIDATION_LOCK_TIMEOUT_SECS: '2',
+      KIRO_VALIDATION_CHECK_INTERVAL_SECS: '1',
     },
   }
 }
@@ -235,3 +236,57 @@ for (let round = 1; round <= ROUNDS; round += 1) {
     }
   })
 }
+
+test('running target budget stops the command group and releases its target', async () => {
+  const fixture = createFixture('running-budget')
+  const child = spawnWrapper(
+    fixture,
+    'running-budget',
+    'dd if=/dev/zero of="$CARGO_TARGET_DIR/oversized" bs=1048576 count=2 2>/dev/null; sleep 60',
+  )
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  const exitPromise = waitForExit(child)
+  let pgid
+  try {
+    const { metadata } = await waitForCommandOwner(fixture)
+    pgid = Number(fs.readFileSync(path.join(metadata, 'pgid'), 'utf8').trim())
+    assert.deepEqual(await exitPromise, { code: 74, signal: null }, stderr)
+    assert.match(stderr, /validation-build-monitor.*stopped=true/)
+    await waitForProcessGroupExit(pgid)
+    assertNoOwnedResidue(fixture)
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    if (pgid) { try { process.kill(-pgid, 'SIGKILL') } catch {} }
+    removeFixture(fixture)
+  }
+})
+
+test('falling free space stops a running command and preserves other files', async () => {
+  const fixture = createFixture('running-free-space')
+  const availableFile = path.join(fixture.root, 'available-kib')
+  fs.writeFileSync(availableFile, '1048576\n')
+  fixture.env.KIRO_VALIDATION_TEST_AVAILABLE_KIB_FILE = availableFile
+  fixture.env.KIRO_VALIDATION_MIN_FREE_KIB = '100'
+  const sentinel = path.join(fixture.targetRoot, 'keep')
+  fs.writeFileSync(sentinel, 'preserve\n')
+  const child = spawnWrapper(fixture, 'running-free-space', 'sleep 60')
+  let stderr = ''
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+  const exitPromise = waitForExit(child)
+  let pgid
+  try {
+    const { metadata } = await waitForCommandOwner(fixture)
+    pgid = Number(fs.readFileSync(path.join(metadata, 'pgid'), 'utf8').trim())
+    fs.writeFileSync(availableFile, '99\n')
+    assert.deepEqual(await exitPromise, { code: 74, signal: null }, stderr)
+    assert.match(stderr, /validation-build-monitor.*stopped=true available_kib=99/)
+    await waitForProcessGroupExit(pgid)
+    assertNoOwnedResidue(fixture)
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'preserve\n')
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    if (pgid) { try { process.kill(-pgid, 'SIGKILL') } catch {} }
+    removeFixture(fixture)
+  }
+})

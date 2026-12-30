@@ -76,6 +76,14 @@ pub struct SchedulerCooldownState {
     pub model: Option<String>,
 }
 
+impl SchedulerCooldownState {
+    fn from_redis_snapshot(raw: &str, clock_offset_ms: i64, local_now: i64) -> Option<Self> {
+        let mut state: Self = serde_json::from_str(raw).ok()?;
+        state.until_ms = state.until_ms.saturating_add(clock_offset_ms);
+        (state.until_ms > local_now).then_some(state)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SchedulerHealthState {
@@ -569,6 +577,18 @@ pub struct RedisStore {
     scheduler_state_round_trips: Arc<AtomicU64>,
     #[cfg(test)]
     scheduler_state_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_queue_admit_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_queue_renew_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_credential_full_outcomes: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_rate_limited_outcomes: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_fence_reply_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_cooldown_fence_outcomes: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -617,7 +637,41 @@ const SESSION_INDEX_PRUNE_LUA: &str = r#"
                 end
             end
 "#;
-const SCHEDULER_STATE_BATCH_SCRIPT: &str = r#"
+// 旧实例把应用时钟写入瞬态冷却的 until_ms，但 PX 一直是相对时长。
+// 在同一 Lua 脚本中读取值和剩余 TTL，既兼容旧写入，也避免读到另一轮续期。
+macro_rules! scheduler_cooldown_script {
+    ($body:literal) => {
+        concat!(
+            r#"
+    local clock = redis.call('TIME')
+    local redis_now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+    local function read_cooldown(key)
+        local raw = redis.call('GET', key)
+        if not raw then return false, nil end
+        local ok, state = pcall(cjson.decode, raw)
+        local deadline = ok and type(state) == 'table' and state.until_ms
+        if type(deadline) ~= 'number' or deadline ~= deadline or deadline < 0
+            or deadline > 9007199254740991 or deadline ~= math.floor(deadline)
+        then return raw, nil end
+        -- Legacy transient failures always have a string reason. Bare deadlines
+        -- keep their explicit expiry semantics, even when the key still has TTL.
+        if type(state.reason) == 'string' and deadline > 0 then
+            local ttl = redis.call('PTTL', key)
+            if ttl >= 0 then
+                state.until_ms = redis_now + math.max(1, ttl)
+                if state.until_ms ~= deadline then raw = cjson.encode(state) end
+            end
+        end
+        return raw, state
+    end
+"#,
+            $body
+        )
+    };
+}
+
+const SCHEDULER_STATE_BATCH_SCRIPT: &str = scheduler_cooldown_script!(
+    r#"
     -- 选择窗口分数由各实例本地时钟写入（record_scheduler_selection），这里仍用调用方本地时间计数；
     -- 跨实例时钟漂移对选择计数的影响是已知残留，in-flight lease 已统一改用 Redis TIME。
     local query_now = tonumber(ARGV[1])
@@ -625,7 +679,8 @@ const SCHEDULER_STATE_BATCH_SCRIPT: &str = r#"
     local credentials = math.floor(#KEYS / 9)
     for index = 0, credentials - 1 do
         local base = index * 9
-        table.insert(values, redis.call('GET', KEYS[base + 1]))
+        local cooldown = read_cooldown(KEYS[base + 1])
+        table.insert(values, cooldown)
         table.insert(values, redis.call('GET', KEYS[base + 2]))
         table.insert(values, redis.call('GET', KEYS[base + 3]))
         table.insert(values, redis.call('ZRANGE', KEYS[base + 4], 0, -1, 'WITHSCORES'))
@@ -637,11 +692,21 @@ const SCHEDULER_STATE_BATCH_SCRIPT: &str = r#"
         table.insert(values, redis.call('ZCOUNT', KEYS[base + 8], query_now - 300000, '+inf'))
         table.insert(values, redis.call('HGETALL', KEYS[base + 9]))
     end
-    -- 最后一项是 Redis 服务器时间（毫秒）：lease 分数由 Redis TIME 写入，调用方据此换算到本地时钟。
-    local redis_time = redis.call('TIME')
-    table.insert(values, tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000))
+    table.insert(values, redis_now)
     return values
-"#;
+"#
+);
+const SCHEDULER_MODEL_STATE_BATCH_SCRIPT: &str = scheduler_cooldown_script!(
+    r#"
+    local values = {}
+    for index = 1, #KEYS, 2 do
+        local cooldown = read_cooldown(KEYS[index])
+        table.insert(values, cooldown)
+        table.insert(values, redis.call('GET', KEYS[index + 1]))
+    end
+    return values
+"#
+);
 const USAGE_CLEANUP_WATERMARK_KEY: &str = "usage:cleanup:soft_delete_cutoff_micros";
 const USAGE_DERIVED_CACHE_INVALIDATED_KEY: &str = "usage:cleanup:derived_cache_invalidated";
 const USAGE_RECORDS_TRIM_BATCH: usize = 512;
@@ -1564,6 +1629,18 @@ impl RedisStore {
             scheduler_state_round_trips: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             scheduler_state_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_queue_admit_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_queue_renew_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_credential_full_outcomes: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_rate_limited_outcomes: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_fence_reply_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_cooldown_fence_outcomes: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -3764,38 +3841,27 @@ impl RedisStore {
         duration: StdDuration,
         reason: Option<String>,
     ) -> anyhow::Result<SchedulerCooldownState> {
-        let duration = duration.max(StdDuration::from_secs(1));
-        let now = now_ms();
-        let state = SchedulerCooldownState {
-            until_ms: now + duration.as_millis() as i64,
-            reason,
-            model: None,
-        };
-        let encoded = serde_json::to_string(&state)?;
-        let ttl_ms = (state.until_ms - now).max(1);
-        let script = r#"
-            local existing = redis.call('GET', KEYS[1])
-            if existing then
-                local ok, existing_data = pcall(cjson.decode, existing)
-                if ok and existing_data and existing_data.until_ms then
-                    local existing_until = tonumber(existing_data.until_ms)
-                    local new_until = tonumber(ARGV[1])
-                    if existing_until and new_until and existing_until >= new_until then
-                        return existing
-                    end
-                end
+        let ttl_ms = i64::try_from(duration.max(StdDuration::from_secs(1)).as_millis())?;
+        // Dispatch checks the absolute fence against Redis TIME in the lease script.
+        let script = scheduler_cooldown_script!(
+            r#"
+            local new_until = redis_now + tonumber(ARGV[1])
+            local existing, state = read_cooldown(KEYS[1])
+            if state and state.until_ms >= new_until then
+                return existing
             end
-            redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
-            return ARGV[2]
-        "#;
+            local encoded = cjson.encode({until_ms = new_until, reason = cjson.decode(ARGV[2])})
+            redis.call('SET', KEYS[1], encoded, 'PX', ARGV[1])
+            return encoded
+        "#
+        );
         let mut manager = self.scheduler_manager();
         let stored: String = redis::cmd("EVAL")
             .arg(script)
             .arg(1)
             .arg(self.key(scheduler_cooldown_key(credential_id)))
-            .arg(state.until_ms)
-            .arg(&encoded)
             .arg(ttl_ms)
+            .arg(serde_json::to_string(&reason)?)
             .query_async(&mut manager)
             .await?;
         Ok(serde_json::from_str(&stored)?)
@@ -3806,16 +3872,23 @@ impl RedisStore {
         &self,
         credential_id: u64,
     ) -> anyhow::Result<Option<SchedulerCooldownState>> {
-        let key = scheduler_cooldown_key(credential_id);
-        let state = self.get_json::<SchedulerCooldownState>(&key).await?;
-        if state
-            .as_ref()
-            .is_some_and(|state| state.until_ms <= now_ms())
-        {
-            self.del(key).await?;
-            return Ok(None);
-        }
-        Ok(state)
+        let mut manager = self.scheduler_manager();
+        let script = scheduler_cooldown_script!(
+            r#"
+            local raw = read_cooldown(KEYS[1])
+            return {raw, redis_now}
+        "#
+        );
+        let (stored, redis_now): (Option<String>, i64) = redis::cmd("EVAL")
+            .arg(script)
+            .arg(1)
+            .arg(self.key(scheduler_cooldown_key(credential_id)))
+            .query_async(&mut manager)
+            .await?;
+        let state: Option<SchedulerCooldownState> =
+            stored.as_deref().map(serde_json::from_str).transpose()?;
+        // Redis expires the key. A separate DEL could erase a concurrent renewal.
+        Ok(state.filter(|value| value.until_ms > redis_now))
     }
 
     pub async fn clear_scheduler_cooldown(&self, credential_id: u64) -> anyhow::Result<()> {
@@ -3865,8 +3938,10 @@ impl RedisStore {
             Some(hash) => scheduler_model_health_key(credential_id, hash),
             None => scheduler_health_key(credential_id),
         };
-        let script = r#"
+        let script = scheduler_cooldown_script!(
+            r#"
             local now = tonumber(ARGV[1])
+            -- Health timestamps use the caller's clock. The dispatch fence uses Redis TIME.
             local kind = ARGV[2]
             local reason = ARGV[3]
             local retry_after_ms = tonumber(ARGV[4])
@@ -3887,19 +3962,11 @@ impl RedisStore {
                 local ok, parsed = pcall(cjson.decode, health_raw)
                 if ok and parsed then health = parsed end
             end
-            local cooldown = nil
-            local existing_until = 0
-            local cooldown_raw = redis.call('GET', KEYS[1])
-            if cooldown_raw then
-                local ok, parsed = pcall(cjson.decode, cooldown_raw)
-                if ok and parsed then
-                    cooldown = parsed
-                    existing_until = tonumber(parsed['until_ms'] or '0')
-                end
-            end
+            local _, cooldown = read_cooldown(KEYS[1])
+            local existing_until = cooldown and cooldown.until_ms or 0
             local last_error_at = tonumber(health['last_error_at_ms'] or '-1')
             local duplicate_wave = retry_after_ms < 0
-                and existing_until > now
+                and existing_until > redis_now
                 and health['last_error_kind'] == kind
                 and last_error_at >= 0
                 and now >= last_error_at
@@ -3924,7 +3991,7 @@ impl RedisStore {
                 requested = base_ms * (multiplier ^ math.max(streak - 1, 0)) * jitter
             end
             local duration_ms = math.max(1000, math.min(max_ms, math.floor(requested + 0.5)))
-            local candidate_until = now + duration_ms
+            local candidate_until = redis_now + duration_ms
 
             if duplicate_wave and cooldown then
                 -- Keep the current cooldown deadline for concurrent failures in the same burst.
@@ -3939,17 +4006,19 @@ impl RedisStore {
             end
 
             local current_probation = tonumber(health['probation_until_ms'] or '0')
-            health['probation_until_ms'] = math.max(current_probation, tonumber(cooldown['until_ms']) + probation_ms)
+            local remaining_ms = math.max(1, tonumber(cooldown['until_ms']) - redis_now)
+            health['probation_until_ms'] = math.max(current_probation, now + remaining_ms + probation_ms)
             local health_encoded = cjson.encode(health)
             local cooldown_encoded = cjson.encode(cooldown)
             redis.call('SET', KEYS[2], health_encoded, 'EX', health_ttl)
-            redis.call('SET', KEYS[1], cooldown_encoded, 'PX', math.max(1, tonumber(cooldown['until_ms']) - now))
+            redis.call('SET', KEYS[1], cooldown_encoded, 'PX', remaining_ms)
             if model ~= '' then
                 redis.call('HSET', KEYS[3], model_hash, model)
                 redis.call('EXPIRE', KEYS[3], health_ttl)
             end
             return {cooldown_encoded, health_encoded}
-        "#;
+        "#
+        );
         let health_ttl_secs = 30 * 24 * 60 * 60;
         let mut manager = self.scheduler_manager();
         let result: Vec<String> = redis::cmd("EVAL")
@@ -4223,13 +4292,18 @@ impl RedisStore {
                 health: wire.health.unwrap_or_default(),
                 rate_limit_available_at_ms: wire.rate_limit_available_at_ms,
             }),
-            "rate_limited" => Ok(SchedulerSelectionReservation::RateLimited {
-                retry_after_ms: wire.retry_after_ms.unwrap_or(1).max(1),
-                rate_limit_available_at_ms: wire
-                    .rate_limit_available_at_ms
-                    .unwrap_or(now + 1)
-                    .max(now + 1),
-            }),
+            "rate_limited" => {
+                #[cfg(test)]
+                self.scheduler_test_rate_limited_outcomes
+                    .fetch_add(1, Ordering::AcqRel);
+                Ok(SchedulerSelectionReservation::RateLimited {
+                    retry_after_ms: wire.retry_after_ms.unwrap_or(1).max(1),
+                    rate_limit_available_at_ms: wire
+                        .rate_limit_available_at_ms
+                        .unwrap_or(now + 1)
+                        .max(now + 1),
+                })
+            }
             other => anyhow::bail!("unexpected scheduler selection reservation status: {other}"),
         }
     }
@@ -4393,7 +4467,9 @@ impl RedisStore {
                 .await?
             {
                 DispatchLeaseOutcome::Acquired(count) => Some(count),
-                DispatchLeaseOutcome::CredentialFull | DispatchLeaseOutcome::Refused => None,
+                DispatchLeaseOutcome::CredentialFull
+                | DispatchLeaseOutcome::Refused
+                | DispatchLeaseOutcome::CoolingDown { .. } => None,
             },
         )
     }
@@ -4413,14 +4489,44 @@ impl RedisStore {
         kind: &str,
         owner_instance_id: Option<&str>,
     ) -> anyhow::Result<DispatchLeaseOutcome> {
+        self.acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
+            credential_id,
+            lease_id,
+            max_concurrent_requests,
+            global_max_concurrent_requests,
+            request_weight_units,
+            max_age,
+            kind,
+            owner_instance_id,
+            None,
+        )
+        .await
+    }
+
+    /// Optional cooldown fence is used only after the new bounded cooldown wait.
+    /// None preserves every existing caller's lease-admission semantics.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
+        &self,
+        credential_id: u64,
+        lease_id: u64,
+        max_concurrent_requests: u32,
+        global_max_concurrent_requests: u32,
+        request_weight_units: u32,
+        max_age: Option<StdDuration>,
+        kind: &str,
+        owner_instance_id: Option<&str>,
+        cooldown_model: Option<Option<&str>>,
+    ) -> anyhow::Result<DispatchLeaseOutcome> {
+        let fence_started_at = std::time::Instant::now();
         let request_weight_units = request_weight_units.clamp(1, 64);
         let max_age_ms = max_age.map(|age| age.as_millis() as i64).unwrap_or(0);
         let ttl_secs = max_age
             .map(|age| age.as_secs().saturating_mul(2).max(60) as i64)
             .unwrap_or(0);
-        let script = r#"
-            local redis_time = redis.call('TIME')
-            local now = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+        let script = scheduler_cooldown_script!(
+            r#"
+            local now = redis_now
             local max_age_ms = tonumber(ARGV[1])
             local max_count = tonumber(ARGV[2])
             local global_max_count = tonumber(ARGV[3])
@@ -4428,6 +4534,28 @@ impl RedisStore {
             local kind = ARGV[5]
             local ttl_secs = tonumber(ARGV[6])
             local request_weight = tonumber(ARGV[7])
+
+            -- Read all protection keys before any cleanup/count/lease side effect.
+            -- Malformed/missing-until data is unknown, never proof of expiry.
+            if ARGV[9] == '1' then
+                local function remaining(key)
+                    local raw, state = read_cooldown(key)
+                    if not raw then return 0 end
+                    if not state then return 1000 end
+                    -- Preserve huge/unknown protection in Redis; poll it briefly rather
+                    -- than returning an unbounded duration across integer/Instant types.
+                    local remaining_ms = state.until_ms - now
+                    if remaining_ms > 3600000 then return 1000 end
+                    if remaining_ms > 0 then return math.max(1, remaining_ms) end
+                    return 0
+                end
+                local global_remaining = remaining(KEYS[15])
+                local model_remaining = 0
+                if ARGV[10] == '1' then model_remaining = remaining(KEYS[16]) end
+                if global_remaining > 0 or model_remaining > 0 then
+                    return {0, global_remaining, 2, model_remaining}
+                end
+            end
 
             if redis.call('EXISTS', KEYS[12]) == 1 then
                 return {0, -2}
@@ -4535,7 +4663,8 @@ impl RedisStore {
                 redis.call('EXPIRE', KEYS[10], ttl_secs)
             end
             return {1, count + effective_weight}
-        "#;
+        "#
+        );
         let keys = in_flight_keys(credential_id);
         let global_keys = global_in_flight_keys();
         let lease_id_arg = lease_id.to_string();
@@ -4543,9 +4672,9 @@ impl RedisStore {
         let owner_key = self.key(scheduler_lease_owner_key(
             owner_instance_id.unwrap_or("none"),
         ));
-        let result: Vec<i64> = redis::cmd("EVAL")
+        let mut result: Vec<i64> = redis::cmd("EVAL")
             .arg(script)
-            .arg(14)
+            .arg(16)
             .arg(self.key(&keys.last_seen))
             .arg(self.key(&keys.acquired))
             .arg(self.key(&keys.kind))
@@ -4563,6 +4692,11 @@ impl RedisStore {
                 &lease_id_arg,
             )))
             .arg(&owner_key)
+            .arg(self.key(scheduler_cooldown_key(credential_id)))
+            .arg(self.key(scheduler_model_cooldown_key(
+                credential_id,
+                &scheduler_model_hash(cooldown_model.flatten().unwrap_or("")),
+            )))
             .arg(max_age_ms)
             .arg(max_concurrent_requests)
             .arg(global_max_concurrent_requests)
@@ -4575,13 +4709,49 @@ impl RedisStore {
             } else {
                 String::new()
             })
+            .arg(if cooldown_model.is_some() { "1" } else { "0" })
+            .arg(if cooldown_model.flatten().is_some() {
+                "1"
+            } else {
+                "0"
+            })
             .query_async(&mut manager)
             .await?;
+        #[cfg(test)]
+        if result.get(2).copied() == Some(2) {
+            self.scheduler_test_cooldown_fence_outcomes
+                .fetch_add(1, Ordering::AcqRel);
+            tokio::time::sleep(StdDuration::from_millis(
+                self.scheduler_test_fence_reply_delay_millis
+                    .load(Ordering::Acquire),
+            ))
+            .await;
+        }
+        if result.get(2).copied() == Some(2) {
+            let elapsed_ms =
+                i64::try_from(fence_started_at.elapsed().as_millis().saturating_add(1))
+                    .unwrap_or(i64::MAX);
+            for index in [1, 3] {
+                if let Some(remaining_ms) = result.get_mut(index) {
+                    *remaining_ms = remaining_ms.saturating_add(elapsed_ms);
+                }
+            }
+        }
         Ok(match result.first().copied().unwrap_or(0) {
             1 => {
                 DispatchLeaseOutcome::Acquired(result.get(1).copied().unwrap_or(1).max(0) as usize)
             }
-            _ if result.get(2).copied() == Some(1) => DispatchLeaseOutcome::CredentialFull,
+            _ if result.get(2).copied() == Some(2) => DispatchLeaseOutcome::CoolingDown {
+                global_remaining_ms: result.get(1).copied().unwrap_or(1000).clamp(0, 3_600_000)
+                    as u64,
+                model_remaining_ms: result.get(3).copied().unwrap_or(0).clamp(0, 3_600_000) as u64,
+            },
+            _ if result.get(2).copied() == Some(1) => {
+                #[cfg(test)]
+                self.scheduler_test_credential_full_outcomes
+                    .fetch_add(1, Ordering::AcqRel);
+                DispatchLeaseOutcome::CredentialFull
+            }
             _ => DispatchLeaseOutcome::Refused,
         })
     }
@@ -5693,6 +5863,45 @@ impl RedisStore {
     }
 
     #[cfg(test)]
+    pub fn set_scheduler_queue_test_delays(&self, admit_ms: u64, renew_ms: u64) {
+        self.scheduler_queue_admit_delay_millis
+            .store(admit_ms, Ordering::Release);
+        self.scheduler_queue_renew_delay_millis
+            .store(renew_ms, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_credential_full_outcomes(&self) -> u64 {
+        self.scheduler_test_credential_full_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_rate_limited_outcomes(&self) -> u64 {
+        self.scheduler_test_rate_limited_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn set_scheduler_test_fence_reply_delay(&self, ms: u64) {
+        self.scheduler_test_fence_reply_delay_millis
+            .store(ms, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_cooldown_fence_outcomes(&self) -> u64 {
+        self.scheduler_test_cooldown_fence_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_queue_test_forces_renewal(&self) -> bool {
+        self.scheduler_queue_renew_delay_millis
+            .load(Ordering::Acquire)
+            > 0
+    }
+
+    #[cfg(test)]
     pub async fn set_scheduler_release_wrongtype_for_test(
         &self,
         credential_id: u64,
@@ -6173,7 +6382,7 @@ impl RedisStore {
         let query_now = now_ms();
         let mut manager = self.scheduler_manager();
         let mut values = Vec::with_capacity(credential_ids.len() * 11);
-        let mut lease_clock_offsets_ms = Vec::with_capacity(credential_ids.len());
+        let mut clock_offsets_ms = Vec::with_capacity(credential_ids.len());
         for batch in credential_ids.chunks(SCHEDULER_STATE_BATCH_SIZE) {
             let mut command = redis::cmd("EVAL");
             command
@@ -6212,16 +6421,16 @@ impl RedisStore {
             }
             let redis_now_ms: i64 =
                 redis::from_redis_value(&batch_values.pop().expect("length checked above"))?;
-            // 本地时钟领先 Redis 的毫秒数；同一批次内的 lease 分数统一按这个偏移换算。
+            // Lua 已将冷却截止时间统一到租约使用的 Redis 时钟，快照消费者使用本地时钟。
             let batch_clock_offset_ms = now_ms() - redis_now_ms;
-            lease_clock_offsets_ms.extend(std::iter::repeat_n(batch_clock_offset_ms, batch.len()));
+            clock_offsets_ms.extend(std::iter::repeat_n(batch_clock_offset_ms, batch.len()));
             values.extend(batch_values);
             tokio::task::yield_now().await;
         }
         let now = now_ms();
-        let mut keys_to_delete = Vec::new();
-        let mut indexed_models: Vec<(u64, String, String)> = Vec::new();
+        let mut indexed_models = Vec::new();
         for (index, credential_id) in credential_ids.iter().enumerate() {
+            let clock_offset_ms = clock_offsets_ms[index];
             let base = index * 11;
             let cooldown_raw: Option<String> = redis::from_redis_value(&values[base])?;
             let health_raw: Option<String> = redis::from_redis_value(&values[base + 1])?;
@@ -6236,32 +6445,18 @@ impl RedisStore {
             let model_index: HashMap<String, String> = redis::from_redis_value(&values[base + 10])?;
             for (hash, model) in model_index {
                 if !hash.is_empty() && !model.trim().is_empty() {
-                    indexed_models.push((*credential_id, hash, model));
+                    indexed_models.push((*credential_id, hash, model, clock_offset_ms));
                 }
             }
 
-            let cooldown = cooldown_raw
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<SchedulerCooldownState>(raw).ok())
-                .and_then(|state| {
-                    if state.until_ms <= now {
-                        keys_to_delete.push(scheduler_cooldown_key(*credential_id));
-                        None
-                    } else {
-                        Some(state)
-                    }
-                });
+            // 这些键都带 TTL。根据旧快照执行 DEL 会误删另一实例刚续期的保护。
+            let cooldown = cooldown_raw.as_deref().and_then(|raw| {
+                SchedulerCooldownState::from_redis_snapshot(raw, clock_offset_ms, now)
+            });
             let rate_limit_available_at_ms = rate_raw
                 .as_deref()
                 .and_then(|raw| raw.parse::<i64>().ok())
-                .and_then(|until_ms| {
-                    if until_ms <= now {
-                        keys_to_delete.push(scheduler_rate_limit_key(*credential_id));
-                        None
-                    } else {
-                        Some(until_ms)
-                    }
-                });
+                .filter(|until_ms| *until_ms > now);
             let mut health = health_raw
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<SchedulerHealthState>(raw).ok())
@@ -6269,9 +6464,6 @@ impl RedisStore {
             health.recent_selection_count_10s = recent_10s.max(0).min(u32::MAX as i64) as u32;
             health.recent_selection_count_60s = recent_60s.max(0).min(u32::MAX as i64) as u32;
             health.recent_selection_count_5m = recent_5m.max(0).min(u32::MAX as i64) as u32;
-            // lease 分数是 Redis 服务器时间；换算到本地时钟后，下游按本地 `Utc::now()` 判断
-            // 新鲜度时不受实例与 Redis 之间的时钟漂移影响。
-            let clock_offset_ms = lease_clock_offsets_ms[index];
             let acquired_map: HashMap<String, i64> = acquired
                 .into_iter()
                 .map(|(member, score)| (member, score as i64 + clock_offset_ms))
@@ -6310,32 +6502,35 @@ impl RedisStore {
         }
         if !indexed_models.is_empty() {
             let mut model_pipe = redis::pipe();
-            for (credential_id, hash, _) in &indexed_models {
+            for batch in indexed_models.chunks(SCHEDULER_STATE_BATCH_SIZE) {
                 model_pipe
-                    .cmd("GET")
-                    .arg(self.key(scheduler_model_cooldown_key(*credential_id, hash)))
-                    .cmd("GET")
-                    .arg(self.key(scheduler_model_health_key(*credential_id, hash)));
+                    .cmd("EVAL")
+                    .arg(SCHEDULER_MODEL_STATE_BATCH_SCRIPT)
+                    .arg(batch.len() * 2);
+                for (credential_id, hash, _, _) in batch {
+                    model_pipe
+                        .arg(self.key(scheduler_model_cooldown_key(*credential_id, hash)))
+                        .arg(self.key(scheduler_model_health_key(*credential_id, hash)));
+                }
             }
-            let model_values: Vec<redis::Value> = model_pipe.query_async(&mut manager).await?;
-            for (index, (credential_id, hash, model)) in indexed_models.into_iter().enumerate() {
-                let base = index * 2;
-                let cooldown_raw: Option<String> = redis::from_redis_value(&model_values[base])?;
-                let health_raw: Option<String> = redis::from_redis_value(&model_values[base + 1])?;
-                let cooldown = cooldown_raw
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str::<SchedulerCooldownState>(raw).ok())
-                    .and_then(|mut state| {
-                        if state.until_ms <= now {
-                            keys_to_delete.push(scheduler_model_cooldown_key(credential_id, &hash));
-                            None
-                        } else {
-                            if state.model.is_none() {
-                                state.model = Some(model.clone());
-                            }
-                            Some(state)
-                        }
-                    });
+            let model_batches: Vec<Vec<redis::Value>> =
+                model_pipe.query_async(&mut manager).await?;
+            let mut model_values = model_batches.into_iter().flatten();
+            let now = now_ms();
+            for (credential_id, _, model, clock_offset_ms) in indexed_models {
+                let (Some(cooldown_raw), Some(health_raw)) =
+                    (model_values.next(), model_values.next())
+                else {
+                    anyhow::bail!("Redis 模型调度状态批量读取返回数量异常");
+                };
+                let cooldown_raw: Option<String> = redis::from_redis_value(&cooldown_raw)?;
+                let health_raw: Option<String> = redis::from_redis_value(&health_raw)?;
+                let mut cooldown = cooldown_raw.as_deref().and_then(|raw| {
+                    SchedulerCooldownState::from_redis_snapshot(raw, clock_offset_ms, now)
+                });
+                if let Some(state) = &mut cooldown {
+                    state.model.get_or_insert_with(|| model.clone());
+                }
                 let health = health_raw
                     .as_deref()
                     .and_then(|raw| serde_json::from_str::<SchedulerHealthState>(raw).ok())
@@ -6348,14 +6543,6 @@ impl RedisStore {
                     });
                 }
             }
-        }
-        if !keys_to_delete.is_empty() {
-            let mut manager = self.scheduler_manager();
-            let full_keys: Vec<String> = keys_to_delete
-                .into_iter()
-                .map(|key| self.key(key))
-                .collect();
-            let _: () = manager.del(full_keys).await?;
         }
         Ok(states)
     }
@@ -6388,6 +6575,12 @@ impl RedisStore {
         max_queued: u32,
         ttl_secs: u64,
     ) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        tokio::time::sleep(StdDuration::from_millis(
+            self.scheduler_queue_admit_delay_millis
+                .load(Ordering::Acquire),
+        ))
+        .await;
         let mut manager = self.scheduler_capacity_manager();
         let admitted: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_ADMIT_SCRIPT)
@@ -6418,6 +6611,12 @@ impl RedisStore {
         lease_id: &str,
         ttl_secs: u64,
     ) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        tokio::time::sleep(StdDuration::from_millis(
+            self.scheduler_queue_renew_delay_millis
+                .load(Ordering::Acquire),
+        ))
+        .await;
         let mut manager = self.scheduler_capacity_manager();
         let renewed: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_RENEW_SCRIPT)
@@ -7754,6 +7953,11 @@ fn scheduler_instance_alive_key(instance_id: &str) -> String {
 pub enum DispatchLeaseOutcome {
     /// Acquired; the credential's weighted in-flight count after acquiring.
     Acquired(usize),
+    /// New cooldown-wait admission was rejected before any lease/count mutation.
+    CoolingDown {
+        global_remaining_ms: u64,
+        model_remaining_ms: u64,
+    },
     /// The credential is at its own concurrency limit.
     CredentialFull,
     /// Refused for another reason: global limit, dispatch block, or a released lease.
@@ -10578,6 +10782,128 @@ mod tests {
         store.clear_external_pool_quality(106).await.unwrap();
     }
 
+    #[test]
+    fn scheduler_cooldown_snapshot_handles_clock_skew_in_both_directions() {
+        let raw = r#"{"until_ms":11000,"reason":"content_refusal"}"#;
+        for offset in [-1500, 0, 1500] {
+            let read = |now| SchedulerCooldownState::from_redis_snapshot(raw, offset, now);
+            let now = 10_000 + offset;
+            assert_eq!(read(now).unwrap().until_ms - now, 1000);
+            assert!(read(now + 1000).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn redis_legacy_global_and_model_cooldowns_follow_ttl_despite_writer_clock_skew() {
+        let Some(config) = test_config() else {
+            eprintln!("跳过 Redis 集成测试：未设置 KIRO_RS_TEST_REDIS_URL");
+            return;
+        };
+        let store = RedisStore::connect(&config).await.unwrap();
+        store.set_scheduler_test_fence_reply_delay(100);
+        let model = "claude-opus-4.8";
+        let duration = StdDuration::from_secs(1);
+        for (id, skew_ms) in [(1, -120_000_i64), (2, 120_000)] {
+            let fail = |scope: Option<&'static str>| {
+                store.record_scheduler_transient_failure(
+                    id,
+                    scope,
+                    "rate_limit",
+                    "429",
+                    None,
+                    duration,
+                    StdDuration::from_secs(60),
+                    2.0,
+                    1.0,
+                    duration,
+                    0.2,
+                    StdDuration::from_secs(60),
+                )
+            };
+            // Seed the health wave and model index, then reproduce the previous writer's
+            // app-clock JSON deadlines with a real 30-second expiry on both Redis keys.
+            fail(None).await.unwrap();
+            fail(Some(model)).await.unwrap();
+            let redis_now = store.server_time_ms().await.unwrap() as i64;
+            let legacy_until = redis_now + skew_ms + 30_000;
+            let global_key = scheduler_cooldown_key(id);
+            let model_key = scheduler_model_cooldown_key(id, &scheduler_model_hash(model));
+            let legacy = serde_json::json!({"until_ms":legacy_until,"reason":"legacy"});
+            store.set_json(&global_key, &legacy, 30).await.unwrap();
+            let mut legacy_model = legacy.clone();
+            legacy_model["model"] = serde_json::json!(model);
+            store.set_json(&model_key, &legacy_model, 30).await.unwrap();
+
+            let snapshot = store.scheduler_state_for_credentials(&[id]).await.unwrap();
+            let global = snapshot[&id].cooldown.as_ref().unwrap();
+            let scoped = snapshot[&id].model_states[0].cooldown.as_ref().unwrap();
+            for state in [global, scoped] {
+                assert!((20_000..=31_000).contains(&(state.until_ms - now_ms())));
+            }
+            let loaded = store.get_scheduler_cooldown(id).await.unwrap().unwrap();
+            let shorter = store
+                .set_scheduler_cooldown(id, duration, Some("short".into()))
+                .await
+                .unwrap();
+            for state in [loaded, shorter] {
+                assert_eq!(state.reason.as_deref(), Some("legacy"));
+                assert!((29_000..=40_000).contains(&(state.until_ms - redis_now)));
+            }
+            let started = std::time::Instant::now();
+            let outcome = store
+                .acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
+                    id,
+                    10 + id,
+                    1,
+                    10,
+                    1,
+                    Some(duration),
+                    "api",
+                    None,
+                    Some(Some(model)),
+                )
+                .await
+                .unwrap();
+            // The fence adds the round trip, rounded up to the next millisecond, to Redis PTTL.
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let expected_ms = 20_000..=30_000 + elapsed_ms + 1;
+            assert!(
+                matches!(
+                    outcome,
+                    DispatchLeaseOutcome::CoolingDown {
+                        global_remaining_ms,
+                        model_remaining_ms,
+                    } if expected_ms.contains(&global_remaining_ms)
+                        && expected_ms.contains(&model_remaining_ms)
+                ),
+                "{outcome:?} skew_ms={skew_ms} elapsed_ms={elapsed_ms}"
+            );
+            assert_eq!(
+                store
+                    .get_json::<serde_json::Value>(&global_key)
+                    .await
+                    .unwrap(),
+                Some(legacy)
+            );
+            assert_eq!(
+                store
+                    .get_json::<serde_json::Value>(&model_key)
+                    .await
+                    .unwrap(),
+                Some(legacy_model)
+            );
+
+            for scope in [None, Some(model)] {
+                let (kept, health) = fail(scope).await.unwrap();
+                assert_eq!(health.transient_failure_streak, 1);
+                assert_eq!(kept.reason.as_deref(), Some("legacy"));
+                assert!((29_000..=40_000).contains(&(kept.until_ms - redis_now)));
+            }
+            store.clear_scheduler_cooldown(id).await.unwrap();
+            store.clear_scheduler_health(id).await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn redis_scheduler_cooldown_and_rate_limit_round_trip() {
         let Some(config) = test_config() else {
@@ -10591,7 +10917,7 @@ mod tests {
             .set_scheduler_cooldown(3, StdDuration::from_secs(30), Some("429".to_string()))
             .await
             .unwrap();
-        assert!(cooldown.until_ms > now_ms());
+        assert!(cooldown.until_ms > store.server_time_ms().await.unwrap() as i64);
         let loaded = store.get_scheduler_cooldown(3).await.unwrap().unwrap();
         assert_eq!(loaded.reason.as_deref(), Some("429"));
         let shorter = store
@@ -10708,6 +11034,8 @@ mod tests {
 
         store.clear_scheduler_health(4).await.unwrap();
         store.clear_scheduler_cooldown(4).await.unwrap();
+        let redis_before = store.server_time_ms().await.unwrap() as i64;
+        let local_before = now_ms();
         let (model_cooldown, model_failure_health) = store
             .record_scheduler_transient_failure(
                 4,
@@ -10725,7 +11053,13 @@ mod tests {
             )
             .await
             .unwrap();
+        let redis_after = store.server_time_ms().await.unwrap() as i64;
+        assert!((redis_before..=redis_after).contains(&(model_cooldown.until_ms - 10_000)));
         assert_eq!(model_cooldown.model.as_deref(), Some("claude-opus-4.8"));
+        assert!(
+            (local_before..=now_ms())
+                .contains(&(model_failure_health.probation_until_ms.unwrap() - 15_000))
+        );
         assert_eq!(model_failure_health.transient_failure_streak, 1);
         let model_states = store.scheduler_state_for_credentials(&[4]).await.unwrap();
         let credential_state = model_states.get(&4).unwrap();

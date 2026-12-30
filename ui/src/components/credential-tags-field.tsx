@@ -1,21 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { Badge, Button, Input } from '@/components/ui'
+import {
+  credentialTagLimitReached,
+  MAX_TAG_LENGTH,
+  normalizeCredentialTags,
+  normalizeTag,
+} from '@/lib/credential-tags'
 
-const MAX_TAGS = 32
-const MAX_TAG_LENGTH = 64
-
-function normalizeTag(value: string): string {
-  return value.trim().slice(0, MAX_TAG_LENGTH)
-}
-
-export function normalizeCredentialTags(tags: string[]): string[] {
-  const seen = new Set<string>()
-  return tags
-    .map(normalizeTag)
-    .filter((tag) => tag && !seen.has(tag) && seen.add(tag))
-    .slice(0, MAX_TAGS)
-}
+export { normalizeCredentialTags }
 
 export function CredentialTagsField({
   value,
@@ -30,6 +23,7 @@ export function CredentialTagsField({
 }) {
   const [draft, setDraft] = useState('')
   const selected = useMemo(() => normalizeCredentialTags(value), [value])
+  const atLimit = credentialTagLimitReached(selected)
   const candidates = useMemo(() => {
     const selectedSet = new Set(selected)
     const query = draft.trim().toLocaleLowerCase()
@@ -80,7 +74,7 @@ export function CredentialTagsField({
           value={draft}
           maxLength={MAX_TAG_LENGTH}
           placeholder="输入标签后按 Enter"
-          disabled={disabled || selected.length >= MAX_TAGS}
+          disabled={disabled || atLimit}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={handleKeyDown}
         />
@@ -90,7 +84,7 @@ export function CredentialTagsField({
           size="icon-sm"
           aria-label="添加标签"
           title="添加标签"
-          disabled={disabled || !draft.trim() || selected.length >= MAX_TAGS}
+          disabled={disabled || !draft.trim() || atLimit}
           onClick={() => addTag(draft)}
         >
           <Plus className="h-4 w-4" />
@@ -104,7 +98,7 @@ export function CredentialTagsField({
               type="button"
               variant="outline"
               size="xs"
-              disabled={disabled || selected.length >= MAX_TAGS}
+              disabled={disabled || atLimit}
               onClick={() => addTag(tag)}
             >
               {tag}

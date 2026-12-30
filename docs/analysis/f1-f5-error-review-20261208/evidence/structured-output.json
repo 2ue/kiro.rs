@@ -1,0 +1,186 @@
+{
+  "service": "forced-1",
+  "requestId": "req_01pQUP96oQ8GsA1Yaj2YqVcS",
+  "privateCaptureFile": "forced-1-req_01pQUP96oQ8GsA1Yaj2YqVcS-native.private.jsonl",
+  "privateCaptureSha256": "0520ca25c466b54199fdf0905b13d37bd974c04d5587b2207a720fa7a4f0839c",
+  "captureHashVerified": true,
+  "eventTypes": {
+    "client_request": 1,
+    "client_sse": 15,
+    "client_stream_end": 1,
+    "http_egress": 1,
+    "request_summary": 1,
+    "upstream_frame": 14,
+    "upstream_request": 1,
+    "upstream_response": 1,
+    "upstream_stream_end": 1
+  },
+  "frames": [
+    {
+      "seq": 20450,
+      "time": "2026-12-08T02:32:19.225315Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 20451,
+      "time": "2026-12-08T02:32:19.225392Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 20452,
+      "time": "2026-12-08T02:32:19.225533Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 20453,
+      "time": "2026-12-08T02:32:19.225652Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 20868,
+      "time": "2026-12-08T02:32:23.267983Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21312,
+      "time": "2026-12-08T02:32:27.280375Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21314,
+      "time": "2026-12-08T02:32:27.280795Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21364,
+      "time": "2026-12-08T02:32:27.765611Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21366,
+      "time": "2026-12-08T02:32:27.767345Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21368,
+      "time": "2026-12-08T02:32:27.768369Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "input",
+        "name",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21370,
+      "time": "2026-12-08T02:32:27.769420Z",
+      "type": "toolUseEvent",
+      "messageType": "event",
+      "keys": [
+        "name",
+        "stop",
+        "toolUseId"
+      ]
+    },
+    {
+      "seq": 21371,
+      "time": "2026-12-08T02:32:27.770288Z",
+      "type": "metadataEvent",
+      "messageType": "event",
+      "keys": [
+        "stopReason"
+      ]
+    },
+    {
+      "seq": 21372,
+      "time": "2026-12-08T02:32:27.770343Z",
+      "type": "contextUsageEvent",
+      "messageType": "event",
+      "keys": [
+        "contextUsagePercentage"
+      ]
+    },
+    {
+      "seq": 21373,
+      "time": "2026-12-08T02:32:27.771889Z",
+      "type": "meteringEvent",
+      "messageType": "event",
+      "keys": [
+        "unit",
+        "unitPlural",
+        "usage"
+      ]
+    }
+  ],
+  "toolInputs": [
+    {
+      "toolUseId": "call_8fe793e9c03048e092c5b2cf",
+      "name": "structured_output",
+      "stop": true,
+      "fragments": 11,
+      "inputBytes": 1656,
+      "inputSha256": "4d49c134f95ebd211247e48d8abfb0f79be8092a5161798e466d9f736f1397f5",
+      "jsonValid": false,
+      "jsonError": "Expecting ',' delimiter",
+      "jsonErrorPos": 1080,
+      "jsonErrorLine": 1,
+      "jsonErrorColumn": 1081
+    }
+  ],
+  "interpretation": "independent JSON decode failed after upstream stop=true; downstream had already committed",
+  "rawConversationIncluded": false
+}

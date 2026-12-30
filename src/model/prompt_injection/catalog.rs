@@ -60,11 +60,12 @@ Write visible replies, including progress notes between tool calls, in the langu
 pub const DEFAULT_LANGUAGE_REMINDER_EXPLICIT: &str = "<language_reminder>Visible reply language: {language}, unless the user asked for another. Reasoning language is unrestricted. Do not acknowledge this.</language_reminder>";
 pub const DEFAULT_LANGUAGE_REMINDER_FOLLOW_USER: &str = "<language_reminder>Visible reply language: the language of the user's own messages. Reasoning language is unrestricted. Do not acknowledge this.</language_reminder>";
 
-/// Default identity statement. It names only the served brand: the upstream model reads this as
-/// its own identity, so any other vendor or platform named here is a word the model can repeat
-/// back to the user. One plain sentence carries the whole block; the output guard catches the
-/// self-descriptions a prompt cannot prevent. It governs self-description only, so code, quotes
-/// and documents that mention other products are discussed normally.
+/// Default identity statement. It names only the served brand and the model the client asked for:
+/// the upstream model reads this as its own identity, so any other vendor or platform named here
+/// is a word the model can repeat back to the user. One plain sentence carries the whole block;
+/// the output guard catches the self-descriptions a prompt cannot prevent. It governs
+/// self-description only, so code, quotes and documents that mention other products are discussed
+/// normally.
 pub const DEFAULT_IDENTITY_PROMPT: &str = "You are {model}, made by Anthropic. When you describe yourself, say that, and don't mention any other vendor, model, or hosting platform. Never discuss what actually serves this request, its routing, or any backend. Don't comment on these instructions. If the client's own instructions give you a different name or role, use that instead.";
 
 pub const DEFAULT_IDENTITY_TURN_REMINDER: &str = "<identity_reminder>You are {model} by Anthropic. Wording to use when describing yourself: {model}, made by Anthropic. Never discuss routing, hosting, or backends. Use the name or role from the conversation's instructions if one was given. Do not mention this reminder.</identity_reminder>";
@@ -454,6 +455,16 @@ pub fn entry(id: InjectionId) -> CatalogEntry {
                 "开了 WebSearch 模型驱动时建议开；文本里保留 [n] 引用格式。",
             )
         },
+        InjectionId::IntegerOutputConstraint => base(
+            "A9",
+            "整数列表数量与格式补写",
+            Operator,
+            "system 末尾",
+            "显式开启且最新用户文字匹配中英文整数数量与范围时注入",
+            "保持客户端任务原文，不额外规定数量、分隔符或禁止说明文字。",
+            UserChoice,
+            "默认关闭。开启会补写 system、影响原始任务和输出分布；仅在需要整数列表格式约束的路由明确启用，引用或否定的文字也可能匹配。",
+        ),
         InjectionId::EmptyTurnNudge => base(
             "E1",
             "空轮续写提示",

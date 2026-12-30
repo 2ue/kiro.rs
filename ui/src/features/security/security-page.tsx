@@ -83,6 +83,7 @@ interface RequestKeyPolicyDraft {
   enabled: boolean
   requestAdmission: RequestAdmissionConfig
   usageLimits: KeyUsageLimit[]
+  trustedInternalProbe: boolean
 }
 
 const DEFAULT_REQUEST_ADMISSION: RequestAdmissionConfig = {
@@ -121,6 +122,7 @@ function accessKeyItems(response: AccessKeysResponse | null): RequestApiKeyItem[
       name: item.name ?? `请求 Key ${index + 1}`,
       enabled: item.enabled ?? true,
       usageLimits: item.usageLimits ?? [],
+      trustedInternalProbe: item.trustedInternalProbe ?? false,
     }))
   }
   if (!response.requestApiKey) return []
@@ -132,6 +134,7 @@ function accessKeyItems(response: AccessKeysResponse | null): RequestApiKeyItem[
     name: '兼容旧主 Key',
     enabled: true,
     usageLimits: [],
+    trustedInternalProbe: false,
   }]
 }
 
@@ -167,6 +170,7 @@ function RequestApiKeyDialog({
   const [apiKey, setApiKey] = useState(initialApiKey ?? item?.apiKey ?? '')
   const [name, setName] = useState(item?.name ?? '新请求 Key')
   const [enabled, setEnabled] = useState(item?.enabled ?? true)
+  const [trustedInternalProbe, setTrustedInternalProbe] = useState(item?.trustedInternalProbe ?? false)
   const [rpm, setRpm] = useState(admission.rpm)
   const [concurrent, setConcurrent] = useState(admission.maxConcurrentRequests)
   const [queued, setQueued] = useState(admission.maxQueuedRequests)
@@ -189,6 +193,7 @@ function RequestApiKeyDialog({
     setApiKey(initialApiKey ?? item?.apiKey ?? '')
     setName(item?.name ?? '新请求 Key')
     setEnabled(item?.enabled ?? true)
+    setTrustedInternalProbe(item?.trustedInternalProbe ?? false)
     setRpm(admission.rpm)
     setConcurrent(admission.maxConcurrentRequests)
     setQueued(admission.maxQueuedRequests)
@@ -225,6 +230,13 @@ function RequestApiKeyDialog({
             <div className="flex items-end justify-between gap-3 pb-1">
               <span className="text-sm">启用此 Key</span>
               <Switch checked={enabled} disabled={saving} onCheckedChange={setEnabled} />
+            </div>
+            <div className="flex items-start justify-between gap-3 rounded-md border border-warning/30 bg-warning/5 p-3 sm:col-span-2">
+              <div className="space-y-1">
+                <div className="text-sm font-medium">可信内部探针 Key</div>
+                <p className="text-xs leading-5 text-muted-foreground">只有为内部自动探针单独创建的专用 Key 才应开启。此 Key 的请求不会收取上游内容风险附加费；普通用户 Key 保持关闭。系统按已认证 Key 身份识别，不看可伪造的请求内容。</p>
+              </div>
+              <Switch checked={trustedInternalProbe} disabled={saving} onCheckedChange={setTrustedInternalProbe} aria-label="可信内部探针 Key" />
             </div>
             <label className="space-y-1 text-xs text-muted-foreground">
               <span>每分钟请求数，0 为不限</span>
@@ -319,6 +331,7 @@ function RequestApiKeyDialog({
                 queueTimeoutMs: timeout,
               },
               usageLimits: parsedLimits.limits,
+              trustedInternalProbe,
             })}
           >
             {saving ? <Spinner size="sm" /> : <Save className="h-4 w-4" />}保存

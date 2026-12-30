@@ -1,0 +1,13 @@
+{
+  "documentationPreparedAtUTC": "2026-12-08T15:13:09.114640+00:00",
+  "mainDocumentationBase": "40e3f0fd06915d9a4f8f4a3e98912a0915a6121b",
+  "forcedMainAtDocumentationPreparation": "f0dad674096d13552b1d33ecf90ec7da3bc0ab51",
+  "sourceCheckScope": "schema limit normalization, internal structured-output buffering, shared WebSearch send budget; no runtime reproduction",
+  "implementationChangesInThisDocumentationCommit": false,
+  "historicalObservedRevisions": [
+    "b9552be24d119aba3c22b524805f1d6d7f67995c",
+    "f0dad674096d13552b1d33ecf90ec7da3bc0ab51"
+  ],
+  "historicalObservedModel": "qwen3-coder-next",
+  "haikuRegressionStatus": "required for proposed implementation; not executed by this documentation change"
+}

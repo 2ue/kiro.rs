@@ -35,9 +35,14 @@ use crate::kiro::call_trace::{
     KiroCallError, KiroCallFailureKind, KiroCredentialAttempt, McpCallAttributionSink,
     SelectionFailureSummary, summarize_attempts,
 };
+use crate::kiro::endpoint::cli::{
+    CLI_ENDPOINT_NAME, CliEndpoint, is_user_request_rate_exceeded,
+    parse_feature_config_create_response,
+};
+use crate::kiro::endpoint::responses::{CLI_RESPONSES_ENDPOINT_NAME, RESPONSES_ENDPOINT_NAME};
 use crate::kiro::endpoint::{
     EndpointOperation, EndpointRoutingPlan, KiroEndpoint, RequestContext, configured_upstream_url,
-    resolve_endpoint_candidates,
+    endpoint_auth_kind, resolve_endpoint_candidates,
 };
 use crate::kiro::machine_id;
 use crate::kiro::model::available_models::{
@@ -74,6 +79,7 @@ const INSUFFICIENT_MODEL_CAPACITY_REASON: &str = "INSUFFICIENT_MODEL_CAPACITY";
 /// credential fan-out independent from the size of the configured account pool.
 const MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS: usize = 4;
 const MODEL_DISCOVERY_MAX_HTTP_SENDS: usize = 20;
+const TIER_MODEL_LIST_FETCH_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
 mod api_keys;
 pub mod model_diagnostics;
@@ -134,17 +140,20 @@ fn merge_model_discovery_catalogs(
     for (model_id, model) in &mut merged {
         let state = if !cohort_complete {
             KiroReasoningCapabilityState::Unknown
-        } else if per_credential
-            .iter()
-            .any(|catalog| !catalog.contains_key(model_id))
-        {
-            KiroReasoningCapabilityState::AuthoritativeInvalid
         } else {
-            intersect_authoritative_reasoning_schemas(per_credential.iter().map(|catalog| {
-                catalog
-                    .get(model_id)
-                    .and_then(|model| model.additional_model_request_fields_schema.as_ref())
-            }))
+            let present: Vec<&BTreeMap<String, KiroAvailableModel>> = per_credential
+                .iter()
+                .filter(|catalog| catalog.contains_key(model_id))
+                .collect();
+            if present.is_empty() {
+                KiroReasoningCapabilityState::AuthoritativeAbsent
+            } else {
+                intersect_authoritative_reasoning_schemas(present.iter().map(|catalog| {
+                    catalog
+                        .get(model_id)
+                        .and_then(|model| model.additional_model_request_fields_schema.as_ref())
+                }))
+            }
         };
         model.additional_model_request_fields_schema = match state {
             KiroReasoningCapabilityState::Supported(capability) => Some(capability.to_schema()),
@@ -170,6 +179,17 @@ const PROFILE_ARN_DISCOVERY_SUCCESS_HANDOFF_TTL: Duration = Duration::from_secs(
 /// This is process-local coordination state, not a credential registry. Bound it independently
 /// from malformed imports or repeated credential replacement.
 const PROFILE_ARN_DISCOVERY_MAX_ENTRIES: usize = 2_048;
+
+/// `GetFeatureConfiguration` 旗标缓存 TTL。对齐 cli2api 的 15 分钟会话级缓存：
+/// 上游把账号分批迁移到 CreateResponse，旗标在分钟级变化，但没必要每个请求都握手。
+const FEATURE_CONFIG_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// 探测失败后的负缓存退避（指数增长，读失败保持 legacy 且不阻断请求）。
+const FEATURE_CONFIG_NEGATIVE_BACKOFF_BASE: Duration = Duration::from_secs(30);
+const FEATURE_CONFIG_NEGATIVE_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// 旗标缓存条目上限：进程内 per-credential 协调状态，独立于凭据池规模收敛。
+const FEATURE_CONFIG_MAX_ENTRIES: usize = 2_048;
 
 /// Kiro provider 不设置 reqwest 整请求总超时：流式正文由 Anthropic SSE idle timeout 管控，
 /// 请求头和非流式 body 分别由专门的 timeout helper 管控。
@@ -266,6 +286,7 @@ impl ApiUpstreamFailureKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpstreamContentKind {
     EventStream,
+    Sse,
     Json,
     Other,
     Missing,
@@ -275,6 +296,7 @@ impl UpstreamContentKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::EventStream => "eventstream",
+            Self::Sse => "sse",
             Self::Json => "json",
             Self::Other => "other",
             Self::Missing => "missing",
@@ -518,6 +540,33 @@ fn should_log_upstream_body_size_at_info(body_weight: usize, config: &Config) ->
     near_payload_guard_limit || compression_enabled
 }
 
+/// 账号防封：上游发送前的请求节拍抖动。
+///
+/// 关闭防封总开关或抖动开关时立即返回；开启后在 `min..max` 毫秒之间随机等待，
+/// 打散固定请求节拍。配置颠倒时自动交换，`max=0` 时视为关闭。
+async fn apply_account_protection_request_jitter(config: &Config) {
+    if !config.account_protection_enabled || !config.account_protection_request_jitter_enabled {
+        return;
+    }
+    let min_ms = config
+        .account_protection_request_jitter_min_ms
+        .min(config.account_protection_request_jitter_max_ms);
+    let max_ms = config
+        .account_protection_request_jitter_min_ms
+        .max(config.account_protection_request_jitter_max_ms);
+    if max_ms == 0 {
+        return;
+    }
+    let wait_ms = if max_ms <= min_ms {
+        max_ms
+    } else {
+        min_ms + fastrand::u64(min_ms..max_ms)
+    };
+    if wait_ms > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ProfileArnDiscoveryPolicy {
     negative_backoff_base: Duration,
@@ -585,6 +634,68 @@ impl ProfileArnDiscoveryEntry {
             last_used: AtomicU64::new(last_used),
         }
     }
+}
+
+/// `GetFeatureConfiguration` 握手解析出的 `create_response_api` 旗标状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FeatureConfigState {
+    /// 上游命中 `create_response` 旗标：该账号已迁移，推理必须走 `cli-responses`。
+    CreateResponseEnabled,
+    /// 旗标缺失或未启用：账号仍在旧 wire 上，保持现有路由。
+    Legacy,
+}
+
+impl FeatureConfigState {
+    fn from_parsed(enabled: bool) -> Self {
+        if enabled {
+            Self::CreateResponseEnabled
+        } else {
+            Self::Legacy
+        }
+    }
+}
+
+enum FeatureConfigEntryState {
+    Idle {
+        previous_failures: u32,
+    },
+    InFlight {
+        previous_failures: u32,
+    },
+    Negative {
+        failures: u32,
+        retry_at: Instant,
+    },
+    Resolved {
+        state: FeatureConfigState,
+        expires_at: Instant,
+    },
+}
+
+/// 每凭据的特性旗标探测协调状态：tokio gate 做单飞，state 做缓存。
+struct FeatureConfigEntry {
+    gate: tokio::sync::Mutex<()>,
+    state: Mutex<FeatureConfigEntryState>,
+    last_used: AtomicU64,
+}
+
+impl FeatureConfigEntry {
+    fn new(last_used: u64) -> Self {
+        Self {
+            gate: tokio::sync::Mutex::new(()),
+            state: Mutex::new(FeatureConfigEntryState::Idle {
+                previous_failures: 0,
+            }),
+            last_used: AtomicU64::new(last_used),
+        }
+    }
+}
+
+/// 缓存键：credential_id + 身份摘要，避免凭据被替换后继承旧旗标。
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct FeatureConfigKey {
+    credential_id: u64,
+    identity: [u8; 32],
 }
 
 #[derive(Default)]
@@ -660,10 +771,14 @@ pub struct KiroProvider {
     profile_arn_discovery_clock: AtomicU64,
     profile_arn_discovery_policy: ProfileArnDiscoveryPolicy,
     profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics,
+    /// Per-credential `GetFeatureConfiguration` feature-flag coordination state. Process-local
+    /// and bounded; keys store only SHA-256 identities, never raw credential secrets.
+    feature_config_entries: Mutex<HashMap<FeatureConfigKey, Arc<FeatureConfigEntry>>>,
+    feature_config_clock: AtomicU64,
     /// Weak handle to this provider for background work started from `&self` paths.
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
-    /// Tiers whose model list is being fetched, so concurrent calls fetch once.
-    tier_list_fetches: Mutex<HashSet<&'static str>>,
+    /// Per-tier model-list fetch state, including a failure cooldown.
+    tier_list_fetches: Mutex<HashMap<&'static str, TierModelListFetchState>>,
     model_access_reviews: Mutex<HashMap<u64, Instant>>,
     model_access_review_slots: Arc<tokio::sync::Semaphore>,
     /// Historical thinking signatures the upstream rejected, per conversation.
@@ -682,6 +797,12 @@ struct ProviderClientCache {
 
 struct ModelDiscoveryRunGuard<'a> {
     flag: &'a AtomicBool,
+}
+
+#[derive(Default)]
+struct TierModelListFetchState {
+    in_flight: bool,
+    retry_after: Option<Instant>,
 }
 
 impl<'a> ModelDiscoveryRunGuard<'a> {
@@ -722,6 +843,7 @@ enum McpEndpointSendOutcome {
         physical_attempt: usize,
     },
     BudgetRejected(InferenceAttemptRejection),
+    SchedulerRevoked(crate::kiro::token_manager::LocalSchedulerError),
 }
 
 impl std::fmt::Debug for McpCallResponse {
@@ -984,21 +1106,33 @@ impl KiroApiCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
+    /// 会话保护未配置时的拒答上报：与带内容策略的版本同义，只是不传策略。
     pub fn report_refusal(
         &self,
         request_id: &str,
         raw: serde_json::Value,
         model_access_restricted: bool,
     ) {
+        self.report_refusal_with_content_policy(request_id, raw, model_access_restricted, None);
+    }
+
+    pub(crate) fn report_refusal_with_content_policy(
+        &self,
+        request_id: &str,
+        raw: serde_json::Value,
+        model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
+    ) {
         if self.reported.swap(true, Ordering::AcqRel) {
             return;
         }
         self.in_flight_lease.lock().take();
-        self.token_manager.report_refusal(
+        self.token_manager.report_refusal_with_content_policy(
             self.credential_id,
             request_id,
             raw,
             model_access_restricted,
+            content_policy,
         );
     }
 
@@ -1207,21 +1341,23 @@ impl KiroStreamCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
-    pub fn report_refusal(
+    pub(crate) fn report_refusal_with_content_policy(
         &self,
         request_id: &str,
         raw: serde_json::Value,
         model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
     ) {
         if self.reported.swap(true, Ordering::AcqRel) {
             return;
         }
         self.in_flight_lease.lock().take();
-        self.token_manager.report_refusal(
+        self.token_manager.report_refusal_with_content_policy(
             self.credential_id,
             request_id,
             raw,
             model_access_restricted,
+            content_policy,
         );
     }
 
@@ -1409,10 +1545,12 @@ mod tests {
 
     use super::{
         AuxiliaryConcurrencySaturated, CredentialAuthFailureDecision, CredentialRiskControlReason,
-        KIRO_CLIENT_CACHE_MAX_ENTRIES, KiroAvailableModel, KiroProvider, KiroStreamCompletion,
-        MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS, MODEL_DISCOVERY_MAX_HTTP_SENDS, McpCallCompletion,
-        McpCallFailureKind, PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES, ProfileArnDiscoveryPolicy,
-        ProviderClientCacheEntry, client_version_from_headers, upstream_capture_route,
+        FeatureConfigState, KIRO_CLIENT_CACHE_MAX_ENTRIES, KiroAvailableModel, KiroProvider,
+        KiroStreamCompletion, MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS,
+        MODEL_DISCOVERY_MAX_HTTP_SENDS, McpCallCompletion, McpCallFailureKind,
+        PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES, ProfileArnDiscoveryPolicy, ProviderClientCacheEntry,
+        client_version_from_headers, is_claude_model_request,
+        preserve_explicit_default_claude_model, upstream_capture_route,
     };
     use crate::anthropic::inference_attempt_budget::{
         AuxiliaryAttemptBudget, AuxiliaryAttemptKind, InferenceAttemptBudget, InferenceAttemptKind,
@@ -1429,6 +1567,12 @@ mod tests {
         AcquireMode, AuxiliaryConcurrencyKind, DispatchAdmission, MultiTokenManager,
     };
     use crate::model::config::Config;
+
+    /// 本地 mock 上游必须直连：Windows 系统代理（如抓包工具）会按目标地址
+    /// 重写 `host` 头，让 mock 无法还原「哪个账号走了哪个端点/Region」。
+    fn direct_proxy() -> Option<ProxyConfig> {
+        Some(ProxyConfig::new(ProxyConfig::DIRECT))
+    }
 
     #[tokio::test]
     async fn adaptive_handoff_requires_transient_failures_and_remaining_uncommitted_send() {
@@ -1871,7 +2015,7 @@ mod tests {
         tokio::task::spawn_blocking(move || {
             let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
             endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-            KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string())
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string())
         })
         .await
         .expect("build test provider on the blocking pool")
@@ -2185,8 +2329,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "conv-model-unavailable",
@@ -2248,7 +2396,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "endpoint-fallback",
@@ -2306,7 +2455,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "single-send-cap",
@@ -2488,6 +2638,450 @@ mod tests {
         assert_eq!(attempts[1].region, "eu-central-1");
     }
 
+    #[test]
+    fn responses_endpoint_gets_implicit_legacy_fallback_chain() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint =
+            Some(crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME.to_string());
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        assert!(plan.enabled());
+        assert_eq!(
+            plan.preferred_endpoint(),
+            crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME
+        );
+        assert_eq!(
+            plan.fallback_order(),
+            ["ide".to_string(), "cli".to_string()]
+        );
+    }
+
+    #[test]
+    fn legacy_endpoints_keep_the_configured_routing_plan() {
+        let mut credentials = degrade_test_credential();
+        // 协议改造后全局默认是 cli-responses（自带旧端点降级链）；显式指定
+        // legacy 端点的凭据仍不能被附加 fallback 链。
+        credentials.endpoint = Some(crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string());
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        assert!(
+            !plan.enabled(),
+            "legacy default must not gain a fallback chain"
+        );
+    }
+
+    /// P1：旧 wire cli 端点只在开关开启时获得 cli-responses 隐式降级候选。
+    #[test]
+    fn cli_endpoint_gains_cli_responses_fallback_only_when_probing_enabled() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint = Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string());
+
+        let mut off = Config::default();
+        off.kiro_cli_feature_config_probing_enabled = false;
+        assert!(
+            !KiroProvider::inference_routing_plan(&credentials, &off).enabled(),
+            "开关关闭时旧端点保持零降级链"
+        );
+
+        let mut on = Config::default();
+        on.kiro_cli_feature_config_probing_enabled = true;
+        let plan = KiroProvider::inference_routing_plan(&credentials, &on);
+        assert!(plan.enabled());
+        assert_eq!(plan.preferred_endpoint(), "cli");
+        assert_eq!(plan.fallback_order(), ["cli-responses".to_string()]);
+    }
+
+    /// P1：旗标命中 create_response 时请求级换序——cli-responses 提前、旧 wire 退为
+    /// 协议级 fallback；开关关闭或旗标未知时保持既有候选顺序。
+    #[test]
+    fn inference_candidates_reorder_by_feature_flag_state() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint = Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string());
+        let mut config = Config::default();
+        config.kiro_cli_feature_config_probing_enabled = true;
+        let manager = Arc::new(
+            MultiTokenManager::new(
+                Config::default(),
+                vec![degrade_test_credential()],
+                None,
+                None,
+                false,
+            )
+            .unwrap(),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        endpoints.insert(
+            crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            Arc::new(CliEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string(),
+            Arc::new(crate::kiro::endpoint::ResponsesEndpoint::cli()),
+        );
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(&credentials, &config, None),
+            vec!["cli".to_string(), "cli-responses".to_string()],
+            "旗标未知时保持 cli 主端点 + cli-responses 降级候选"
+        );
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &config,
+                Some(FeatureConfigState::Legacy)
+            ),
+            vec!["cli".to_string(), "cli-responses".to_string()],
+        );
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &config,
+                Some(FeatureConfigState::CreateResponseEnabled)
+            ),
+            vec!["cli-responses".to_string(), "cli".to_string()],
+            "旗标命中时推理直接走 cli-responses"
+        );
+
+        // 开关关闭时即便缓存说已迁移也不换序（默认零影响）。
+        let mut off = config;
+        off.kiro_cli_feature_config_probing_enabled = false;
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &off,
+                Some(FeatureConfigState::CreateResponseEnabled)
+            ),
+            vec!["cli".to_string()],
+        );
+    }
+
+    /// P1 专用 mock 上游：runtime 根路径按 x-amz-target 分流（GetFeatureConfiguration /
+    /// 旧 wire GenerateAssistantResponse），/v1/responses 恒返回成功 eventstream。
+    struct FeatureFlagDowngradeServer {
+        base_url: String,
+        task: tokio::task::JoinHandle<()>,
+        feature_config_hits: Arc<AtomicUsize>,
+        legacy_hits: Arc<AtomicUsize>,
+        responses_hits: Arc<AtomicUsize>,
+    }
+
+    #[derive(Clone)]
+    struct FeatureFlagDowngradeState {
+        feature_config_hits: Arc<AtomicUsize>,
+        feature_config_failures_before_success: Arc<AtomicUsize>,
+        legacy_hits: Arc<AtomicUsize>,
+    }
+
+    impl FeatureFlagDowngradeServer {
+        async fn start(failures_before_success: usize) -> Self {
+            let state = FeatureFlagDowngradeState {
+                feature_config_hits: Arc::new(AtomicUsize::new(0)),
+                feature_config_failures_before_success: Arc::new(AtomicUsize::new(
+                    failures_before_success,
+                )),
+                legacy_hits: Arc::new(AtomicUsize::new(0)),
+            };
+            let responses_hits = Arc::new(AtomicUsize::new(0));
+            let responses_counter = responses_hits.clone();
+            let app =
+                Router::new()
+                    .route(
+                        "/",
+                        post(
+                            |State(state): State<FeatureFlagDowngradeState>,
+                             headers: AxumHeaderMap| async move {
+                                let target = headers
+                                    .get("x-amz-target")
+                                    .and_then(|value| value.to_str().ok())
+                                    .unwrap_or_default();
+                                if target == "KiroRuntimeService.GetFeatureConfiguration" {
+                                    let hits =
+                                        state.feature_config_hits.fetch_add(1, Ordering::SeqCst);
+                                    if hits
+                                        < state
+                                            .feature_config_failures_before_success
+                                            .load(Ordering::SeqCst)
+                                    {
+                                        return (
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        Json(serde_json::json!({"message": "probe upstream boom"})),
+                                    )
+                                        .into_response();
+                                    }
+                                    let flag_key =
+                                        crate::kiro::endpoint::cli::feature_config_flag_key(
+                                            "create_response_api",
+                                        );
+                                    return (
+                                        StatusCode::OK,
+                                        Json(serde_json::json!({
+                                            "configuration": {flag_key: "create_response"}
+                                        })),
+                                    )
+                                        .into_response();
+                                }
+                                state.legacy_hits.fetch_add(1, Ordering::SeqCst);
+                                (
+                                    StatusCode::TOO_MANY_REQUESTS,
+                                    Json(serde_json::json!({
+                                        "message": "Too many requests",
+                                        "reason": "USER_REQUEST_RATE_EXCEEDED"
+                                    })),
+                                )
+                                    .into_response()
+                            },
+                        ),
+                    )
+                    .route(
+                        "/v1/responses",
+                        post(move || {
+                            let state = responses_counter.clone();
+                            async move {
+                                state.fetch_add(1, Ordering::SeqCst);
+                                (
+                                    StatusCode::OK,
+                                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                                    "event: response.completed\r\ndata: {}\r\n\r\n",
+                                )
+                                    .into_response()
+                            }
+                        }),
+                    )
+                    .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind feature flag downgrade upstream");
+            let address = listener
+                .local_addr()
+                .expect("feature flag upstream address");
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .await
+                    .expect("serve feature flag downgrade upstream");
+            });
+            Self {
+                base_url: format!("http://{address}"),
+                task,
+                feature_config_hits: state.feature_config_hits.clone(),
+                legacy_hits: state.legacy_hits.clone(),
+                responses_hits,
+            }
+        }
+
+        fn cli_api_key_credential(&self) -> KiroCredentials {
+            KiroCredentials {
+                id: Some(1),
+                auth_method: Some("api_key".to_string()),
+                kiro_api_key: Some("ksk_feature_flag".to_string()),
+                expires_at: Some((Utc::now() + Duration::hours(1)).to_rfc3339()),
+                endpoint: Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()),
+                ..Default::default()
+            }
+        }
+
+        fn provider(&self, probing_enabled: bool) -> KiroProvider {
+            let mut config = Config::default();
+            config.kiro_upstream_base_url = Some(self.base_url.clone());
+            config.kiro_upstream_response_timeout_secs = 5;
+            config.credential_retry_max_attempts = 3;
+            config.kiro_cli_feature_config_probing_enabled = probing_enabled;
+            let manager = Arc::new(
+                MultiTokenManager::new(
+                    config,
+                    vec![self.cli_api_key_credential()],
+                    None,
+                    None,
+                    false,
+                )
+                .expect("feature flag downgrade token manager"),
+            );
+            let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+            endpoints.insert(
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+                Arc::new(CliEndpoint::new()),
+            );
+            endpoints.insert(
+                crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string(),
+                Arc::new(crate::kiro::endpoint::ResponsesEndpoint::cli()),
+            );
+            endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+            KiroProvider::with_proxy(
+                manager,
+                direct_proxy(),
+                endpoints,
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            )
+        }
+    }
+
+    impl Drop for FeatureFlagDowngradeServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    fn feature_flag_downgrade_request_body() -> String {
+        serde_json::json!({
+            "conversationState": {
+                "conversationId": "feature-flag-downgrade",
+                "currentMessage": {
+                    "userInputMessage": {"content": "test", "modelId": "claude-sonnet-4"}
+                }
+            }
+        })
+        .to_string()
+    }
+
+    /// P1：旗标命中 create_response 时，首个推理请求直接路由到 cli-responses，
+    /// 不再触碰旧 wire（抓包 §1.2 / cli2api route.go 同语义）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn feature_config_probe_routes_migrated_account_to_cli_responses() {
+        let server = FeatureFlagDowngradeServer::start(0).await;
+        let provider = server.provider(true);
+        let response = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-proactive"),
+            )
+            .await
+            .expect("probing must not break a migrated account");
+        let (_response, completion) = response.into_parts();
+        completion.release();
+
+        assert_eq!(server.feature_config_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 1);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot.entries.iter().all(|entry| !entry.cooled_down),
+            "successful downgrade flow must not cool the account down"
+        );
+    }
+
+    /// P1：探测失败时保持 legacy；旧 wire 收到 USER_REQUEST_RATE_EXCEEDED 429 后
+    /// 触发旗标复查并降级到 cli-responses（同账号重发，不换号、不冷却）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn legacy_429_downgrades_to_cli_responses_after_flag_recheck() {
+        let server = FeatureFlagDowngradeServer::start(1).await;
+        let provider = server.provider(true);
+        let response = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-downgrade"),
+            )
+            .await
+            .expect("downgrade must rescue a migrated account");
+        let (_response, completion) = response.into_parts();
+        completion.release();
+
+        assert_eq!(
+            server.feature_config_hits.load(Ordering::SeqCst),
+            2,
+            "首个探测失败一次，429 触发的复查必须再握手一次"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 1);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot.entries.iter().all(|entry| !entry.cooled_down),
+            "migration 429 must not enter account cooldown"
+        );
+    }
+
+    /// P1：复查仍然失败时按普通限流处理，不降级（读失败保持 legacy）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_flag_recheck_falls_back_to_normal_rate_limit_handling() {
+        let server = FeatureFlagDowngradeServer::start(usize::MAX).await;
+        let provider = server.provider(true);
+        let result = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-recheck-failure"),
+            )
+            .await;
+        assert!(
+            result.is_err(),
+            "recheck failure keeps the legacy 429 error"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            server.responses_hits.load(Ordering::SeqCst),
+            0,
+            "unconfirmed migration must not downgrade"
+        );
+    }
+
+    /// P1：开关关闭（默认）时完全不探测，429 维持既有普通限流处理。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probing_disabled_keeps_legacy_rate_limit_handling() {
+        let server = FeatureFlagDowngradeServer::start(0).await;
+        let provider = server.provider(false);
+        let result = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-off"),
+            )
+            .await;
+        assert!(result.is_err(), "legacy 429 without probing stays an error");
+        assert_eq!(
+            server.feature_config_hits.load(Ordering::SeqCst),
+            0,
+            "the switch off must not send GetFeatureConfiguration"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 0);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot
+                .entries
+                .iter()
+                .any(|entry| entry.cooled_down || !entry.cooldowns.is_empty()),
+            "普通限流路径保持既有冷却语义"
+        );
+    }
+
+    #[test]
+    fn endpoint_fallback_eligibility_matrix() {
+        let json = super::UpstreamContentKind::Json;
+        let eligible = KiroProvider::endpoint_route_fallback_eligible;
+        let responses = crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
+        let unsupported = r#"{"error":{"code":"unsupported_parameter","param":"tool_choice"}}"#;
+        assert!(eligible(
+            responses,
+            StatusCode::BAD_REQUEST,
+            unsupported,
+            json
+        ));
+        assert!(eligible(responses, StatusCode::NOT_FOUND, "{}", json));
+        assert!(eligible(
+            responses,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{\"message\":\"Bedrock error message: bad tool\"}",
+            json
+        ));
+        assert!(!eligible(
+            responses,
+            StatusCode::PAYMENT_REQUIRED,
+            r#"{"error":{"code":"insufficient_quota"}}"#,
+            json
+        ));
+        assert!(!eligible(
+            responses,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}",
+            json
+        ));
+        assert!(!eligible(
+            responses,
+            StatusCode::BAD_REQUEST,
+            r#"{"error":{"type":"invalid_request","code":"insufficient_quota"}}"#,
+            json
+        ));
+        assert!(!eligible("ide", StatusCode::BAD_REQUEST, unsupported, json));
+        assert!(!eligible("cli", StatusCode::TOO_MANY_REQUESTS, "{}", json));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn http_500_does_not_trigger_protocol_endpoint_fallback() {
         let server = RotationServer::start(Arc::new(|attempt: &RotationAttempt| {
@@ -2499,6 +3093,7 @@ mod tests {
         }))
         .await;
         let mut config = Config::default();
+        config.default_endpoint = "ide".to_string();
         config.kiro_upstream_base_url = Some(server.base_url.clone());
         config.kiro_upstream_response_timeout_secs = 5;
         config.kiro_endpoint_fallback_enabled = true;
@@ -2514,7 +3109,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "server-error-no-fallback",
@@ -2550,6 +3146,7 @@ mod tests {
         let server =
             RotationServer::start(rule_always(RotationReply::ModelTemporarilyUnavailable503)).await;
         let mut config = Config::default();
+        config.default_endpoint = "ide".to_string();
         config.kiro_upstream_base_url = Some(server.base_url.clone());
         config.kiro_upstream_response_timeout_secs = 5;
         config.kiro_endpoint_fallback_enabled = true;
@@ -2565,7 +3162,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "conversationState": {
                 "conversationId": "model-unavailable-503",
@@ -2637,8 +3235,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
 
         for round in 0..3 {
             let request_body = serde_json::json!({
@@ -4245,7 +4847,7 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string())
+        KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string())
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -4438,8 +5040,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let mut provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let mut provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
         if let Some(policy) = policy {
             provider.profile_arn_discovery_policy = policy;
         }
@@ -4475,10 +5081,430 @@ mod tests {
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         Arc::new(KiroProvider::with_proxy(
             manager,
-            None,
+            direct_proxy(),
             endpoints,
             "ide".to_string(),
         ))
+    }
+
+    #[derive(Clone)]
+    struct ModelAccessReviewStormState {
+        hits: Arc<AtomicUsize>,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+        fail: Arc<std::sync::atomic::AtomicBool>,
+        release: Arc<tokio::sync::Semaphore>,
+    }
+
+    impl Default for ModelAccessReviewStormState {
+        fn default() -> Self {
+            Self {
+                hits: Arc::new(AtomicUsize::new(0)),
+                active: Arc::new(AtomicUsize::new(0)),
+                max_active: Arc::new(AtomicUsize::new(0)),
+                fail: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                release: Arc::new(tokio::sync::Semaphore::new(0)),
+            }
+        }
+    }
+
+    async fn model_access_review_storm_response(
+        State(state): State<ModelAccessReviewStormState>,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> axum::response::Response {
+        state.hits.fetch_add(1, Ordering::SeqCst);
+        let active = state.active.fetch_add(1, Ordering::SeqCst) + 1;
+        state.max_active.fetch_max(active, Ordering::SeqCst);
+        state.release.acquire().await.unwrap().forget();
+        state.active.fetch_sub(1, Ordering::SeqCst);
+        if state.fail.load(Ordering::SeqCst) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"message":"controlled catalog query failure"})),
+            )
+                .into_response();
+        }
+        let last_page = query.get("nextToken").map(String::as_str) == Some("last-page");
+        Json(serde_json::json!({
+            "models":[{"modelId":if last_page {"qwen3-coder"} else {"claude-sonnet-5.5"}}],
+            "nextToken":(!last_page).then_some("last-page"),
+        }))
+        .into_response()
+    }
+
+    struct ModelAccessReviewStormServer {
+        base_url: String,
+        state: ModelAccessReviewStormState,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl ModelAccessReviewStormServer {
+        async fn start() -> Self {
+            let state = ModelAccessReviewStormState::default();
+            let app = Router::new()
+                .route(
+                    "/ListAvailableModels",
+                    get(model_access_review_storm_response),
+                )
+                .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+            Self {
+                base_url,
+                state,
+                task,
+            }
+        }
+    }
+
+    impl Drop for ModelAccessReviewStormServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn await_model_access_review_storm_idle(providers: &[Arc<KiroProvider>]) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while providers
+                .iter()
+                .any(|provider| provider.model_access_review_slots.available_permits() != 2)
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("all admitted catalog review tasks must complete");
+    }
+
+    async fn burst_model_access_reviews(providers: &[Arc<KiroProvider>], id: u64) {
+        const TASKS: usize = 128;
+        let barrier = Arc::new(tokio::sync::Barrier::new(TASKS + 1));
+        let tasks = (0..TASKS)
+            .map(|index| {
+                let provider = providers[index % providers.len()].clone();
+                let barrier = barrier.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    provider.token_manager.request_model_access_review(id);
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait().await;
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn payment_required_reviews_catalog_before_disabling_and_persists_both_tags() {
+        use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
+
+        let Some(pg_url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let Some(redis_url) = crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL") else {
+            return;
+        };
+        for (models, forced, disable) in [
+            (vec!["qwen3-coder"], false, true),
+            (vec!["claude-sonnet-4.6"], false, false),
+            (vec!["qwen3-coder"], true, false),
+            (vec![], true, true),
+        ] {
+            let app = Router::new()
+                .route("/generateAssistantResponse", post(|| async {
+                    (StatusCode::PAYMENT_REQUIRED, Json(serde_json::json!({"code":"payment_required"})))
+                }))
+                .route("/ListAvailableModels", get(move || async move {
+                    Json(serde_json::json!({"models":models.iter().map(|id| serde_json::json!({"modelId":id})).collect::<Vec<_>>()}))
+                }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut config = Config::default();
+            config.kiro_upstream_base_url =
+                Some(format!("http://{}", listener.local_addr().unwrap()));
+            config.kiro_upstream_region_rotation_enabled = false;
+            config.kiro_endpoint_fallback_enabled = false;
+            config.credential_retry_max_attempts = 1;
+            config.forced_model_mapping.enabled = forced;
+            config.postgres.url = Some(pg_url.clone());
+            config.redis.url = Some(redis_url.clone());
+            config.redis.key_prefix = format!("kiro_rs:test:payment:{}", uuid::Uuid::new_v4());
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+            let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+            let mut fixture = fake_bad_request_credentials(1).remove(0);
+            fixture.id = None;
+            fixture.refresh_token = Some("payment-fixture".into());
+            fixture.profile_arn =
+                Some("arn:aws:codewhisperer:us-east-1:123456789012:profile/PAYMENT".into());
+            fixture.tags = vec!["operator".into()];
+            let credential = store.insert_credential(&fixture).await.unwrap();
+            let id = credential.id.unwrap();
+            let manager = Arc::new(
+                MultiTokenManager::new_with_stores(
+                    config,
+                    vec![credential],
+                    None,
+                    None,
+                    false,
+                    Some(store.clone()),
+                    Some(redis),
+                )
+                .unwrap(),
+            );
+            let endpoints =
+                HashMap::from([("ide".into(), Arc::new(IdeEndpoint) as Arc<dyn KiroEndpoint>)]);
+            let provider = Arc::new(KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".into(),
+            ));
+            provider.attach_runtime();
+            let body = serde_json::json!({"conversationState": {
+                "conversationId":"payment-required-review",
+                "currentMessage":{"userInputMessage":{"content":"test","modelId":"claude-sonnet-4"}}
+            }})
+            .to_string();
+            let result = provider
+                .call_api_with_context_with_request_id_and_attempt_budget(
+                    &body,
+                    Some("req-payment"),
+                    AcquireMode::WaitForCapacity,
+                    1,
+                    Some("claude-sonnet-4"),
+                    Arc::new(InferenceAttemptBudget::new(1)),
+                    false,
+                )
+                .await;
+            assert!(result.is_err());
+            await_model_access_review_storm_idle(&[provider]).await;
+            task.abort();
+            let saved = store.load_credential(id).await.unwrap().unwrap();
+            assert!(
+                saved.verified_model_catalog.is_some(),
+                "402 must start a catalog review"
+            );
+            let entry = &manager.snapshot().entries[0];
+            assert_eq!(saved.disabled, disable);
+            assert_eq!(entry.disabled, disable);
+            assert_eq!(entry.tags, saved.tags);
+            let runtime = store.load_credential_runtime_state().await.unwrap();
+            assert_eq!(
+                runtime[&id].disabled_reason.as_deref(),
+                disable.then_some("NoClaudeModels")
+            );
+            if disable {
+                assert_eq!(
+                    saved.tags,
+                    ["operator", "NoClaudeModels", "api_payment_required"]
+                );
+            } else {
+                assert_eq!(saved.tags, ["operator"]);
+            }
+            let source: String = sqlx::query_scalar("SELECT detail->>'source' FROM credential_events WHERE credential_id=$1 AND event_type='model_access_review'")
+                .bind(id as i64).fetch_one(store.pool()).await.unwrap();
+            assert_eq!(source, "api_payment_required");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn model_access_review_storm_coalesces_real_redis_claims_and_positive_catalog_cache() {
+        use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
+
+        let Some(pg_url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let Some(redis_url) = crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL") else {
+            return;
+        };
+        let server = ModelAccessReviewStormServer::start().await;
+        let mut config = Config::default();
+        config.postgres.url = Some(pg_url);
+        config.postgres.max_connections = 4;
+        config.redis.url = Some(redis_url);
+        config.redis.key_prefix = format!("kiro_rs:test:catalog-storm:{}", uuid::Uuid::new_v4());
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 3;
+        config.kiro_upstream_region_rotation_enabled = false;
+        config.kiro_endpoint_fallback_enabled = false;
+        config.refusal_protection.discovery_timeout_seconds = 5;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+        let mut credentials = Vec::new();
+        for index in 0..4 {
+            credentials.push(
+                store
+                    .insert_credential(&KiroCredentials {
+                        access_token: Some(format!("catalog-storm-test-token-{index}")),
+                        refresh_token: Some(format!("catalog-storm-test-refresh-{index}")),
+                        expires_at: Some((Utc::now() + Duration::hours(1)).to_rfc3339()),
+                        auth_method: Some("social".into()),
+                        profile_arn: Some(
+                            "arn:aws:codewhisperer:us-east-1:123456789012:profile/MODELTEST".into(),
+                        ),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap(),
+            );
+        }
+        let id = credentials[0].id.unwrap();
+        let failure_id = credentials[1].id.unwrap();
+        let concurrent_ids = [credentials[2].id.unwrap(), credentials[3].id.unwrap()];
+        let providers = (0..2)
+            .map(|_| {
+                let manager = Arc::new(
+                    MultiTokenManager::new_with_stores(
+                        config.clone(),
+                        credentials.clone(),
+                        None,
+                        None,
+                        false,
+                        Some(store.clone()),
+                        Some(redis.clone()),
+                    )
+                    .unwrap(),
+                );
+                let endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::from([(
+                    "ide".to_string(),
+                    Arc::new(IdeEndpoint) as Arc<dyn KiroEndpoint>,
+                )]);
+                let provider = Arc::new(KiroProvider::with_proxy(
+                    manager,
+                    direct_proxy(),
+                    endpoints,
+                    "ide".into(),
+                ));
+                provider.attach_runtime();
+                provider
+            })
+            .collect::<Vec<_>>();
+
+        // Both providers have independent local maps and share only real Redis
+        // admission. A 128-way burst must create one complete two-page query.
+        burst_model_access_reviews(&providers, id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.hits.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 1);
+        server.state.release.add_permits(2);
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(server.state.max_active.load(Ordering::SeqCst), 1);
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert!(!persisted.disabled);
+        assert_eq!(persisted.verified_model_catalog.as_ref().unwrap().len(), 2);
+        let owner = providers
+            .iter()
+            .find(|provider| {
+                provider
+                    .token_manager
+                    .export_credentials()
+                    .iter()
+                    .any(|credential| {
+                        credential.id == Some(id) && credential.verified_model_catalog.is_some()
+                    })
+            })
+            .unwrap()
+            .clone();
+
+        // Remove interval claims to prove the fresh positive catalog itself
+        // suppresses another query, independently of the five-minute lock.
+        owner.model_access_reviews.lock().clear();
+        redis
+            .del(format!("model_access_review:{id}"))
+            .await
+            .unwrap();
+        redis.del("model_access_review:rate").await.unwrap();
+        burst_model_access_reviews(std::slice::from_ref(&owner), id).await;
+        await_model_access_review_storm_idle(std::slice::from_ref(&owner)).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+
+        // A distributed global-rate claim also blocks a different account.
+        assert!(
+            redis
+                .set_nx_ex("model_access_review:rate", "held-test-rate", 30)
+                .await
+                .unwrap()
+        );
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+        redis.del("model_access_review:rate").await.unwrap();
+        redis
+            .del(format!("model_access_review:{failure_id}"))
+            .await
+            .unwrap();
+        for provider in &providers {
+            provider.model_access_reviews.lock().remove(&failure_id);
+        }
+
+        // A real HTTP query failure is neither Claude absence nor permission
+        // to disable. Its claim still coalesces a later concurrent burst.
+        server.state.fail.store(true, Ordering::SeqCst);
+        server.state.release.add_permits(1);
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 3);
+        let persisted = store.load_credential(failure_id).await.unwrap().unwrap();
+        assert!(!persisted.disabled);
+        assert!(persisted.verified_model_catalog.is_none());
+        assert!(providers.iter().all(|provider| {
+            provider
+                .token_manager
+                .export_credentials()
+                .iter()
+                .find(|credential| credential.id == Some(failure_id))
+                .is_some_and(|credential| !credential.disabled)
+        }));
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 3);
+
+        // Let the global 2-second request rate window elapse while account A's
+        // catalog request remains blocked on the fake server. A second account
+        // can then enter the other distributed slot, but the active query fanout
+        // must remain bounded by the two Redis-backed permits.
+        server.state.fail.store(false, Ordering::SeqCst);
+        // The previous failure query claimed the same global rate key. Wait for
+        // that claim to expire before admitting A; A then remains blocked long
+        // enough for the next window to expire before B is admitted below.
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+        burst_model_access_reviews(&providers, concurrent_ids[0]).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.hits.load(Ordering::SeqCst) < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+        burst_model_access_reviews(&providers, concurrent_ids[1]).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.active.load(Ordering::SeqCst) < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(server.state.max_active.load(Ordering::SeqCst), 2);
+        server.state.release.add_permits(4);
+        await_model_access_review_storm_idle(&providers).await;
+        // Two successful catalog reviews contribute two pages each; the
+        // earlier controlled failure contributes one HTTP hit.
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 7);
+        assert!(server.state.max_active.load(Ordering::SeqCst) <= 2);
+        drop(providers);
+        drop(owner);
+        store.drop_test_schema().await.unwrap();
     }
 
     fn fake_body_capture_provider(
@@ -4519,7 +5545,12 @@ mod tests {
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         endpoints.insert("cli".to_string(), Arc::new(CliEndpoint::new()));
-        KiroProvider::with_proxy(manager, None, endpoints, endpoint_name.to_string())
+        KiroProvider::with_proxy(
+            manager,
+            direct_proxy(),
+            endpoints,
+            endpoint_name.to_string(),
+        )
     }
 
     async fn call_body_capture_provider(provider: &KiroProvider, body: &str, is_stream: bool) {
@@ -5850,7 +6881,7 @@ mod tests {
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         let provider = Arc::new(KiroProvider::with_proxy(
             manager,
-            None,
+            direct_proxy(),
             endpoints,
             "ide".to_string(),
         ));
@@ -5973,15 +7004,29 @@ mod tests {
                 .unwrap_or_else(|| panic!("round {round}: default intersection"));
             assert_eq!(capability.default_effort, None);
 
-            for unsafe_catalogs in [
-                vec![
-                    vec![model(Some(schema(
-                        "output_config",
-                        &["high"],
-                        Some("high"),
-                    )))],
-                    vec![model(Some(schema("reasoning", &["high"], Some("high"))))],
-                ],
+            let unsafe_catalogs = vec![
+                vec![model(Some(schema(
+                    "output_config",
+                    &["high"],
+                    Some("high"),
+                )))],
+                vec![model(Some(schema("reasoning", &["high"], Some("high"))))],
+            ];
+            let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
+            let target = merged
+                .iter()
+                .find(|model| model.model_id == "claude-cohort-test")
+                .unwrap_or_else(|| panic!("round {round}: target model"));
+            assert_eq!(
+                target.additional_model_request_fields_schema,
+                Some(serde_json::Value::Null),
+                "round {round}: heterogeneous path must fail closed"
+            );
+
+            // A credential whose catalog does not list the model must not veto the models the
+            // other credentials do advertise: the contract is intersected over the catalogs that
+            // carry it.
+            let missing_in_one = super::merge_model_discovery_catalogs(
                 vec![
                     vec![model(Some(schema(
                         "output_config",
@@ -5993,18 +7038,21 @@ mod tests {
                         ..Default::default()
                     }],
                 ],
-            ] {
-                let merged = super::merge_model_discovery_catalogs(unsafe_catalogs, true);
-                let target = merged
-                    .iter()
-                    .find(|model| model.model_id == "claude-cohort-test")
-                    .unwrap_or_else(|| panic!("round {round}: target model"));
-                assert_eq!(
-                    target.additional_model_request_fields_schema,
-                    Some(serde_json::Value::Null),
-                    "round {round}: heterogeneous path/missing model must fail closed"
-                );
-            }
+                true,
+            );
+            let target = missing_in_one
+                .iter()
+                .find(|model| model.model_id == "claude-cohort-test")
+                .unwrap_or_else(|| panic!("round {round}: single-catalog target"));
+            let capability =
+                crate::anthropic::model_capabilities::KiroReasoningFieldCapability::from_schema(
+                    target
+                        .additional_model_request_fields_schema
+                        .as_ref()
+                        .expect("round {round}: partial cohort keeps the capability"),
+                )
+                .unwrap_or_else(|| panic!("round {round}: partial cohort capability"));
+            assert_eq!(capability.efforts, ["high"].map(str::to_string));
 
             let absent = super::merge_model_discovery_catalogs(
                 vec![
@@ -6098,7 +7146,8 @@ mod tests {
             for mutate in 0..4 {
                 let mut credentials = fake_bad_request_credentials(2);
                 match mutate {
-                    0 => credentials[1].endpoint = Some("cli".to_string()),
+                    // 协议改造后全局默认端点是 cli；用 runtime 保证与默认端点族不同。
+                    0 => credentials[1].endpoint = Some("runtime".to_string()),
                     1 => credentials[1].api_region = Some("eu-west-1".to_string()),
                     2 => credentials[1].subscription_title = Some("KIRO FREE".to_string()),
                     _ => credentials[1].supported_models = vec!["claude-haiku-4.5".to_string()],
@@ -6203,6 +7252,7 @@ mod tests {
     async fn model_discovery_uses_same_account_endpoint_fallback_and_shared_run_budget() {
         let server = FakeBadRequestServer::start().await;
         let mut config = Config::default();
+        config.default_endpoint = "ide".to_string();
         config.kiro_upstream_base_url = Some(server.base_url.clone());
         config.kiro_upstream_response_timeout_secs = 2;
         config.kiro_endpoint_fallback_enabled = true;
@@ -6228,7 +7278,8 @@ mod tests {
             "codewhisperer".to_string(),
             Arc::new(crate::kiro::endpoint::CodewhispererEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let models = provider
             .list_available_models_for_credential(1)
@@ -6273,7 +7324,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let models = provider
             .list_available_models_for_credential(1)
@@ -6310,7 +7362,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let error = provider
             .list_available_models_for_credential(2)
             .await
@@ -6364,7 +7417,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let request_body = serde_json::json!({
             "testScenario": scenario,
             "conversationState": {
@@ -6408,6 +7462,96 @@ mod tests {
         (hits, KiroProvider::attempts_from_error(&error))
     }
 
+    async fn call_free_model_filter_provider(
+        server: &FakeBadRequestServer,
+        scenario: &str,
+        account_models_by_credential: &[&[&str]],
+    ) -> (
+        usize,
+        usize,
+        Vec<crate::kiro::call_trace::KiroCredentialAttempt>,
+    ) {
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 2;
+        config.credential_retry_max_attempts = 20;
+        config.subscription_model_lists.insert(
+            "free".to_string(),
+            crate::model::config::SubscriptionModelList {
+                models: vec!["claude-sonnet-4".to_string()],
+                source: "manual".to_string(),
+                updated_at: None,
+                source_credential_id: None,
+                metadata: Default::default(),
+            },
+        );
+        let mut credentials = fake_bad_request_credentials(4);
+        for (index, credential) in credentials.iter_mut().enumerate() {
+            credential.subscription_title = Some("KIRO FREE".to_string());
+            credential.supported_models = account_models_by_credential
+                .get(index)
+                .copied()
+                .unwrap_or_default()
+                .iter()
+                .map(|model| (*model).to_string())
+                .collect();
+            credential.profile_arn = Some(
+                "arn:aws:codewhisperer:us-east-1:123456789012:profile/FREE_MODEL_FILTER"
+                    .to_string(),
+            );
+        }
+        let manager = Arc::new(
+            MultiTokenManager::new(config, credentials, None, None, false)
+                .expect("Free model-filter token manager"),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+        let request_body = serde_json::json!({
+            "testScenario": scenario,
+            "conversationState": {
+                "conversationId": format!("free-model-filter-{scenario}"),
+                "currentMessage": {
+                    "userInputMessage": {
+                        "content": "test",
+                        "modelId": "claude-sonnet-4"
+                    }
+                }
+            }
+        })
+        .to_string();
+        let budget = Arc::new(InferenceAttemptBudget::new(4));
+        let hits_before = server.state.scenario_hits(scenario);
+        let total_hits_before = server.state.total_hits.load(Ordering::Relaxed);
+        let error = match provider
+            .call_api_with_context_with_request_id_and_attempt_budget(
+                &request_body,
+                Some("req-free-model-filter"),
+                AcquireMode::WaitForCapacity,
+                1,
+                Some("claude-sonnet-4"),
+                budget.clone(),
+                false,
+            )
+            .await
+        {
+            Ok(_) => panic!("fake upstream must return a controlled error"),
+            Err(error) => error,
+        };
+        let hits = server.state.scenario_hits(scenario) - hits_before;
+        assert_eq!(
+            server.state.total_hits.load(Ordering::Relaxed) - total_hits_before,
+            hits,
+            "Free model-filter request must not cause auxiliary upstream calls"
+        );
+        (
+            hits,
+            budget.snapshot().consumed as usize,
+            KiroProvider::attempts_from_error(&error),
+        )
+    }
+
     fn fake_thinking_signature_provider(
         base_url: &str,
         pool_size: usize,
@@ -6434,7 +7578,12 @@ mod tests {
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
         (
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string()),
+            KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".to_string(),
+            ),
             manager,
         )
     }
@@ -6999,6 +8148,36 @@ mod tests {
     }
 
     #[test]
+    fn model_access_catalog_review_only_runs_for_claude_model_rejections() {
+        assert!(is_claude_model_request(Some("claude-opus-5-5")));
+        assert!(is_claude_model_request(Some(" CLAUDE-SONNET-5-5 ")));
+        assert!(!is_claude_model_request(Some("gpt-5.6")));
+        assert!(!is_claude_model_request(Some("auto")));
+        assert!(!is_claude_model_request(None));
+    }
+
+    #[test]
+    fn catalog_absence_review_retains_an_explicit_claude_default_but_not_auto() {
+        let model = |id: &str| KiroAvailableModel {
+            model_id: id.into(),
+            ..Default::default()
+        };
+        let mut models = vec![model("grok-4.7")];
+        preserve_explicit_default_claude_model(&mut models, Some(model("auto")));
+        assert_eq!(models.len(), 1);
+        preserve_explicit_default_claude_model(&mut models, Some(model("claude-sonnet-5.5")));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].model_id, "claude-sonnet-5.5");
+        preserve_explicit_default_claude_model(&mut models, Some(model("claude-sonnet-5.5")));
+        assert_eq!(models.len(), 2);
+        preserve_explicit_default_claude_model(
+            &mut models,
+            Some(model("future-claude-generation")),
+        );
+        assert_eq!(models.len(), 3);
+    }
+
+    #[test]
     fn thinking_signature_invalid_classifier_is_exact_and_structural_for_five_rounds() {
         let positives = [
             r#"{"reason":"THINKING_SIGNATURE_INVALID"}"#,
@@ -7044,6 +8223,124 @@ mod tests {
                     "round {round}: non-exact/non-structural marker must not match: {body}"
                 );
             }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn global_pool_screening_signature_revocation_reselects_with_identity_and_prior_send() {
+        for is_stream in [false, true] {
+            let server = FakeBadRequestServer::start().await;
+            let (provider, manager) = fake_thinking_signature_provider(&server.base_url, 2);
+            let body = thinking_signature_request_body("thinking_signature_root_success", 901);
+            let retry = strip_reasoning_content_for_provider_test(&body);
+            let mutate = manager.clone();
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            let (id, attempts) = call_thinking_signature_retry(
+                &provider,
+                &body,
+                is_stream,
+                budget.clone(),
+                false,
+                Some(2),
+                move || {
+                    mutate.set_disabled(1, true).unwrap();
+                    Ok(retry)
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(id, 2);
+            assert_eq!(budget.snapshot().consumed, 2);
+            assert_eq!(
+                server
+                    .state
+                    .scenario_hits("thinking_signature_root_success"),
+                2
+            );
+            assert_eq!(attempts.len(), 3, "{attempts:?}");
+            assert_eq!(attempts[0].status, Some(400));
+            assert_eq!(attempts[0].credential_id, 1);
+            assert_eq!(attempts[1].action, "skip");
+            assert_eq!(
+                attempts[1].error_type.as_deref(),
+                Some("selected_dispatch_revoked")
+            );
+            assert_eq!(attempts[2].credential_id, 2);
+            let captures = server
+                .state
+                .signature_requests("thinking_signature_root_success");
+            assert_ne!(
+                captures[0].body["conversationState"]["conversationId"],
+                captures[1].body["conversationState"]["conversationId"]
+            );
+            assert!(
+                captures[1]
+                    .body
+                    .pointer(
+                        "/conversationState/history/0/assistantResponseMessage/reasoningContent"
+                    )
+                    .is_none()
+            );
+            assert!(
+                manager
+                    .snapshot()
+                    .entries
+                    .iter()
+                    .all(|e| e.in_flight_requests == 0 && e.failure_count == 0)
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn global_pool_screening_mcp_revocation_reselects_without_send_or_health_penalty() {
+        for count in [1, 2] {
+            let server = FakeBadRequestServer::start().await;
+            let (provider, manager) = fake_thinking_signature_provider(&server.base_url, count);
+            let barrier = manager.install_test_selected_dispatch_barrier();
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            let shared = budget.clone();
+            let send = tokio::spawn(async move {
+                provider.call_mcp(&serde_json::json!({"testScenario":"mcp_success_header","jsonrpc":"2.0","id":"x"}).to_string(), shared).await
+            });
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                barrier.entered.notified(),
+            )
+            .await
+            .unwrap();
+            manager.set_disabled(1, true).unwrap();
+            barrier.resume.notify_one();
+            let result = send.await.unwrap();
+            if count == 2 {
+                let response = result.unwrap();
+                let (_, completion) = response.into_parts();
+                completion.report_success();
+                let attribution = completion.attribution();
+                assert_eq!(attribution.credential_id, Some(2));
+                assert_eq!(attribution.attempts.len(), 2);
+                assert_eq!(attribution.attempts[0].action, "skip");
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    crate::kiro::token_manager::local_scheduler_error_kind(&error).is_some(),
+                    "{error:?}"
+                );
+                let attribution = KiroProvider::mcp_attribution_from_error(&error);
+                assert_eq!(attribution.attempts.len(), 1);
+                assert_eq!(attribution.attempts[0].action, "skip");
+            }
+            assert_eq!(
+                server.state.mcp_hits.load(Ordering::Relaxed),
+                usize::from(count == 2)
+            );
+            assert_eq!(budget.snapshot().consumed, u32::from(count == 2));
+            assert!(
+                manager
+                    .snapshot()
+                    .entries
+                    .iter()
+                    .all(|e| e.in_flight_requests == 0 && e.failure_count == 0)
+            );
         }
     }
 
@@ -7840,6 +9137,128 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn free_account_model_filters_gate_upstream_sends_and_retries() {
+        let server = FakeBadRequestServer::start().await;
+
+        let (hits, consumed, attempts) = call_free_model_filter_provider(
+            &server,
+            "provider_status_500",
+            &[
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+                &["claude-opus-4"],
+            ],
+        )
+        .await;
+        assert_eq!(hits, 0, "no Free account allows the requested model");
+        assert_eq!(consumed, 0, "an unavailable model spends no send budget");
+        assert!(attempts.is_empty(), "no upstream attempt is recorded");
+
+        let (hits, consumed, attempts) = call_free_model_filter_provider(
+            &server,
+            "model_unavailable",
+            &[
+                &["claude-opus-4"],
+                &["claude-sonnet-4"],
+                &["claude-opus-4"],
+                &["claude-sonnet-4"],
+            ],
+        )
+        .await;
+        assert_eq!(hits, 2, "only compatible accounts receive bounded retries");
+        assert_eq!(consumed, 2, "each retry consumes one physical send");
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(
+            attempts
+                .iter()
+                .map(|attempt| attempt.credential_id)
+                .collect::<HashSet<_>>()
+                .len(),
+            2,
+            "compatible retry dispatch rotates only through matching Free accounts"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_automatic_free_model_list_fetch_is_cooldown_limited_and_recovers() {
+        let server = FakeBadRequestServer::start().await;
+        let mut credentials = fake_bad_request_credentials(1);
+        credentials[0].subscription_title = Some("KIRO FREE".to_string());
+        credentials[0].profile_arn = Some(
+            "arn:aws:codewhisperer:us-east-1:123456789012:profile/FREE_FETCH_RETRY".to_string(),
+        );
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 2;
+        let manager = Arc::new(
+            MultiTokenManager::new(config, credentials, None, None, false)
+                .expect("Free model-list retry token manager"),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider = Arc::new(KiroProvider::with_proxy(
+            manager,
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        ));
+        provider.attach_runtime();
+
+        let scenario = "model_discovery_failure";
+        let initial_hits = server.state.scenario_hits(scenario);
+        provider.ensure_tier_model_list_for(1, "free");
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while server.state.scenario_hits(scenario) < initial_hits + 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            loop {
+                let in_flight = provider
+                    .tier_list_fetches
+                    .lock()
+                    .get("free")
+                    .is_some_and(|state| state.in_flight);
+                if !in_flight {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("first Free catalog fetch must complete");
+        assert_eq!(
+            server.state.scenario_hits(scenario) - initial_hits,
+            1,
+            "concurrent calls coalesce into one discovery"
+        );
+
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            server.state.scenario_hits(scenario) - initial_hits,
+            1,
+            "a failed discovery cannot be retriggered on every request"
+        );
+
+        provider
+            .tier_list_fetches
+            .lock()
+            .get_mut("free")
+            .expect("failed fetch state remains available")
+            .retry_after = Some(Instant::now() - std::time::Duration::from_millis(1));
+        provider.ensure_tier_model_list_for(1, "free");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while server.state.scenario_hits(scenario) < initial_hits + 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("Free catalog discovery becomes retryable after cooldown");
+        assert_eq!(server.state.scenario_hits(scenario) - initial_hits, 2);
+    }
+
+    #[tokio::test]
     async fn bad_request_retry_matrix_bounds_real_provider_http_hits() {
         let server = FakeBadRequestServer::start().await;
         let cases = [
@@ -8211,8 +9630,12 @@ mod tests {
 
             let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
             endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-            let provider =
-                KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+            let provider = KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".to_string(),
+            );
             let request_body = serde_json::json!({
                 "testScenario": "invalid_model",
                 "conversationState": {
@@ -8760,8 +10183,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let failed_body = serde_json::json!({
                     "testScenario": "provider_status_500",
                     "secretMarker": format!("RECOVERY_PRIVATE_MARKER_{is_stream}_{round}"),
@@ -8903,8 +10330,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let marker = format!("EVENTSTREAM_JSON_PRIVATE_MARKER_{is_stream}_{round}");
                 let request_body = serde_json::json!({
                     "testScenario": "provider_eventstream_json_exception",
@@ -9007,8 +10438,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let request_body = serde_json::json!({
                     "testScenario": "provider_json_headers",
                     "conversationState": {
@@ -9809,6 +11244,47 @@ mod tests {
                     assert_eq!(count, rounds as usize, "账号 {account} 每轮应恰好尝试一次");
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn berserk_rounds_preserve_request_exclusions() {
+        for stream in [false, true] {
+            let (server, manager, provider) =
+                dispatch_deadline_fixture(4, rule_always(RotationReply::TooManyRequests)).await;
+            manager
+                .update_runtime_config(|config| {
+                    config.local_berserk_mode_enabled = true;
+                    config.local_berserk_max_rounds = 2;
+                    config.local_berserk_round_delay_ms = 0;
+                })
+                .expect("enable two retry rounds");
+            manager
+                .set_credential_route_policy(
+                    1,
+                    crate::model::config::ExternalPoolRouteMode::AllowList,
+                    vec!["/ha".into()],
+                )
+                .expect("restrict account 1 to another route");
+            let budget = Arc::new(InferenceAttemptBudget::new(8));
+            budget.set_dispatch_route("/cc/v1/messages");
+            budget.exclude_empty_turn_credential(2);
+            budget
+                .forced_dispatch
+                .get_or_init(Default::default)
+                .select("claude-sonnet-4".into(), HashSet::from([1, 2, 3]));
+
+            dispatch_deadline_test_call(&provider, budget.clone(), stream)
+                .await
+                .expect_err("all eligible accounts returned 429");
+            let accounts: Vec<_> = server
+                .state
+                .attempts()
+                .iter()
+                .map(|attempt| attempt.account)
+                .collect();
+            assert_eq!(accounts, [3, 3], "stream={stream}");
+            assert_eq!(budget.snapshot().consumed, 2);
         }
     }
 
@@ -10693,7 +12169,8 @@ mod tests {
             Arc::new(MultiTokenManager::new(config, vec![disabled], None, None, false).unwrap());
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         let err = tokio::time::timeout(
             std::time::Duration::from_millis(200),
@@ -10729,6 +12206,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cooldown_v6_mcp_first_dispatch_uses_remaining_request_budget() {
+        let server = FakeBadRequestServer::start().await;
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.credential_dispatch_max_wait_secs = 3;
+        config.credential_retry_max_attempts = 1;
+        let manager = Arc::new(
+            MultiTokenManager::new(config, fake_bad_request_credentials(1), None, None, false)
+                .unwrap(),
+        );
+        manager
+            .report_transient_failure_kind(
+                1,
+                None,
+                crate::kiro::token_manager::TransientFailureKind::RateLimit,
+                Some(std::time::Duration::from_millis(350)),
+                "isolated_mcp_cooldown_budget",
+            )
+            .unwrap();
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
+        let budget = Arc::new(InferenceAttemptBudget::new(4));
+        budget.set_dispatch_deadline_after(std::time::Duration::from_millis(80));
+        let error = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            provider.call_mcp(
+                r#"{"testScenario":"mcp_success_header","jsonrpc":"2.0","id":"budget"}"#,
+                budget.clone(),
+            ),
+        )
+        .await
+        .expect("MCP cooldown must not outlive the original remaining dispatch budget")
+        .expect_err("cooldown exceeds remaining request budget");
+        assert_eq!(
+            KiroProvider::mcp_failure_kind_from_error(&error),
+            Some(McpCallFailureKind::Scheduler)
+        );
+        assert_eq!(budget.snapshot().consumed, 0);
+        assert_eq!(budget.auxiliary_snapshot().consumed, 0);
+        assert_eq!(server.state.mcp_hits.load(Ordering::Relaxed), 0);
+        assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+        assert_eq!(manager.snapshot().queued_requests, 0);
+    }
+
+    #[tokio::test]
     async fn mcp_success_header_keeps_real_lease_until_body_validation_for_five_rounds() {
         let server = FakeBadRequestServer::start().await;
         let mut config = Config::default();
@@ -10741,8 +12269,12 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            direct_proxy(),
+            endpoints,
+            "ide".to_string(),
+        );
 
         for round in 1..=5 {
             let response = provider
@@ -10810,8 +12342,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let budget = Arc::new(InferenceAttemptBudget::new(4));
                 let hits_before = server.state.mcp_hits.load(Ordering::Relaxed);
 
@@ -10896,8 +12432,12 @@ mod tests {
                 );
                 let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
                 endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-                let provider =
-                    KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+                let provider = KiroProvider::with_proxy(
+                    manager.clone(),
+                    direct_proxy(),
+                    endpoints,
+                    "ide".to_string(),
+                );
                 let budget = Arc::new(InferenceAttemptBudget::new(4));
                 let started = Instant::now();
                 let error = provider
@@ -10967,7 +12507,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(4));
 
         let error = provider
@@ -11050,7 +12591,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(3));
 
         let response = provider
@@ -11115,7 +12657,8 @@ mod tests {
             "runtime".to_string(),
             Arc::new(crate::kiro::endpoint::RuntimeEndpoint::new()),
         );
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
 
         let response = provider
@@ -11166,7 +12709,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
 
         let response = provider
@@ -11195,7 +12739,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let budget = Arc::new(InferenceAttemptBudget::new(2));
         let error = provider
             .call_mcp(
@@ -11225,7 +12770,8 @@ mod tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
 
         for round in 1..=5 {
             let request_body = serde_json::json!({
@@ -11316,7 +12862,8 @@ mod tests {
             Arc::new(MultiTokenManager::new(config, vec![disabled], None, None, false).unwrap());
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let provider = KiroProvider::with_proxy(manager, None, endpoints, "ide".to_string());
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
         let body = r#"{
             "conversationState": {
                 "currentMessage": {
@@ -11351,6 +12898,42 @@ mod tests {
 
         let serialized = serde_json::to_string(&summary).unwrap();
         assert!(!serialized.contains("secret-token-should-not-leak"));
+    }
+}
+
+fn model_access_review_error_class(error: &anyhow::Error) -> &'static str {
+    if error.downcast_ref::<sqlx::Error>().is_some() {
+        "database"
+    } else if error.downcast_ref::<reqwest::Error>().is_some() {
+        "http"
+    } else {
+        "other"
+    }
+}
+
+fn is_claude_model_request(model: Option<&str>) -> bool {
+    model
+        .map(str::trim)
+        .is_some_and(|model| model.to_ascii_lowercase().starts_with("claude-"))
+}
+
+fn preserve_explicit_default_claude_model(
+    models: &mut Vec<KiroAvailableModel>,
+    default_model: Option<KiroAvailableModel>,
+) {
+    if let Some(default_model) = default_model
+        && default_model
+            .model_id
+            .to_ascii_lowercase()
+            .contains("claude")
+        && !models
+            .iter()
+            .any(|model| model.model_id == default_model.model_id)
+    {
+        // The default model can be listed separately from the selectable
+        // catalog. An explicit Claude default is evidence against absence;
+        // `auto` by itself is not evidence that Claude remains available.
+        models.push(default_model);
     }
 }
 
@@ -11408,8 +12991,10 @@ impl KiroProvider {
             profile_arn_discovery_clock: AtomicU64::new(0),
             profile_arn_discovery_policy: ProfileArnDiscoveryPolicy::default(),
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
+            feature_config_entries: Mutex::new(HashMap::new()),
+            feature_config_clock: AtomicU64::new(0),
             self_handle: std::sync::OnceLock::new(),
-            tier_list_fetches: Mutex::new(HashSet::new()),
+            tier_list_fetches: Mutex::new(HashMap::new()),
             model_access_reviews: Mutex::new(HashMap::new()),
             model_access_review_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             rejected_reasoning_signatures: Default::default(),
@@ -11423,9 +13008,9 @@ impl KiroProvider {
         self.watch_subscription_changes();
         let weak = Arc::downgrade(self);
         self.token_manager
-            .set_model_access_observer(Box::new(move |id| {
+            .set_model_access_observer(Box::new(move |review| {
                 if let Some(provider) = weak.upgrade() {
-                    provider.spawn_model_access_review(id);
+                    provider.spawn_model_access_review(review);
                 }
             }));
     }
@@ -11605,8 +13190,9 @@ impl KiroProvider {
             .local_pool_route_state_fresh_for_route(model, route)
     }
 
-    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
-        self.token_manager.dispatch_queue_full_retry_after(model)
+    pub fn dispatch_queue_full_retry_after(&self, model: &str, route: &str) -> Option<u64> {
+        self.token_manager
+            .dispatch_queue_full_retry_after_for_route(Some(model), Some(route))
     }
 
     pub fn local_pool_route_state_cached_for_route(
@@ -11744,7 +13330,10 @@ impl KiroProvider {
     ) -> Option<anyhow::Error> {
         let budget = budget?;
         let threshold = budget.local_retry_handoff_after_failures();
-        if threshold == 0 || budget.available_attempts(0) == 0 {
+        if threshold == 0
+            || !budget.permits_pool(crate::anthropic::pool_screening::PoolSide::External)
+            || budget.available_attempts(0) == 0
+        {
             return None;
         }
         let failures = attempts
@@ -11879,6 +13468,8 @@ impl KiroProvider {
             .to_ascii_lowercase();
         if Self::is_event_stream_content_type(&media_type) {
             UpstreamContentKind::EventStream
+        } else if media_type == "text/event-stream" {
+            UpstreamContentKind::Sse
         } else if media_type == "application/json" || media_type.ends_with("+json") {
             UpstreamContentKind::Json
         } else {
@@ -12345,14 +13936,20 @@ impl KiroProvider {
 
     /// 根据凭据选择 endpoint 实现
     fn endpoint_for(&self, credentials: &KiroCredentials) -> anyhow::Result<Arc<dyn KiroEndpoint>> {
-        let name = credentials
-            .endpoint
-            .as_deref()
-            .unwrap_or(&self.default_endpoint);
-        self.endpoints
-            .get(name)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("未知端点: {}", name))
+        let config = self.token_manager.runtime_config();
+        let name = config.resolve_endpoint_for_credentials(credentials);
+        if let Some(endpoint) = self.endpoints.get(&name) {
+            return Ok(endpoint.clone());
+        }
+        if let Some(endpoint) = self.endpoints.get(&self.default_endpoint) {
+            tracing::warn!(
+                requested = %name,
+                fallback = %self.default_endpoint,
+                "凭据解析出的端点未注册，回退到默认端点"
+            );
+            return Ok(endpoint.clone());
+        }
+        Err(anyhow::anyhow!("未知端点: {}", name))
     }
 
     fn endpoint_candidates_for(
@@ -12361,20 +13958,45 @@ impl KiroProvider {
         config: &Config,
         operation: EndpointOperation,
     ) -> anyhow::Result<Vec<Arc<dyn KiroEndpoint>>> {
-        resolve_endpoint_candidates(
+        let names = resolve_endpoint_candidates(
             credentials,
             self.endpoints.values().map(Arc::as_ref),
             &EndpointRoutingPlan::from_config(config),
             operation,
-        )
-        .into_iter()
-        .map(|name| {
-            self.endpoints
-                .get(&name)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("未知端点: {name}"))
-        })
-        .collect()
+        );
+        let names = self.registered_endpoint_candidate_names(names);
+        if names.is_empty() {
+            return Err(anyhow::anyhow!(
+                "未知端点: {}",
+                credentials.endpoint.as_deref().unwrap_or("未设置")
+            ));
+        }
+        Ok(names
+            .into_iter()
+            .filter_map(|name| self.endpoints.get(&name).cloned())
+            .collect())
+    }
+
+    /// 解析出的 primary 端点未注册时回退到 provider 默认端点；未注册的备用
+    /// 候选直接丢弃，与 `endpoint_for` 的回退语义保持一致。
+    fn registered_endpoint_candidate_names(&self, mut names: Vec<String>) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        if let Some(primary) = names.first_mut()
+            && !self.endpoints.contains_key(primary)
+            && self.endpoints.contains_key(&self.default_endpoint)
+        {
+            tracing::warn!(
+                requested = %primary,
+                fallback = %self.default_endpoint,
+                "凭据解析出的端点未注册，回退到默认端点"
+            );
+            *primary = self.default_endpoint.clone();
+        }
+        names
+            .into_iter()
+            .filter(|name| self.endpoints.contains_key(name))
+            .filter(|name| seen.insert(name.clone()))
+            .collect()
     }
 
     fn gateway_response_allows_endpoint_fallback(
@@ -12387,6 +14009,173 @@ impl KiroProvider {
                 Self::classify_non_eventstream_body(body, content_kind),
                 ApiUpstreamFailureKind::Protocol | ApiUpstreamFailureKind::Server
             )
+    }
+
+    /// P1：旧 wire 429 降级重发的资格判断。
+    ///
+    /// 仅当总开关开启、当前端点是旧 wire `cli`、且下一个候选是 `cli-responses` 时成立；
+    /// 其余端点/状态维持既有回退语义。
+    fn feature_config_downgrade_eligible(
+        &self,
+        endpoint_name: &str,
+        next_endpoint_name: &str,
+        config: &Config,
+    ) -> bool {
+        config.kiro_cli_feature_config_probing_enabled
+            && endpoint_name == CLI_ENDPOINT_NAME
+            && next_endpoint_name == CLI_RESPONSES_ENDPOINT_NAME
+    }
+
+    /// 重建一个已经读过正文的响应：状态与响应头保持原样，正文用已读字节重建。
+    ///
+    /// 降级判定需要先读 429 正文；未命中的响应必须能回到既有 429 分类路径，
+    /// 因此用 `http::Response` 原样重建（`reqwest::Response::from`）。
+    fn rebuild_response_with_body(
+        status: reqwest::StatusCode,
+        headers: HeaderMap,
+        body: impl Into<reqwest::Body>,
+    ) -> reqwest::Response {
+        let mut builder = http::Response::builder().status(status);
+        {
+            let headers_mut = builder.headers_mut().expect("fresh http response builder");
+            for (name, value) in headers.iter() {
+                headers_mut.append(name, value.clone());
+            }
+        }
+        let rebuilt = builder
+            .body(body)
+            .expect("rebuild drained upstream response");
+        reqwest::Response::from(rebuilt)
+    }
+
+    /// `responses` 端点与旧端点共用同一账号配额，只有请求层面的不兼容才值得换端点重发。
+    /// 鉴权、额度、限流、风控都是账号状态，换端点只会白烧一次配额并拖慢失败路径。
+    fn endpoint_route_fallback_eligible(
+        endpoint_name: &str,
+        status: reqwest::StatusCode,
+        body: &str,
+        content_kind: UpstreamContentKind,
+    ) -> bool {
+        if Self::gateway_response_allows_endpoint_fallback(status, body, content_kind) {
+            return true;
+        }
+        if !matches!(
+            endpoint_name,
+            RESPONSES_ENDPOINT_NAME
+                | crate::kiro::endpoint::CLI_RESPONSES_ENDPOINT_NAME
+                | crate::kiro::endpoint::IDE_RESPONSES_ENDPOINT_NAME
+        ) {
+            return false;
+        }
+        matches!(
+            status.as_u16(),
+            400 | 404 | 405 | 415 | 422 | 500 | 501 | 503
+        ) && !Self::body_is_account_level_failure(body)
+    }
+
+    fn body_is_account_level_failure(body: &str) -> bool {
+        let body = body.to_ascii_lowercase();
+        [
+            "insufficient_quota",
+            "insufficient quota",
+            "unauthorized",
+            "invalid_token",
+            "throttl",
+            "too many requests",
+            "rate limit",
+            "suspended",
+            "monthly_request_count",
+        ]
+        .iter()
+        .any(|marker| body.contains(marker))
+    }
+
+    /// 新协议端点默认带旧端点做隐式降级链。
+    ///
+    /// `/v1/responses` 与 `generateAssistantResponse` 的请求形状不同，新通道偶尔会因为
+    /// 协议差异直接 4xx/5xx。客户端不该看到这类差异，所以只要首选端点是 `responses`
+    /// 且运维没有显式配置候选链，就在同一次请求内把旧端点接在后面重发。
+    fn inference_routing_plan(
+        credentials: &KiroCredentials,
+        config: &Config,
+    ) -> EndpointRoutingPlan {
+        let plan = EndpointRoutingPlan::from_config(config);
+        let primary = credentials
+            .endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|endpoint| !endpoint.is_empty())
+            .unwrap_or(plan.preferred_endpoint());
+        if plan.enabled() {
+            return plan;
+        }
+        // P1：旧 wire `cli` 在旗标探测开启时把 `cli-responses` 接为隐式降级候选，
+        // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发；认证过滤由
+        // `resolve_endpoint_candidates` 继续把关（cli-responses 支持 ApiKey）。
+        let fallback = match primary {
+            RESPONSES_ENDPOINT_NAME => vec![
+                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            ],
+            crate::kiro::endpoint::CLI_RESPONSES_ENDPOINT_NAME => vec![
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
+            ],
+            crate::kiro::endpoint::IDE_RESPONSES_ENDPOINT_NAME => vec![
+                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            ],
+            CLI_ENDPOINT_NAME if config.kiro_cli_feature_config_probing_enabled => {
+                vec![CLI_RESPONSES_ENDPOINT_NAME.to_string()]
+            }
+            _ => return plan,
+        };
+        EndpointRoutingPlan::new(primary.to_string(), true, fallback)
+    }
+
+    /// 解析推理请求的端点候选，并按缓存的特性旗标执行请求级降级。
+    ///
+    /// 旗标命中 `create_response` 时把旧 wire `cli` 主端点换到 `cli-responses`
+    /// （`cli` 退为协议级 fallback）；其余情况保持既有候选顺序。
+    fn resolve_inference_endpoint_candidates(
+        &self,
+        credentials: &KiroCredentials,
+        config: &Config,
+        feature_config_state: Option<FeatureConfigState>,
+    ) -> Vec<String> {
+        let names = resolve_endpoint_candidates(
+            credentials,
+            self.endpoints.values().map(Arc::as_ref),
+            &Self::inference_routing_plan(credentials, config),
+            EndpointOperation::Inference,
+        );
+        let Some(FeatureConfigState::CreateResponseEnabled) = feature_config_state else {
+            return names;
+        };
+        if !config.kiro_cli_feature_config_probing_enabled {
+            return names;
+        }
+        if names.first().map(String::as_str) != Some(CLI_ENDPOINT_NAME) {
+            return names;
+        }
+        let auth_kind = endpoint_auth_kind(credentials);
+        let cli_responses_eligible =
+            self.endpoints
+                .get(CLI_RESPONSES_ENDPOINT_NAME)
+                .is_some_and(|endpoint| {
+                    endpoint.supports_auth_kind(auth_kind)
+                        && endpoint.supports_operation(EndpointOperation::Inference)
+                });
+        if !cli_responses_eligible {
+            return names;
+        }
+        let mut reordered = vec![CLI_RESPONSES_ENDPOINT_NAME.to_string()];
+        reordered.extend(
+            names
+                .into_iter()
+                .filter(|name| name != CLI_RESPONSES_ENDPOINT_NAME),
+        );
+        reordered
     }
 
     fn update_profile_arn_identity_field(hasher: &mut Sha256, label: &str, value: Option<&str>) {
@@ -12402,17 +14191,15 @@ impl KiroProvider {
         }
     }
 
-    fn profile_arn_discovery_key(
-        ctx: &CallContext,
-        config: &Config,
-        machine_id: &str,
-    ) -> ProfileArnDiscoveryKey {
+    /// Per-credential probe identity shared by auxiliary caches (feature flags, profile ARN).
+    ///
+    /// Prefer a refresh credential so a routine access-token rotation does not split the
+    /// singleflight domain. Access-token-only imports still get an identity that changes when
+    /// the credential is replaced, preventing numeric ID reuse from inheriting stale state.
+    fn credential_probe_identity(ctx: &CallContext, config: &Config, machine_id: &str) -> [u8; 32] {
         let mut hasher = Sha256::new();
         hasher.update(ctx.id.to_be_bytes());
 
-        // Prefer a refresh credential so a routine access-token rotation does not split the
-        // singleflight domain. Access-token-only imports still get an identity that changes when
-        // the credential is replaced, preventing numeric ID reuse from inheriting stale backoff.
         let (secret_kind, secret) = if let Some(refresh_token) = ctx
             .credentials
             .refresh_token
@@ -12472,9 +14259,28 @@ impl KiroProvider {
         let digest = hasher.finalize();
         let mut identity = [0_u8; 32];
         identity.copy_from_slice(&digest);
+        identity
+    }
+
+    fn profile_arn_discovery_key(
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> ProfileArnDiscoveryKey {
         ProfileArnDiscoveryKey {
             credential_id: ctx.id,
-            identity,
+            identity: Self::credential_probe_identity(ctx, config, machine_id),
+        }
+    }
+
+    fn feature_config_key(
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> FeatureConfigKey {
+        FeatureConfigKey {
+            credential_id: ctx.id,
+            identity: Self::credential_probe_identity(ctx, config, machine_id),
         }
     }
 
@@ -13001,6 +14807,276 @@ impl KiroProvider {
                 );
             }
         }
+    }
+
+    /// `cli` 端点凭据是否需要特性旗标探测（P1 前提条件集合）。
+    ///
+    /// 仅当总开关开启、凭据 primary 端点是旧 wire `cli`、且 `cli-responses`
+    /// 已注册并接受该凭据认证类型时探测；否则该账号没有可降级目标。
+    fn feature_config_probe_applies(&self, credentials: &KiroCredentials, config: &Config) -> bool {
+        if !config.kiro_cli_feature_config_probing_enabled {
+            return false;
+        }
+        if config.resolve_endpoint_for_credentials(credentials) != CLI_ENDPOINT_NAME {
+            return false;
+        }
+        let auth_kind = endpoint_auth_kind(credentials);
+        self.endpoints
+            .get(CLI_RESPONSES_ENDPOINT_NAME)
+            .is_some_and(|endpoint| {
+                endpoint.supports_auth_kind(auth_kind)
+                    && endpoint.supports_operation(EndpointOperation::Inference)
+            })
+    }
+
+    /// 读取（必要时执行）该凭据的 `GetFeatureConfiguration` 旗标探测。
+    ///
+    /// 返回 `None` 表示保持 legacy：开关关闭、不适用、命中负缓存、或探测失败。
+    /// 探测在首个推理请求前进行，读失败不阻断请求（cli2api 同语义）。
+    async fn ensure_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> Option<FeatureConfigState> {
+        if !self.feature_config_probe_applies(&ctx.credentials, config) {
+            return None;
+        }
+        let key = Self::feature_config_key(ctx, config, machine_id);
+        let entry = self.feature_config_entry(key)?;
+        let now = Instant::now();
+        if let Some(state) = self.feature_config_cached_state(&entry, now) {
+            return Some(state);
+        }
+
+        // 已有并发探测在跑：等它结束再读缓存，避免同账号探测风暴。
+        let _gate = match entry.gate.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => entry.gate.lock().await,
+        };
+        if let Some(state) = self.feature_config_cached_state(&entry, Instant::now()) {
+            return Some(state);
+        }
+        self.probe_feature_config_flag(ctx, config, machine_id, &entry)
+            .await
+    }
+
+    /// 旧 wire 429 触发的旗标复查：绕过 TTL 强制重新握手一次。
+    async fn recheck_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> Option<FeatureConfigState> {
+        if !self.feature_config_probe_applies(&ctx.credentials, config) {
+            return None;
+        }
+        let key = Self::feature_config_key(ctx, config, machine_id);
+        let entry = self.feature_config_entry(key)?;
+        let _gate = entry.gate.lock().await;
+        self.probe_feature_config_flag(ctx, config, machine_id, &entry)
+            .await
+    }
+
+    /// 执行一次握手并更新缓存状态。探测失败保持 legacy（返回 None）。
+    async fn probe_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+        entry: &FeatureConfigEntry,
+    ) -> Option<FeatureConfigState> {
+        let previous_failures = {
+            let mut state = entry.state.lock();
+            let previous_failures = match &*state {
+                FeatureConfigEntryState::Idle { previous_failures }
+                | FeatureConfigEntryState::InFlight { previous_failures } => *previous_failures,
+                FeatureConfigEntryState::Negative { failures, .. } => *failures,
+                FeatureConfigEntryState::Resolved { .. } => 0,
+            };
+            *state = FeatureConfigEntryState::InFlight { previous_failures };
+            previous_failures
+        };
+
+        let outcome = self
+            .fetch_feature_configuration(ctx, config, machine_id)
+            .await;
+        match outcome {
+            Ok(state) => {
+                *entry.state.lock() = FeatureConfigEntryState::Resolved {
+                    state,
+                    expires_at: Instant::now() + FEATURE_CONFIG_CACHE_TTL,
+                };
+                tracing::info!(
+                    auxiliary_channel = "feature_config",
+                    operation = "GetFeatureConfiguration",
+                    credential_id = ctx.id,
+                    state = if state == FeatureConfigState::CreateResponseEnabled {
+                        "create_response_enabled"
+                    } else {
+                        "legacy"
+                    },
+                    "feature flag handshake resolved"
+                );
+                Some(state)
+            }
+            Err(error) => {
+                let failures = previous_failures.saturating_add(1);
+                let backoff = Self::feature_config_negative_backoff(failures);
+                *entry.state.lock() = FeatureConfigEntryState::Negative {
+                    failures,
+                    retry_at: Instant::now() + backoff,
+                };
+                tracing::warn!(
+                    auxiliary_channel = "feature_config",
+                    operation = "GetFeatureConfiguration",
+                    credential_id = ctx.id,
+                    failures,
+                    retry_after_ms = backoff.as_millis() as u64,
+                    "feature flag handshake failed; keeping legacy routing: {error}"
+                );
+                None
+            }
+        }
+    }
+
+    fn feature_config_negative_backoff(failures: u32) -> Duration {
+        let exponent = failures.saturating_sub(1).min(10);
+        FEATURE_CONFIG_NEGATIVE_BACKOFF_BASE
+            .saturating_mul(1_u32 << exponent)
+            .min(FEATURE_CONFIG_NEGATIVE_BACKOFF_MAX)
+    }
+
+    /// 命中缓存返回旗标状态；负缓存窗口内返回 None（保持 legacy）。
+    fn feature_config_cached_state(
+        &self,
+        entry: &FeatureConfigEntry,
+        now: Instant,
+    ) -> Option<FeatureConfigState> {
+        let state = entry.state.lock();
+        match &*state {
+            FeatureConfigEntryState::Resolved { state, expires_at } if *expires_at > now => {
+                Some(*state)
+            }
+            FeatureConfigEntryState::Negative { retry_at, .. } if *retry_at > now => None,
+            _ => None,
+        }
+    }
+
+    fn feature_config_entry(&self, key: FeatureConfigKey) -> Option<Arc<FeatureConfigEntry>> {
+        let last_used = self
+            .feature_config_clock
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        let mut entries = self.feature_config_entries.lock();
+        if let Some(entry) = entries.get(&key) {
+            entry.last_used.store(last_used, Ordering::Relaxed);
+            return Some(entry.clone());
+        }
+        if entries.len() >= FEATURE_CONFIG_MAX_ENTRIES
+            && let Some(evict) = entries
+                .iter()
+                .filter(|(_, entry)| Arc::strong_count(entry) == 1)
+                .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+                .map(|(key, _)| *key)
+        {
+            entries.remove(&evict);
+        }
+        if entries.len() >= FEATURE_CONFIG_MAX_ENTRIES {
+            tracing::warn!(
+                auxiliary_channel = "feature_config",
+                outcome = "state_capacity_suppressed",
+                state_entries = entries.len(),
+                max_entries = FEATURE_CONFIG_MAX_ENTRIES,
+                "feature flag coordination state is saturated; keeping legacy routing"
+            );
+            return None;
+        }
+        let entry = Arc::new(FeatureConfigEntry::new(last_used));
+        entries.insert(key, entry.clone());
+        Some(entry)
+    }
+
+    /// 发送 `KiroRuntimeService.GetFeatureConfiguration` 握手（抓包 idx 38 形态）。
+    ///
+    /// 任何失败（发送、非 200、正文不可解析）都按探测失败处理，返回 Err 保持 legacy。
+    async fn fetch_feature_configuration(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> anyhow::Result<FeatureConfigState> {
+        // CliEndpoint 无状态，直接构造即可；探测的 URL/体/头都由 ctx 决定。
+        let endpoint = CliEndpoint::new();
+        let rctx = RequestContext {
+            credentials: &ctx.credentials,
+            token: &ctx.token,
+            machine_id,
+            config,
+            region_override: None,
+        };
+        let url = endpoint.feature_config_url(&rctx);
+        let body = endpoint
+            .feature_config_body(&rctx)
+            .ok_or_else(|| anyhow::anyhow!("feature flag probe body unavailable"))?;
+        let client = self.client_for(&ctx.credentials)?;
+        let request = endpoint.decorate_feature_config(
+            client
+                .post(&url)
+                .header("content-type", endpoint.content_type())
+                .body(body.to_string()),
+            &rctx,
+        );
+        capture_upstream_request(
+            None,
+            "feature_config",
+            0,
+            ctx.id,
+            endpoint.name(),
+            rctx.effective_api_region(),
+            config,
+            &request,
+        );
+        let response =
+            send_with_response_header_timeout(request, config.kiro_upstream_response_timeout_secs)
+                .await?;
+        capture_upstream_response(
+            None,
+            "feature_config",
+            0,
+            ctx.id,
+            endpoint.name(),
+            rctx.effective_api_region(),
+            config,
+            &response,
+            Duration::ZERO,
+        );
+        let status = response.status();
+        let upstream_body = Self::read_upstream_body_strict(
+            response,
+            config.kiro_upstream_response_timeout_secs,
+            PROVIDER_AUXILIARY_BODY_MAX_BYTES,
+        )
+        .await
+        .map_err(|failure| {
+            anyhow::anyhow!(
+                "feature flag response body unreadable: {} (body_bytes={:?})",
+                failure.kind.as_error_type(),
+                failure.body_bytes
+            )
+        })?;
+        if !status.is_success() {
+            anyhow::bail!(
+                "feature flag handshake failed: status={} body_preview={:?}",
+                status,
+                upstream_body.text.chars().take(256).collect::<String>()
+            );
+        }
+        parse_feature_config_create_response(&upstream_body.text)
+            .map(FeatureConfigState::from_parsed)
+            .ok_or_else(|| {
+                anyhow::anyhow!("feature flag response missing the create_response_api key")
+            })
     }
 
     fn maybe_exclude_after_soft_failure(
@@ -13583,6 +15659,17 @@ impl KiroProvider {
         Ok(())
     }
 
+    /// Import already refreshed the credential. Refreshing it twice may rotate
+    /// the refresh token again before the first database write.
+    pub(crate) async fn list_available_models_before_insert(
+        &self,
+        credentials: KiroCredentials,
+    ) -> anyhow::Result<Vec<KiroAvailableModel>> {
+        let version = self.token_manager.runtime_config().effective_kiro_version();
+        let ctx = self.token_manager.detached_call_context(credentials)?;
+        self.list_available_models_for_context(ctx, &version).await
+    }
+
     /// 使用外部临时凭据同步可用模型列表。
     ///
     /// 该方法不把凭据写入调度池，适合 Admin 新增 / 导入 API Key 时先做能力发现，
@@ -13708,6 +15795,7 @@ impl KiroProvider {
             .header("Connection", "close");
         let request = endpoint.decorate_api(base, &rctx);
 
+        apply_account_protection_request_jitter(&config).await;
         let response =
             send_with_response_header_timeout(request, config.kiro_upstream_response_timeout_secs)
                 .await
@@ -13942,25 +16030,45 @@ impl KiroProvider {
     /// Fetches the tier list from credential `id` when `tier` is auto-listed and has no list yet.
     /// The stored list then restricts every account of that tier through the normal model check.
     fn ensure_tier_model_list_for(&self, id: u64, tier: &'static str) {
-        if !Self::AUTO_LISTED_TIERS.contains(&tier)
-            || self
-                .token_manager
-                .runtime_config()
-                .subscription_model_lists
-                .get(tier)
-                .is_some_and(|list| !list.models.is_empty())
+        if !Self::AUTO_LISTED_TIERS.contains(&tier) {
+            return;
+        }
+        if self
+            .token_manager
+            .runtime_config()
+            .subscription_model_lists
+            .get(tier)
+            .is_some_and(|list| !list.models.is_empty())
         {
+            self.tier_list_fetches.lock().remove(tier);
             return;
         }
         let Some(provider) = self.self_handle() else {
             return;
         };
-        if !provider.tier_list_fetches.lock().insert(tier) {
-            return;
+        {
+            let now = Instant::now();
+            let mut fetches = provider.tier_list_fetches.lock();
+            let state = fetches.entry(tier).or_default();
+            if state.in_flight
+                || state
+                    .retry_after
+                    .is_some_and(|retry_after| retry_after > now)
+            {
+                return;
+            }
+            state.in_flight = true;
         }
         tokio::spawn(async move {
-            provider.auto_fetch_subscription_model_list(id, tier).await;
-            provider.tier_list_fetches.lock().remove(tier);
+            let succeeded = provider.auto_fetch_subscription_model_list(id, tier).await;
+            let mut fetches = provider.tier_list_fetches.lock();
+            if succeeded {
+                fetches.remove(tier);
+            } else {
+                let state = fetches.entry(tier).or_default();
+                state.in_flight = false;
+                state.retry_after = Some(Instant::now() + TIER_MODEL_LIST_FETCH_FAILURE_COOLDOWN);
+            }
         });
     }
 
@@ -13981,7 +16089,13 @@ impl KiroProvider {
 
     /// Refreshes the rejecting account's info in the background. A changed subscription goes
     /// through [`Self::watch_subscription_changes`].
-    fn refresh_account_after_model_rejection(&self, id: u64) {
+    fn refresh_account_after_model_rejection(&self, id: u64, model: Option<&str>) {
+        // A 400/404 can be account-specific (for example, a subscription that
+        // lost Claude access). Reuse the bounded model-catalog review path;
+        // never disable from the rejection text alone.
+        if is_claude_model_request(model) {
+            self.token_manager.request_model_access_review(id);
+        }
         if let Some(provider) = self.self_handle() {
             provider
                 .token_manager
@@ -13990,9 +16104,12 @@ impl KiroProvider {
     }
 
     /// Fetches the model list of `tier` from credential `id` and stores it unless the tier got a
-    /// list in the meantime. A failed or empty fetch stores nothing, so the tier stays
-    /// unrestricted and the next call to one of its accounts tries again.
-    pub(crate) async fn auto_fetch_subscription_model_list(&self, id: u64, tier: &'static str) {
+    /// list in the meantime. Failed and empty fetches remain retryable after a cooldown.
+    pub(crate) async fn auto_fetch_subscription_model_list(
+        &self,
+        id: u64,
+        tier: &'static str,
+    ) -> bool {
         let discovered = match self.list_available_models_for_credential(id).await {
             Ok(models) => models,
             Err(error) => {
@@ -14002,7 +16119,7 @@ impl KiroProvider {
                     "自动获取订阅等级模型列表失败: {}",
                     error
                 );
-                return;
+                return false;
             }
         };
         let metadata = discovered
@@ -14021,7 +16138,7 @@ impl KiroProvider {
                 tier,
                 "自动获取订阅等级模型列表返回空列表，未保存"
             );
-            return;
+            return false;
         }
         let count = models.len();
         let list = crate::model::config::SubscriptionModelList {
@@ -14041,12 +16158,19 @@ impl KiroProvider {
                 count,
                 "已自动保存订阅等级模型列表"
             ),
-            Ok(false) => {}
-            Err(error) => tracing::warn!(tier, "保存订阅等级模型列表失败: {}", error),
+            Ok(false) => return true,
+            Err(error) => {
+                tracing::warn!(tier, "保存订阅等级模型列表失败: {}", error);
+                return false;
+            }
         }
+        true
     }
 
-    fn spawn_model_access_review(self: &Arc<Self>, id: u64) {
+    fn spawn_model_access_review(
+        self: &Arc<Self>,
+        review: crate::kiro::token_manager::ModelAccessReview,
+    ) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
@@ -14059,7 +16183,7 @@ impl KiroProvider {
         if !config.model_discovery_enabled {
             return;
         }
-        let Some(review) = self.token_manager.model_access_review_snapshot(id) else {
+        let Some(id) = review.credential.id else {
             return;
         };
         let Some(redis) = self.token_manager.refusal_discovery_redis() else {
@@ -14144,6 +16268,7 @@ impl KiroProvider {
                 .await;
             match result {
                 Ok(Ok(models)) => {
+                    let model_count = models.len();
                     let model_ids = models.into_iter().map(|model| model.model_id).collect();
                     let applied = tokio::time::timeout(
                         Duration::from_secs(10),
@@ -14152,16 +16277,45 @@ impl KiroProvider {
                             .apply_model_access_review(review, model_ids),
                     )
                     .await;
-                    if !matches!(applied, Ok(Ok(_))) {
-                        tracing::warn!(
+                    match applied {
+                        Ok(Ok(true)) => tracing::debug!(
                             credential_id = id,
-                            "model access review application failed or timed out"
-                        );
+                            model_count,
+                            "model access review completed"
+                        ),
+                        Ok(Ok(false)) => tracing::debug!(
+                            credential_id = id,
+                            model_count,
+                            outcome = "stale_or_unavailable",
+                            "model access review result was not applied"
+                        ),
+                        Ok(Err(error)) => tracing::warn!(
+                            credential_id = id,
+                            model_count,
+                            failure_stage = "apply",
+                            error_class = model_access_review_error_class(&error),
+                            "model access review application failed; committed state may require reconciliation"
+                        ),
+                        Err(_) => tracing::warn!(
+                            credential_id = id,
+                            model_count,
+                            failure_stage = "apply",
+                            outcome = "timeout",
+                            "model access review application timed out; account state may require reconciliation"
+                        ),
                     }
                 }
-                _ => tracing::warn!(
+                Ok(Err(error)) => tracing::warn!(
                     credential_id = id,
-                    "model access review failed or timed out; account not disabled"
+                    failure_stage = "catalog_query",
+                    error_class = model_access_review_error_class(&error),
+                    "model access review catalog query failed; account state was left unchanged"
+                ),
+                Err(_) => tracing::warn!(
+                    credential_id = id,
+                    failure_stage = "catalog_query",
+                    outcome = "timeout",
+                    "model access review catalog query timed out; account state was left unchanged"
                 ),
             }
         });
@@ -14264,7 +16418,9 @@ impl KiroProvider {
                     method => client.request(method, &url),
                 };
                 if let Some(body) = endpoint.models_body(&rctx, next_token.as_deref()) {
-                    request = request.body(serde_json::to_vec(&body)?);
+                    request = request
+                        .body(serde_json::to_vec(&body)?)
+                        .header("content-type", "application/json");
                 }
                 let request = endpoint.decorate_models(request, &rctx);
                 send_budget.reserve()?;
@@ -14373,6 +16529,7 @@ impl KiroProvider {
                     );
                 }
                 all_models.extend(parsed.models);
+                preserve_explicit_default_claude_model(&mut all_models, parsed.default_model);
                 next_token = parsed
                     .next_token
                     .map(|token| token.trim().to_string())
@@ -14679,9 +16836,19 @@ impl KiroProvider {
             .await
         {
             Ok(response) => Ok(response),
-            Err(error) if error.downcast_ref::<McpCallError>().is_some() => Err(error),
+            Err(error)
+                if error.downcast_ref::<McpCallError>().is_some()
+                    || crate::anthropic::pool_screening::PoolScreeningControl::from_error(
+                        &error,
+                    )
+                    .is_some() =>
+            {
+                Err(error)
+            }
             Err(error) => {
-                let kind = if Self::call_failure_kind_from_error(&error).is_some() {
+                let kind = if local_scheduler_error_kind(&error).is_some() {
+                    McpCallFailureKind::Scheduler
+                } else if Self::call_failure_kind_from_error(&error).is_some() {
                     McpCallFailureKind::AttemptLimit
                 } else {
                     McpCallFailureKind::Upstream
@@ -14802,6 +16969,12 @@ impl KiroProvider {
                 .header("content-type", endpoint.mcp_content_type())
                 .header("Connection", "close");
             let request = endpoint.decorate_mcp(base, &rctx);
+            if let Err(error) =
+                self.token_manager
+                    .validate_selected_dispatch(ctx.id, None, budget.dispatch_route())
+            {
+                return McpEndpointSendOutcome::SchedulerRevoked(error);
+            }
             let physical_attempt = match budget.reserve(InferenceAttemptKind::Mcp, 0) {
                 Ok(sequence) => sequence.saturating_sub(1) as usize,
                 Err(rejection) => return McpEndpointSendOutcome::BudgetRejected(rejection),
@@ -14827,6 +17000,9 @@ impl KiroProvider {
                     };
                 }
             };
+            if let Some(policy) = budget.pool_screening() {
+                policy.mark_replay_unsafe();
+            }
             let upstream_header_started_at = Instant::now();
             let response = execute_with_response_header_timeout(
                 client,
@@ -14971,7 +17147,11 @@ impl KiroProvider {
         attribution_sink: Arc<McpCallAttributionSink>,
         request_id: Option<&str>,
     ) -> anyhow::Result<McpCallResponse> {
-        let mut request_config = self.token_manager.runtime_config();
+        inference_attempt_budget.begin_retry_dispatch();
+        let mut request_config = inference_attempt_budget
+            .provider_config()
+            .map(|config| (*config).clone())
+            .unwrap_or_else(|| self.token_manager.runtime_config());
         request_config.snapshot_kiro_version_for_request();
         let request_kiro_version = request_config.effective_kiro_version();
         let total_credentials = self.token_manager.total_count();
@@ -14998,12 +17178,18 @@ impl KiroProvider {
             self.route_excluded_credential_ids(Some(inference_attempt_budget));
         let auxiliary_attempt_budget = inference_attempt_budget.auxiliary_budget();
 
-        for attempt in 0..max_retries {
+        let mut next_attempt = 0usize;
+        let mut revoked_selections = 0usize;
+        let mut last_scheduler_revocation = None;
+        while next_attempt < max_retries {
+            inference_attempt_budget.begin_retry_dispatch();
+            let attempt = next_attempt;
+            next_attempt += 1;
             // MCP 调用（WebSearch 等工具）不涉及模型选择，无需按模型过滤凭据
             let acquire_started_at = Instant::now();
             let acquire_result = self
                 .token_manager
-                .acquire_context_for_dispatch_with_version(
+                .acquire_context_for_dispatch_with_version_and_cooldown_budget(
                     None,
                     None,
                     &excluded_ids,
@@ -15016,6 +17202,8 @@ impl KiroProvider {
                     1,
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
+                    inference_attempt_budget.dispatch_deadline(),
+                    inference_attempt_budget.dispatch_route(),
                 )
                 .await;
             inference_attempt_budget
@@ -15027,12 +17215,14 @@ impl KiroProvider {
                         let error_message = e.to_string();
                         let failure_kind = Self::auxiliary_mcp_failure_kind(&e)
                             .unwrap_or(McpCallFailureKind::Scheduler);
-                        let selection_failure = self.token_manager.selection_failure_summary(
-                            request_id.unwrap_or("mcp"),
-                            "mcp",
-                            None,
-                            &error_message,
-                        );
+                        let selection_failure =
+                            self.token_manager.selection_failure_summary_for_route(
+                                request_id.unwrap_or("mcp"),
+                                "mcp",
+                                None,
+                                &error_message,
+                                inference_attempt_budget.dispatch_route(),
+                            );
                         return Err(Self::mcp_failure_error_with_selection_failure(
                             failure_kind,
                             format!("MCP 获取凭据失败: {error_message}"),
@@ -15047,6 +17237,13 @@ impl KiroProvider {
                     break;
                 }
             };
+            inference_attempt_budget
+                .gate_pool(crate::anthropic::pool_screening::PoolSide::Local)
+                .await?;
+            #[cfg(test)]
+            self.token_manager
+                .wait_test_selected_dispatch_barrier()
+                .await;
             ctx.mark_in_flight_kind(InFlightKind::Mcp);
             let credential_label = self.credential_log_label(ctx.id);
             let credential_context = format!("账号 {}", credential_label);
@@ -15166,6 +17363,36 @@ impl KiroProvider {
                 .await;
             let (response, status, preloaded_body, endpoint, endpoint_region, physical_attempt) =
                 match outcome {
+                    McpEndpointSendOutcome::SchedulerRevoked(error) => {
+                        Self::push_mcp_attempt(
+                            attribution_sink.as_ref(),
+                            &mut attempts,
+                            attempt,
+                            ctx.id,
+                            &credential_label,
+                            None,
+                            "skip",
+                            Some("selected_dispatch_revoked"),
+                            Some(error.to_string()),
+                            attempt_started_at,
+                            None,
+                        );
+                        excluded_ids.insert(ctx.id);
+                        self.finish_attempt(&mut ctx);
+                        last_error = Some(Self::mcp_failure_error(
+                            McpCallFailureKind::Scheduler,
+                            error.to_string(),
+                        ));
+                        last_scheduler_revocation = Some(error);
+                        // A revoked selection sends no request and changes no account health.
+                        // Bound reselections by the original candidate count as well as exclusions.
+                        revoked_selections += 1;
+                        if revoked_selections >= total_credentials {
+                            break;
+                        }
+                        next_attempt = next_attempt.saturating_sub(1);
+                        continue;
+                    }
                     McpEndpointSendOutcome::BudgetRejected(rejection) => {
                         tracing::warn!(
                             credential_id = ctx.id,
@@ -15940,13 +18167,17 @@ impl KiroProvider {
                 McpCallFailureKind::AttemptLimit,
                 format!("MCP 请求失败：已达到最大重试次数（{}次）", max_retries),
             ));
-        Err(Self::mcp_failure_error_with_attribution(
+        let error = Self::mcp_failure_error_with_attribution(
             kind,
             message,
             last_credential_id,
             last_credential_label,
             attempts,
-        ))
+        );
+        Err(match last_scheduler_revocation {
+            Some(scheduler) => error.context(scheduler),
+            None => error,
+        })
     }
 
     /// 内部方法：带重试逻辑的 API 调用
@@ -15968,10 +18199,15 @@ impl KiroProvider {
         max_sends: Option<usize>,
         thinking_signature_retry_body_builder: Option<ThinkingSignatureRetryBodyBuilder<'_>>,
     ) -> anyhow::Result<ApiCallResponse> {
+        if let Some(budget) = inference_attempt_budget {
+            budget.begin_retry_dispatch();
+        }
         let total_credentials = self.token_manager.total_count();
         // 请求开始时拍一次配置快照：热重载不得在同一请求中途改变轮换语义，
         // 否则轮换计划会前后不一致。
-        let initial_config = self.token_manager.runtime_config_snapshot();
+        let initial_config = inference_attempt_budget
+            .and_then(|budget| budget.provider_config())
+            .unwrap_or_else(|| self.token_manager.runtime_config_snapshot());
         let request_kiro_version = initial_config.effective_kiro_version();
         let berserk_plan = BerserkPlan::from_config(&initial_config);
         let mut rotation_cursor = RotationCursor::new(&berserk_plan);
@@ -16069,6 +18305,12 @@ impl KiroProvider {
                     .filter(|id| !plan.allows_credential(*id)),
             );
         }
+        // 跨轮次只重置本轮的失败账号，路由、空回和强制目标限制对整个请求生效。
+        let fixed_exclusions = if berserk_plan.active() && berserk_plan.rounds() > 1 {
+            excluded_ids.clone()
+        } else {
+            HashSet::new()
+        };
         // Replaced after an attempt the upstream had already started processing, so the retry
         // carries a fresh request identity (see `refresh_kiro_request_identity`). Starts without
         // the historical reasoning this conversation already had rejected for its signature.
@@ -16090,7 +18332,8 @@ impl KiroProvider {
         // 签名原地重试占用发送），因此用 while 每轮重新判断上限。
         let mut next_attempt: usize = 0;
         let mut total_send_attempts: usize = 0;
-        while next_attempt < max_retries {
+        let mut revoked_selections = 0usize;
+        'credential_attempt: while next_attempt < max_retries {
             if let Some(error) =
                 Self::retry_handoff_error(inference_attempt_budget, &attempts).await
             {
@@ -16108,6 +18351,9 @@ impl KiroProvider {
                 break;
             }
             // 获取调用上下文（绑定 index、credentials、token）
+            if let Some(budget) = inference_attempt_budget {
+                budget.begin_retry_dispatch();
+            }
             let acquire_started_at = Instant::now();
             // A stream retried before its first downstream event re-enters this loop with the
             // same budget, so earlier local sends of the request count too.
@@ -16121,7 +18367,7 @@ impl KiroProvider {
             };
             let acquire_result = self
                 .token_manager
-                .acquire_context_for_dispatch_with_version(
+                .acquire_context_for_dispatch_with_version_and_cooldown_budget(
                     model.as_deref(),
                     conversation_id.as_deref(),
                     &excluded_ids,
@@ -16136,6 +18382,8 @@ impl KiroProvider {
                     capacity_weight_units,
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
+                    inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_deadline),
+                    inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
                 )
                 .await;
             if let Some(budget) = inference_attempt_budget {
@@ -16145,11 +18393,12 @@ impl KiroProvider {
                 Ok(c) => c,
                 Err(e) => {
                     let call_failure_kind = Self::auxiliary_call_failure_kind(&e);
-                    let selection_failure = self.token_manager.selection_failure_summary(
+                    let selection_failure = self.token_manager.selection_failure_summary_for_route(
                         request_id.unwrap_or_default(),
                         "local_account",
                         model.as_deref(),
                         &e.to_string(),
+                        inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
                     );
                     if last_error.is_none() {
                         last_selection_failure = Some(selection_failure);
@@ -16165,6 +18414,15 @@ impl KiroProvider {
                     break;
                 }
             };
+            if let Some(budget) = inference_attempt_budget {
+                budget
+                    .gate_pool(crate::anthropic::pool_screening::PoolSide::Local)
+                    .await?;
+            }
+            #[cfg(test)]
+            self.token_manager
+                .wait_test_selected_dispatch_barrier()
+                .await;
             self.ensure_tier_model_list(&ctx);
             ctx.mark_in_flight_kind(if is_stream {
                 InFlightKind::Stream
@@ -16185,6 +18443,11 @@ impl KiroProvider {
                 Some(auxiliary_attempt_budget.as_ref()),
             )
             .await;
+            // P1：旧 wire cli 账号在首个推理请求前探测 GetFeatureConfiguration 旗标并缓存；
+            // 读失败保持 legacy 且不阻断请求。
+            let feature_config_state = self
+                .ensure_feature_config_flag(&ctx, &config, &machine_id)
+                .await;
 
             match self.endpoint_for(&ctx.credentials) {
                 Ok(_) => {}
@@ -16280,12 +18543,37 @@ impl KiroProvider {
                     return Err(Self::traced_error(message, &attempts));
                 }
             };
-            let endpoint_candidates = resolve_endpoint_candidates(
-                &ctx.credentials,
-                self.endpoints.values().map(Arc::as_ref),
-                &EndpointRoutingPlan::from_config(&config),
-                EndpointOperation::Inference,
-            );
+            let endpoint_candidates = {
+                let names = self.resolve_inference_endpoint_candidates(
+                    &ctx.credentials,
+                    &config,
+                    feature_config_state,
+                );
+                let names = self.registered_endpoint_candidate_names(names);
+                if names.is_empty() {
+                    let message = format!(
+                        "凭据 endpoint 解析失败（{}）: 未知端点: {}",
+                        credential_context,
+                        ctx.credentials.endpoint.as_deref().unwrap_or("未设置")
+                    );
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        None,
+                        "fail",
+                        Some("client_error"),
+                        Some(message.clone()),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error(message, &attempts));
+                }
+                names
+            };
             let mut region_candidates = vec![attempt_region_override];
             if berserk_plan.region_rotation_active() {
                 for candidate_index in 0..berserk_plan.region_slots() {
@@ -16323,7 +18611,8 @@ impl KiroProvider {
                 );
             }
             let mut route_index = 0usize;
-            let (response_result, endpoint, upstream_header_started_at, response_attempt) = loop {
+            let mut route_outcome = None;
+            while route_index < route_candidates.len() {
                 let (endpoint_name, route_region_override) = &route_candidates[route_index];
                 let endpoint = self
                     .endpoints
@@ -16403,6 +18692,36 @@ impl KiroProvider {
                     &request,
                 );
 
+                if let Err(error) = self.token_manager.validate_selected_dispatch(
+                    ctx.id,
+                    model.as_deref(),
+                    inference_attempt_budget.and_then(|budget| budget.dispatch_route()),
+                ) {
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        None,
+                        "skip",
+                        Some("selected_dispatch_revoked"),
+                        Some(error.to_string()),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    last_scheduler_error_kind = Some(error.kind());
+                    last_error = Some(error.into());
+                    excluded_ids.insert(ctx.id);
+                    self.finish_attempt(&mut ctx);
+                    revoked_selections += 1;
+                    if revoked_selections >= total_credentials {
+                        break 'credential_attempt;
+                    }
+                    // The fence consumes no physical send. Reuse the selection slot while
+                    // preserving all earlier sends and the original shared budget/deadline.
+                    next_attempt = next_attempt.saturating_sub(1);
+                    continue 'credential_attempt;
+                }
                 if let Some(budget) = inference_attempt_budget {
                     if let Err(rejection) = budget.reserve(
                         InferenceAttemptKind::LocalCredential,
@@ -16426,6 +18745,10 @@ impl KiroProvider {
                     );
                 }
                 total_send_attempts = total_send_attempts.saturating_add(1);
+
+                if route_index == 0 {
+                    apply_account_protection_request_jitter(&config).await;
+                }
 
                 let upstream_header_started_at = Instant::now();
                 let result = send_with_response_header_timeout(
@@ -16485,12 +18808,13 @@ impl KiroProvider {
                             route_index += 1;
                             continue;
                         }
-                        break (
+                        route_outcome = Some((
                             Err(error),
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
-                        );
+                        ));
+                        break;
                     }
                     Ok(response)
                         if can_fallback
@@ -16551,23 +18875,109 @@ impl KiroProvider {
                             route_index += 1;
                             continue;
                         }
-                        break (
+                        route_outcome = Some((
                             Ok(response),
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
+                        ));
+                        break;
+                    }
+                    Ok(response)
+                        if can_fallback
+                            && response.status().as_u16() == 429
+                            && self.feature_config_downgrade_eligible(
+                                endpoint.name(),
+                                route_candidates[route_index + 1].0.as_str(),
+                                &config,
+                            ) =>
+                    {
+                        // P1：旧 wire 的 USER_REQUEST_RATE_EXCEEDED 429 是「账号已迁移」信号，
+                        // 不是普通限流：复查旗标后在同一账号内降级切 cli-responses 重发，
+                        // 不写账号冷却、不排除账号（账号调度语义不变）。
+                        let status = response.status();
+                        let headers = response.headers().clone();
+                        let drained_body = response_text_with_limit_and_body_timeout(
+                            response,
+                            config.kiro_upstream_response_timeout_secs,
+                            PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES,
                         );
+                        let body = (drained_body.await).unwrap_or_default();
+                        let migration_signal = is_user_request_rate_exceeded(&body);
+                        let rebuilt = Self::rebuild_response_with_body(status, headers, body);
+                        let identity_source =
+                            refreshed_request_body.as_deref().unwrap_or(request_body);
+                        let downgrade_confirmed = migration_signal
+                            && self
+                                .recheck_feature_config_flag(&ctx, &config, &machine_id)
+                                .await
+                                == Some(FeatureConfigState::CreateResponseEnabled);
+                        if downgrade_confirmed
+                            && let Some(refreshed) = refresh_kiro_request_identity(identity_source)
+                        {
+                            capture_upstream_response(
+                                request_id,
+                                "api",
+                                current_send_attempt,
+                                ctx.id,
+                                endpoint.name(),
+                                route_region_override.unwrap_or(&credential_region),
+                                &config,
+                                &rebuilt,
+                                upstream_header_started_at.elapsed(),
+                            );
+                            Self::push_attempt(
+                                &mut attempts,
+                                attempt,
+                                ctx.id,
+                                &credential_label,
+                                Some(status),
+                                "retry",
+                                Some("create_response_feature_downgrade"),
+                                Some(format!(
+                                    "endpoint {} 收到 USER_REQUEST_RATE_EXCEEDED（HTTP {}），旗标命中 create_response，降级到 endpoint {} 重发",
+                                    endpoint.name(),
+                                    status.as_u16(),
+                                    route_candidates[route_index + 1].0,
+                                )),
+                                attempt_started_at,
+                                model.as_deref(),
+                            );
+                            refreshed_request_body = Some(refreshed);
+                            tracing::warn!(
+                                request_id,
+                                credential_id = ctx.id,
+                                endpoint = endpoint.name(),
+                                region = route_region_override.unwrap_or(&credential_region),
+                                next_endpoint = route_candidates[route_index + 1].0,
+                                upstream_status = status.as_u16(),
+                                "Kiro legacy 429 indicates the account migrated to CreateResponse; downgrading this request to cli-responses"
+                            );
+                            route_index += 1;
+                            continue;
+                        }
+                        // 非迁移信号（普通限流/容量/风控）或复查未确认：按普通限流处理。
+                        route_outcome = Some((
+                            Ok(rebuilt),
+                            endpoint,
+                            upstream_header_started_at,
+                            current_send_attempt,
+                        ));
+                        break;
                     }
                     result => {
-                        break (
+                        route_outcome = Some((
                             result,
                             endpoint,
                             upstream_header_started_at,
                             current_send_attempt,
-                        );
+                        ));
+                        break;
                     }
                 }
-            };
+            }
+            let (response_result, endpoint, upstream_header_started_at, response_attempt) =
+                route_outcome.expect("the route loop always breaks with an outcome");
             let response = match response_result {
                 Ok(resp) => resp,
                 Err(e) => {
@@ -16701,7 +19111,9 @@ impl KiroProvider {
             if status.is_success()
                 && matches!(
                     content_kind,
-                    UpstreamContentKind::EventStream | UpstreamContentKind::Json
+                    UpstreamContentKind::EventStream
+                        | UpstreamContentKind::Sse
+                        | UpstreamContentKind::Json
                 )
             {
                 return Ok(ApiCallResponse {
@@ -16808,27 +19220,26 @@ impl KiroProvider {
                         .kind
                         .transient_failure_kind()
                         .filter(|_| cools_down)
-                    {
-                        if let Err(err) = self.token_manager.report_transient_failure_kind(
+                        && let Err(err) = self.token_manager.report_transient_failure_kind(
                             ctx.id,
                             model.as_deref(),
                             transient_kind,
                             retry_after,
                             read_failure.kind.scheduler_reason(),
-                        ) {
-                            let final_message = format!(
-                                "{} API 响应读取失败（{}，调度状态写入失败）: {}",
-                                api_type, credential_context, err
-                            );
-                            if let Some(last) = attempts.last_mut() {
-                                last.action = "fail".to_string();
-                                last.error_type = Some("scheduler_state_error".to_string());
-                                last.error_message = Some(final_message.clone());
-                            }
-                            Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                            self.finish_attempt(&mut ctx);
-                            return Err(Self::traced_error(final_message, &attempts));
+                        )
+                    {
+                        let final_message = format!(
+                            "{} API 响应读取失败（{}，调度状态写入失败）: {}",
+                            api_type, credential_context, err
+                        );
+                        if let Some(last) = attempts.last_mut() {
+                            last.action = "fail".to_string();
+                            last.error_type = Some("scheduler_state_error".to_string());
+                            last.error_message = Some(final_message.clone());
                         }
+                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                        self.finish_attempt(&mut ctx);
+                        return Err(Self::traced_error(final_message, &attempts));
                     }
                     self.maybe_exclude_after_soft_failure(
                         conversation_id.as_deref(),
@@ -16874,6 +19285,59 @@ impl KiroProvider {
             };
             let body_bytes = upstream_body.bytes;
             let body = upstream_body.text;
+            if !status.is_success()
+                && route_index + 1 < route_candidates.len()
+                && max_sends.is_none_or(|limit| total_send_attempts < limit)
+                && inference_attempt_budget
+                    .is_none_or(|budget| !budget.snapshot().downstream_committed)
+                && Self::endpoint_route_fallback_eligible(
+                    endpoint.name(),
+                    status,
+                    &body,
+                    content_kind,
+                )
+            {
+                let identity_source = refreshed_request_body.as_deref().unwrap_or(request_body);
+                if let Some(refreshed) = refresh_kiro_request_identity(identity_source) {
+                    route_index += 1;
+                    let next_endpoint = route_candidates[route_index].0.clone();
+                    let next_region = route_candidates[route_index]
+                        .1
+                        .unwrap_or(&credential_region);
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        Some(status),
+                        "retry",
+                        Some("endpoint_incompatible"),
+                        Some(format!(
+                            "endpoint {} 拒绝请求（HTTP {}），切换到 endpoint {} / Region {} 重发",
+                            endpoint.name(),
+                            status.as_u16(),
+                            next_endpoint,
+                            next_region
+                        )),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    refreshed_request_body = Some(refreshed);
+                    tracing::warn!(
+                        request_id,
+                        credential_id = ctx.id,
+                        endpoint = endpoint.name(),
+                        region = route_candidates[route_index - 1]
+                            .1
+                            .unwrap_or(&credential_region),
+                        upstream_status = status.as_u16(),
+                        next_endpoint,
+                        next_region,
+                        "Kiro endpoint rejected the request; retrying the same credential on the next endpoint"
+                    );
+                    continue;
+                }
+            }
             if status.is_success() {
                 let failure_kind = Self::classify_non_eventstream_body(&body, content_kind);
                 let body_kind = if serde_json::from_str::<serde_json::Value>(&body).is_ok() {
@@ -16932,27 +19396,26 @@ impl KiroProvider {
                 }
                 if let Some(transient_kind) =
                     failure_kind.transient_failure_kind().filter(|_| cools_down)
-                {
-                    if let Err(err) = self.token_manager.report_transient_failure_kind(
+                    && let Err(err) = self.token_manager.report_transient_failure_kind(
                         ctx.id,
                         model.as_deref(),
                         transient_kind,
                         retry_after,
                         failure_kind.scheduler_reason(),
-                    ) {
-                        let final_message = format!(
-                            "{} API 非 eventstream 响应（{}，调度状态写入失败）: {}",
-                            api_type, credential_context, err
-                        );
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "fail".to_string();
-                            last.error_type = Some("scheduler_state_error".to_string());
-                            last.error_message = Some(final_message.clone());
-                        }
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error(final_message, &attempts));
+                    )
+                {
+                    let final_message = format!(
+                        "{} API 非 eventstream 响应（{}，调度状态写入失败）: {}",
+                        api_type, credential_context, err
+                    );
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "fail".to_string();
+                        last.error_type = Some("scheduler_state_error".to_string());
+                        last.error_message = Some(final_message.clone());
                     }
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error(final_message, &attempts));
                 }
                 self.finish_attempt(&mut ctx);
                 if can_retry {
@@ -17272,7 +19735,7 @@ impl KiroProvider {
                     model.as_deref(),
                     TransientFailureKind::RateLimit,
                     retry_after,
-                    "api_payment_required",
+                    crate::kiro::model::credentials::API_PAYMENT_REQUIRED,
                 ) {
                     let final_message = format!(
                         "{} API 请求失败（{}，调度状态写入失败）: {}",
@@ -17282,6 +19745,7 @@ impl KiroProvider {
                     self.finish_attempt(&mut ctx);
                     return Err(Self::traced_error(final_message, &attempts));
                 }
+                self.token_manager.request_payment_required_review(ctx.id);
                 self.finish_attempt(&mut ctx);
                 continue;
             }
@@ -17357,47 +19821,45 @@ impl KiroProvider {
                     ));
                 }
 
-                if let Some(budget) = inference_attempt_budget {
-                    if budget.available_attempts(0) == 0 {
-                        let snapshot = budget.snapshot();
-                        let rejection = if budget.policy_stopped() {
-                            InferenceAttemptRejection::PolicyBlocked
-                        } else if snapshot.downstream_committed {
-                            InferenceAttemptRejection::DownstreamCommitted
-                        } else if snapshot.consumed < snapshot.max_attempts {
-                            InferenceAttemptRejection::ReservedForFallback
-                        } else {
-                            InferenceAttemptRejection::Exhausted
-                        };
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "thinking_signature_retry_budget_rejected".to_string();
-                        }
-                        let message = Self::thinking_signature_retry_failure_diagnostic(
-                            match rejection {
-                                InferenceAttemptRejection::PolicyBlocked => {
-                                    "request_screening_blocked"
-                                }
-                                InferenceAttemptRejection::Exhausted => {
-                                    "thinking_signature_retry_budget_exhausted"
-                                }
-                                InferenceAttemptRejection::ReservedForFallback => {
-                                    "thinking_signature_retry_budget_reserved"
-                                }
-                                InferenceAttemptRejection::DownstreamCommitted => {
-                                    "thinking_signature_retry_downstream_committed"
-                                }
-                            },
-                            None,
-                            None,
-                        );
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error_with_failure_kind(
-                            message,
-                            &attempts,
-                            KiroCallFailureKind::ThinkingSignatureRetryFailed,
-                        ));
+                if let Some(budget) = inference_attempt_budget
+                    && budget.available_attempts(0) == 0
+                {
+                    let snapshot = budget.snapshot();
+                    let rejection = if budget.policy_stopped() {
+                        InferenceAttemptRejection::PolicyBlocked
+                    } else if snapshot.downstream_committed {
+                        InferenceAttemptRejection::DownstreamCommitted
+                    } else if snapshot.consumed < snapshot.max_attempts {
+                        InferenceAttemptRejection::ReservedForFallback
+                    } else {
+                        InferenceAttemptRejection::Exhausted
+                    };
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "thinking_signature_retry_budget_rejected".to_string();
                     }
+                    let message = Self::thinking_signature_retry_failure_diagnostic(
+                        match rejection {
+                            InferenceAttemptRejection::PolicyBlocked => "request_screening_blocked",
+                            InferenceAttemptRejection::Exhausted => {
+                                "thinking_signature_retry_budget_exhausted"
+                            }
+                            InferenceAttemptRejection::ReservedForFallback => {
+                                "thinking_signature_retry_budget_reserved"
+                            }
+                            InferenceAttemptRejection::DownstreamCommitted => {
+                                "thinking_signature_retry_downstream_committed"
+                            }
+                        },
+                        None,
+                        None,
+                    );
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error_with_failure_kind(
+                        message,
+                        &attempts,
+                        KiroCallFailureKind::ThinkingSignatureRetryFailed,
+                    ));
                 }
 
                 let retry_body_builder = match thinking_signature_retry_body_builder.take() {
@@ -17444,38 +19906,67 @@ impl KiroProvider {
                     }
                 };
 
-                if let Some(budget) = inference_attempt_budget {
-                    if let Err(rejection) = budget.reserve(InferenceAttemptKind::LocalCredential, 0)
-                    {
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "thinking_signature_retry_budget_rejected".to_string();
-                        }
-                        let message = Self::thinking_signature_retry_failure_diagnostic(
-                            match rejection {
-                                InferenceAttemptRejection::PolicyBlocked => {
-                                    "request_screening_blocked"
-                                }
-                                InferenceAttemptRejection::Exhausted => {
-                                    "thinking_signature_retry_budget_exhausted"
-                                }
-                                InferenceAttemptRejection::ReservedForFallback => {
-                                    "thinking_signature_retry_budget_reserved"
-                                }
-                                InferenceAttemptRejection::DownstreamCommitted => {
-                                    "thinking_signature_retry_downstream_committed"
-                                }
-                            },
-                            None,
-                            None,
-                        );
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error_with_failure_kind(
-                            message,
-                            &attempts,
-                            KiroCallFailureKind::ThinkingSignatureRetryFailed,
-                        ));
+                if let Err(error) = self.token_manager.validate_selected_dispatch(
+                    ctx.id,
+                    model.as_deref(),
+                    inference_attempt_budget.and_then(|budget| budget.dispatch_route()),
+                ) {
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        None,
+                        "skip",
+                        Some("selected_dispatch_revoked"),
+                        Some(error.to_string()),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    last_scheduler_error_kind = Some(error.kind());
+                    last_error = Some(error.into());
+                    excluded_ids.insert(ctx.id);
+                    self.finish_attempt(&mut ctx);
+                    revoked_selections += 1;
+                    if revoked_selections >= total_credentials {
+                        break 'credential_attempt;
                     }
+                    // The fence consumes no physical send. Reuse the selection slot while
+                    // preserving all earlier sends and the original shared budget/deadline.
+                    refreshed_request_body =
+                        Some(refresh_kiro_request_identity(&retry_body).unwrap_or(retry_body));
+                    next_attempt = next_attempt.saturating_sub(1);
+                    continue 'credential_attempt;
+                }
+                if let Some(budget) = inference_attempt_budget
+                    && let Err(rejection) = budget.reserve(InferenceAttemptKind::LocalCredential, 0)
+                {
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "thinking_signature_retry_budget_rejected".to_string();
+                    }
+                    let message = Self::thinking_signature_retry_failure_diagnostic(
+                        match rejection {
+                            InferenceAttemptRejection::PolicyBlocked => "request_screening_blocked",
+                            InferenceAttemptRejection::Exhausted => {
+                                "thinking_signature_retry_budget_exhausted"
+                            }
+                            InferenceAttemptRejection::ReservedForFallback => {
+                                "thinking_signature_retry_budget_reserved"
+                            }
+                            InferenceAttemptRejection::DownstreamCommitted => {
+                                "thinking_signature_retry_downstream_committed"
+                            }
+                        },
+                        None,
+                        None,
+                    );
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error_with_failure_kind(
+                        message,
+                        &attempts,
+                        KiroCallFailureKind::ThinkingSignatureRetryFailed,
+                    ));
                 }
                 total_send_attempts = total_send_attempts.saturating_add(1);
 
@@ -17575,7 +20066,9 @@ impl KiroProvider {
                 if retry_status.is_success()
                     && matches!(
                         retry_content_kind,
-                        UpstreamContentKind::EventStream | UpstreamContentKind::Json
+                        UpstreamContentKind::EventStream
+                            | UpstreamContentKind::Sse
+                            | UpstreamContentKind::Json
                     )
                 {
                     Self::push_attempt(
@@ -18038,7 +20531,7 @@ impl KiroProvider {
                 let retry_model_rejection =
                     Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
                 if retry_model_rejection {
-                    self.refresh_account_after_model_rejection(ctx.id);
+                    self.refresh_account_after_model_rejection(ctx.id, model.as_deref());
                     // Model rejections move on through the request's attempt budget, like any
                     // other account-specific failure.
                     max_retries = Self::model_unavailable_retry_limit(
@@ -18217,7 +20710,7 @@ impl KiroProvider {
                 let retry_model_rejection =
                     Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
                 if retry_model_rejection {
-                    self.refresh_account_after_model_rejection(ctx.id);
+                    self.refresh_account_after_model_rejection(ctx.id, model.as_deref());
                     max_retries = Self::model_unavailable_retry_limit(
                         max_retries,
                         attempt,
@@ -18645,7 +21138,7 @@ impl KiroProvider {
                                 round_delay_ms = delay.as_millis() as u64,
                                 "狂暴模式：账号池全部 429，进入下一轮账号重试"
                             );
-                            excluded_ids.clear();
+                            excluded_ids.clone_from(&fixed_exclusions);
                             retry_target_available = true;
                             berserk_round_delay = Some(delay);
                         }

@@ -30,10 +30,11 @@ pub(crate) use auxiliary::{
     AuxiliaryConcurrencyKind, AuxiliaryConcurrencySaturated, TokenRefreshAdmissionRejected,
 };
 pub use concurrency::InFlightLeaseGuard;
-pub(crate) use manager::AutomaticTokenRecoveryOutcome;
 pub use manager::RefusalProtectionConfig;
+pub(crate) use manager::RuntimeConfigConflict;
 #[cfg(test)]
 pub(crate) use manager::UPSTREAM_FAULT_STREAK_COOLDOWN;
+pub(crate) use manager::{AutomaticTokenRecoveryOutcome, ModelAccessReview};
 #[allow(unused_imports)]
 pub use manager::{
     BackgroundTokenRefreshPassReport, BackgroundTokenRefreshShutdownReport,

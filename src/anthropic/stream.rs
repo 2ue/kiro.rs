@@ -1871,6 +1871,16 @@ pub struct StreamContext {
     tool_input_scanners: HashMap<String, ToolInputScanner>,
     /// 工具输入缓冲对应的上游工具名，用于 EOF 容错 flush。
     tool_input_names: HashMap<String, String>,
+    /// Tool blocks are held until the attempt's terminal result is known. A
+    /// later upstream refusal must never leave a runnable tool call in the
+    /// already committed conversation history.
+    pending_refusal_sensitive_tool_events: Vec<SseEvent>,
+    pending_refusal_sensitive_tool_indices: HashSet<i32>,
+    /// toolset 展开出来的客户端工具块索引：这些块的事件不参与 refusal 抑制。
+    toolset_block_indices: HashSet<i32>,
+    /// Once the initial-tool hold budget expires, preserve its established
+    /// streaming fallback instead of extending that hold through response EOF.
+    refusal_sensitive_tool_deadline_expired: bool,
     /// 已收到 toolUseEvent 但还没有任何 input 片段的工具调用（按到达顺序）。
     /// 首个 input 片段或 stop 到达前不下发 content_block_start，这样上游在生成 input 前
     /// 失败时仍可走首输出前重试，也不会把空 input 的 tool_use 当成完整调用交给下游。
@@ -2193,6 +2203,10 @@ impl StreamContext {
             tool_input_buffers: HashMap::new(),
             tool_input_scanners: HashMap::new(),
             tool_input_names: HashMap::new(),
+            pending_refusal_sensitive_tool_events: Vec::new(),
+            pending_refusal_sensitive_tool_indices: HashSet::new(),
+            toolset_block_indices: HashSet::new(),
+            refusal_sensitive_tool_deadline_expired: false,
             pending_tool_starts: Vec::new(),
             initial_tool_input: None,
             initial_tool_input_released: false,
@@ -2313,7 +2327,9 @@ impl StreamContext {
     }
 
     pub(crate) fn pending_initial_tool_input_deadline(&self) -> Option<tokio::time::Instant> {
-        (self.initial_tool_input.is_some()
+        ((self.initial_tool_input.is_some()
+            || !self.pending_refusal_sensitive_tool_events.is_empty())
+            && !self.refusal_sensitive_tool_deadline_expired
             && !self.has_stream_error()
             && self.upstream_content_filter_refusal.is_none())
         .then_some(self.initial_tool_input_deadline)
@@ -2322,7 +2338,9 @@ impl StreamContext {
     /// A slow tool is still streamed normally once its bounded validation window ends.
     /// Called by the SSE loop, including keepalive ticks when no new upstream fragment arrives.
     pub(crate) fn flush_initial_tool_input_deadline(&mut self) -> Vec<SseEvent> {
-        if self.initial_tool_input.is_none()
+        if (self.initial_tool_input.is_none()
+            && self.pending_refusal_sensitive_tool_events.is_empty())
+            || self.refusal_sensitive_tool_deadline_expired
             || tokio::time::Instant::now() < self.initial_tool_input_deadline
         {
             return Vec::new();
@@ -2330,10 +2348,17 @@ impl StreamContext {
         if self.has_stream_error() || self.upstream_content_filter_refusal.is_some() {
             self.initial_tool_input = None;
             self.initial_tool_input_released = true;
+            self.pending_refusal_sensitive_tool_events.clear();
+            self.pending_refusal_sensitive_tool_indices.clear();
             return Vec::new();
         }
-        let events = self.release_initial_tool_input(false);
-        self.apply_output_filters(events)
+        self.refusal_sensitive_tool_deadline_expired = true;
+        // These events have already passed output filters. Drain their prefix before
+        // the unfiltered initial-input release, without filtering or observing twice.
+        let mut events = self.release_refusal_sensitive_tool_events();
+        let initial = self.release_initial_tool_input(false);
+        events.extend(self.apply_output_filters(initial));
+        events
     }
 
     pub fn set_code_execution(
@@ -2348,6 +2373,7 @@ impl StreamContext {
         self.synthetic_thinking_signatures = enabled;
     }
 
+    /// 用本端合成的官方形态签名替换上游 thinking 签名。
     pub fn set_official_thinking_timeline(&mut self, enabled: bool) {
         self.official_thinking_timeline = enabled;
     }
@@ -2447,7 +2473,18 @@ impl StreamContext {
     }
 
     fn apply_output_filters(&mut self, events: Vec<SseEvent>) -> Vec<SseEvent> {
-        // Forced-mode prose filters must not remove sentences from JSON string values.
+        let events = self.filter_output_events(events);
+        self.delivery.observe(&events);
+        if let Some(capture) = self.downstream_text_capture.as_mut() {
+            capture.observe(&events);
+        }
+        events
+    }
+
+    fn filter_output_events(&mut self, events: Vec<SseEvent>) -> Vec<SseEvent> {
+        // First, so later text filters see the structured answer as ordinary text. Forced-mode
+        // prose filters must not remove sentences from JSON string values, so a protected
+        // structured answer is rewritten after the prose filters instead.
         let protect_structured_json = self.protect_structured_json;
         let events = match self
             .structured_output
@@ -2493,10 +2530,46 @@ impl StreamContext {
             Some(rewriter) => rewriter.apply(events),
             None => events,
         };
-        let events = match self.stop_sequence_filter.as_mut() {
+        match self.stop_sequence_filter.as_mut() {
             Some(filter) => filter.apply(events),
             None => events,
-        };
+        }
+    }
+
+    fn is_refusal_sensitive_tool_event(&mut self, event: &SseEvent) -> bool {
+        // toolset 展开出来的客户端工具不参与上游 refusal 抑制：它们不是上游可拒绝的真实工具调用。
+        if event
+            .data
+            .pointer("/content_block/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| self.response_tool_policy.is_toolset_member(name))
+        {
+            return false;
+        }
+        if event.event == "content_block_start"
+            && matches!(
+                event
+                    .data
+                    .pointer("/content_block/type")
+                    .and_then(Value::as_str),
+                Some("tool_use" | "server_tool_use")
+            )
+            && let Some(index) = event.data.get("index").and_then(Value::as_i64)
+            && let Ok(index) = i32::try_from(index)
+        {
+            self.pending_refusal_sensitive_tool_indices.insert(index);
+        }
+        event
+            .data
+            .get("index")
+            .and_then(Value::as_i64)
+            .and_then(|index| i32::try_from(index).ok())
+            .is_some_and(|index| self.pending_refusal_sensitive_tool_indices.contains(&index))
+    }
+
+    fn release_refusal_sensitive_tool_events(&mut self) -> Vec<SseEvent> {
+        self.pending_refusal_sensitive_tool_indices.clear();
+        let events = std::mem::take(&mut self.pending_refusal_sensitive_tool_events);
         self.delivery.observe(&events);
         if let Some(capture) = self.downstream_text_capture.as_mut() {
             capture.observe(&events);
@@ -3185,8 +3258,57 @@ impl StreamContext {
 
     /// 处理 Kiro 事件并转换为 Anthropic SSE 事件
     pub fn process_kiro_event(&mut self, event: &Event) -> Vec<SseEvent> {
-        let events = self.process_kiro_event_unfiltered(event);
-        self.apply_output_filters(events)
+        let unfiltered = self.process_kiro_event_unfiltered(event);
+        if self.upstream_content_filter_refusal.is_some() {
+            self.pending_refusal_sensitive_tool_events.clear();
+            self.pending_refusal_sensitive_tool_indices.clear();
+            return self.apply_output_filters(unfiltered);
+        }
+        if self.refusal_sensitive_tool_deadline_expired {
+            // The current fragment may have crossed the deadline in
+            // hold_initial_tool_input. Its held start/prefix must lead this tail.
+            let mut events = self.release_refusal_sensitive_tool_events();
+            events.extend(self.apply_output_filters(unfiltered));
+            return events;
+        }
+        // toolset 展开的客户端工具不参与上游 refusal 抑制：这类请求直接透传事件。
+        if self.response_tool_policy.has_toolset_members() {
+            return self.apply_output_filters(unfiltered);
+        }
+        let filtered = self.filter_output_events(unfiltered);
+        let mut visible = Vec::new();
+        for event in filtered {
+            let block_index = event
+                .data
+                .get("index")
+                .and_then(Value::as_i64)
+                .and_then(|index| i32::try_from(index).ok());
+            if event.event == "content_block_start"
+                && let Some(index) = block_index
+                && event
+                    .data
+                    .pointer("/content_block/name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| self.response_tool_policy.is_toolset_member(name))
+            {
+                self.toolset_block_indices.insert(index);
+            }
+            let toolset_visible =
+                block_index.is_some_and(|index| self.toolset_block_indices.contains(&index));
+            if !toolset_visible
+                && (self.is_refusal_sensitive_tool_event(&event)
+                    || !self.pending_refusal_sensitive_tool_events.is_empty())
+            {
+                self.pending_refusal_sensitive_tool_events.push(event);
+            } else {
+                visible.push(event);
+            }
+        }
+        self.delivery.observe(&visible);
+        if let Some(capture) = self.downstream_text_capture.as_mut() {
+            capture.observe(&visible);
+        }
+        visible
     }
 
     fn process_kiro_event_unfiltered(&mut self, event: &Event) -> Vec<SseEvent> {
@@ -3256,12 +3378,15 @@ impl StreamContext {
         events: &mut Vec<SseEvent>,
     ) -> bool {
         if tokio::time::Instant::now() >= self.initial_tool_input_deadline {
+            self.refusal_sensitive_tool_deadline_expired = true;
             events.extend(self.release_initial_tool_input(false));
             return false;
         }
         if self.initial_tool_input.is_none() {
+            if !self.response_tool_policy.buffers_initial_tool_input() {
+                return false;
+            }
             if self.initial_tool_input_released
-                || !self.response_tool_policy.buffers_initial_tool_input()
                 || self.has_model_content_block()
                 || self.saw_upstream_assistant_content
                 || self.saw_upstream_reasoning_content
@@ -3514,6 +3639,9 @@ impl StreamContext {
         error_type: impl Into<String>,
         message: impl Into<String>,
     ) {
+        self.pending_code_executions.clear();
+        self.pending_refusal_sensitive_tool_events.clear();
+        self.pending_refusal_sensitive_tool_indices.clear();
         self.upstream_timeout_kind = None;
         let error = (error_type.into(), message.into());
         self.last_stream_error = Some(error.clone());
@@ -4373,6 +4501,11 @@ impl StreamContext {
             return None;
         }
         let (index, block_type) = self.state_manager.active_open_block_for_keepalive()?;
+        // The internal state can be open while its start is withheld for refusal
+        // review. A delta would address an unknown downstream index; use a ping.
+        if self.pending_refusal_sensitive_tool_indices.contains(&index) {
+            return None;
+        }
         let delta = match block_type.as_str() {
             "text" => json!({
                 "type": "text_delta",
@@ -4429,11 +4562,13 @@ impl StreamContext {
         // An account that answers without a signature would otherwise leave the thinking block
         // unsigned, which a signature check reads as a broken protocol. Mint one in that case only:
         // a relayed signature names the upstream model, so it stays the better answer when present.
-        // An official-timeline route must not relay the upstream shape: the minted
-        // envelope replaces it, so the signature names no channel.
+        // An official-timeline route flips that: the relayed shape is exactly what must not reach
+        // the client, so the minted envelope replaces it.
         let signature = if self.official_thinking_timeline && self.synthetic_thinking_signatures {
-            let model = self.signing_model().to_string();
-            synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, &model)
+            synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            )
         } else {
             match self.native_reasoning_signature.as_ref() {
                 Some(signature) if !signature.is_empty() => signature.clone(),
@@ -4858,6 +4993,10 @@ impl StreamContext {
     pub fn take_pending_code_executions(
         &mut self,
     ) -> Vec<super::code_execution::PendingCodeExecution> {
+        if self.has_stream_error() || self.upstream_content_filter_refusal.is_some() {
+            self.pending_code_executions.clear();
+            return Vec::new();
+        }
         std::mem::take(&mut self.pending_code_executions)
     }
 
@@ -5105,6 +5244,13 @@ impl StreamContext {
     {
         let mut events = Vec::new();
 
+        if self.invalid_completed_tool_input
+            && self.stream_error.is_none()
+            && self.upstream_content_filter_refusal.is_none()
+        {
+            self.record_stream_error("api_error", UPSTREAM_INVALID_TOOL_INPUT_DETAIL);
+        }
+
         if self.stream_error.is_none() && self.upstream_content_filter_refusal.is_none() {
             if self.initial_tool_input_failed {
                 self.record_stream_error("api_error", UPSTREAM_INVALID_TOOL_INPUT_DETAIL);
@@ -5146,9 +5292,13 @@ impl StreamContext {
             self.tool_input_buffers.clear();
             self.tool_input_scanners.clear();
             self.pending_tool_starts.clear();
+            self.pending_refusal_sensitive_tool_events.clear();
+            self.pending_refusal_sensitive_tool_indices.clear();
+            self.pending_code_executions.clear();
         } else if self.stream_error.is_none() {
             events.extend(self.flush_incomplete_tool_input_buffers());
             events.extend(self.flush_pending_tool_starts());
+            events.extend(self.release_refusal_sensitive_tool_events());
             // The streaming caller drains after every event, so only a call flushed here at EOF
             // can still be pending; its input never arrived. Never spawn a process on this path.
             for pending in std::mem::take(&mut self.pending_code_executions) {
@@ -5160,6 +5310,9 @@ impl StreamContext {
             // errmm-12：流以错误结束时，input 不完整的工具调用不能被当成完整调用补全。
             // 未开块的直接丢弃；已开块的在下面保持打开，下游只会看到 error 事件。
             self.pending_tool_starts.clear();
+            self.pending_refusal_sensitive_tool_events.clear();
+            self.pending_refusal_sensitive_tool_indices.clear();
+            self.pending_code_executions.clear();
         }
 
         // Flush thinking_buffer 中的剩余内容
@@ -6350,7 +6503,8 @@ mod tests {
             stop: true,
         });
 
-        let events = ctx.process_kiro_event(&tool_event);
+        let mut events = ctx.process_kiro_event(&tool_event);
+        events.extend(ctx.generate_final_events());
 
         // content_block_start 中的 name 应该是原始长名称
         let start_event = events
@@ -6826,6 +6980,44 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn official_timeline_replaces_relayed_native_signature() {
+        use crate::kiro::model::events::ReasoningContentEvent;
+
+        let relayed = "sig";
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
+        ctx.set_synthetic_thinking_signatures(true);
+        ctx.set_official_thinking_timeline(true);
+        let mut events = ctx.generate_initial_events();
+        events.extend(
+            ctx.process_kiro_event(&Event::ReasoningContent(ReasoningContentEvent {
+                text: "native reasoning".to_string(),
+                signature: Some(relayed.to_string()),
+                redacted_content: None,
+            })),
+        );
+        events.extend(ctx.process_assistant_response_for_test("answer"));
+        events.extend(ctx.generate_final_events());
+
+        let signature = events
+            .iter()
+            .find(|event| {
+                event.event == "content_block_delta"
+                    && event.data["delta"]["type"] == "signature_delta"
+            })
+            .map(|event| {
+                event.data["delta"]["signature"]
+                    .as_str()
+                    .unwrap_or_default()
+            })
+            .expect("signature delta should be emitted");
+        assert_ne!(signature, relayed);
+        assert!(
+            crate::anthropic::signature::is_synthetic_thinking_signature(signature),
+            "official timeline must serve a minted envelope, not the relayed one"
         );
     }
 
@@ -8917,6 +9109,7 @@ mod tests {
                     index == last,
                 )));
             }
+            events.extend(ctx.generate_final_events());
             let forwarded = collect_delta_text(&events, "input_json_delta", "partial_json");
             let label = format!("fragments={fragments:?}");
             assert_eq!(
@@ -9150,8 +9343,8 @@ mod tests {
                 .iter()
                 .filter(|event| event.event == "content_block_stop")
                 .count(),
-            1,
-            "only the valid first tool may have closed"
+            0,
+            "a later invalid tool makes the whole uncommitted tool batch unsafe"
         );
         assert!(events.iter().any(|event| event.event == "error"));
         assert!(events.iter().all(|event| event.event != "message_stop"));
@@ -9342,19 +9535,11 @@ mod tests {
             ctx.record_stream_error("api_error", "upstream stream idle timeout");
             all_events.extend(ctx.generate_final_events());
 
-            let tool_index = all_events
-                .iter()
-                .find(|e| {
-                    e.event == "content_block_start"
-                        && e.data["content_block"]["type"] == "tool_use"
-                })
-                .and_then(|e| e.data["index"].as_i64())
-                .expect("partial tool_use block started");
             assert!(
-                !all_events.iter().any(|e| {
-                    e.event == "content_block_stop" && e.data["index"].as_i64() == Some(tool_index)
+                all_events.iter().all(|e| {
+                    e.data.pointer("/content_block/type") != Some(&Value::String("tool_use".into()))
                 }),
-                "round {round}: incomplete tool_use must not be stopped"
+                "round {round}: incomplete tool_use is withheld and never completed"
             );
             let text_index = all_events
                 .iter()
@@ -10911,14 +11096,14 @@ mod tests {
         for round in 0..5 {
             let mut ctx = StreamContext::new_with_thinking("test-model", 8, false, HashMap::new());
             let mut events = ctx.generate_initial_events();
-            events.extend(
-                ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
+            events.extend(ctx.process_kiro_event(&Event::ToolUse(
+                crate::kiro::model::events::ToolUseEvent {
                     name: "Bash".to_string(),
                     tool_use_id: format!("tooluse_refused_{round}"),
                     input: r#"{"command": "rm -"#.to_string(),
                     stop: false,
-                }),
-            );
+                },
+            )));
             events.extend(ctx.process_kiro_event(&content_filtered_metadata(true)));
             events.extend(ctx.generate_final_events());
 
@@ -10930,13 +11115,68 @@ mod tests {
                 events.iter().all(|event| event.event != "error"),
                 "round {round}: a cut-off tool call must not surface as a JSON error"
             );
-            // The partial delta already streamed before the refusal stays as is; nothing is
-            // appended or repaired into a "complete" call after the refusal.
+            // Tool arguments are withheld until the same attempt has a clean terminal result.
             let input_deltas = events
                 .iter()
                 .filter(|event| event.data["delta"]["type"] == "input_json_delta")
                 .count();
-            assert_eq!(input_deltas, 1, "round {round}");
+            assert_eq!(input_deltas, 0, "round {round}");
+        }
+    }
+
+    #[test]
+    fn complete_tool_blocks_wait_for_clean_terminal_and_are_discarded_on_refusal() {
+        for code_execution in [false, true] {
+            let mut ctx = StreamContext::new_with_thinking("test-model", 8, false, HashMap::new());
+            if code_execution {
+                ctx.set_code_execution(Some(crate::model::config::CodeExecutionConfig::default()));
+            }
+            let mut events = ctx.generate_initial_events();
+            events.extend(
+                ctx.process_kiro_event(&Event::ToolUse(crate::kiro::model::events::ToolUseEvent {
+                    name: if code_execution {
+                        "code_execution"
+                    } else {
+                        "Bash"
+                    }
+                    .into(),
+                    tool_use_id: "toolu_sensitive".into(),
+                    input: if code_execution {
+                        r#"{"code":"print('must-not-run')"}"#.into()
+                    } else {
+                        r#"{"command":"printf must-not-run"}"#.into()
+                    },
+                    stop: true,
+                })),
+            );
+            assert!(
+                events.iter().all(|event| {
+                    !matches!(
+                        event
+                            .data
+                            .pointer("/content_block/type")
+                            .and_then(Value::as_str),
+                        Some("tool_use" | "server_tool_use")
+                    )
+                }),
+                "tool blocks are withheld until the attempt has a clean terminal result"
+            );
+
+            events.extend(ctx.process_kiro_event(&content_filtered_metadata(true)));
+            assert!(ctx.take_pending_code_executions().is_empty());
+            events.extend(ctx.generate_final_events());
+
+            assert_eq!(
+                final_stop_reason(&events).as_deref(),
+                Some(REFUSAL_STOP_REASON)
+            );
+            assert!(events.iter().all(|event| {
+                event.data.pointer("/content_block/type") != Some(&Value::String("tool_use".into()))
+                    && event.data.pointer("/content_block/type")
+                        != Some(&Value::String("server_tool_use".into()))
+                    && !event.data.to_string().contains("toolu_sensitive")
+                    && !event.data.to_string().contains("must-not-run")
+            }));
         }
     }
 
@@ -11611,9 +11851,10 @@ mod initial_tool_guard_tests {
             assert!(!ctx.has_emitted_content());
         }
         let mut events = ctx.process_kiro_event(&tool("toolu_write", "Write", "", true));
-        assert!(ctx.has_delivered_answer());
+        assert!(!ctx.has_delivered_answer());
         assert!(ctx.upstream_terminal_failure_detail().is_none());
         events.extend(ctx.generate_final_events());
+        assert!(ctx.has_delivered_answer());
         assert_eq!(input(&events), fragments.concat());
         assert_eq!(
             events
@@ -11785,19 +12026,38 @@ mod initial_tool_guard_tests {
         ] {
             let mut ctx = context();
             assert!(
-                ctx.process_kiro_event(&tool("toolu_first", "Write", "{\"content\":", false))
-                    .is_empty()
+                ctx.process_kiro_event(&tool(
+                    "toolu_first",
+                    "Write",
+                    r#"{"content":"first"}"#,
+                    true,
+                ))
+                .is_empty()
             );
-            let events = ctx.process_kiro_event(&boundary);
-            let first = events
+            let mut events = ctx.process_kiro_event(&boundary);
+            events.extend(ctx.generate_final_events());
+            let starts = events
                 .iter()
-                .position(|e| e.data["content_block"]["type"] == "tool_use")
-                .unwrap();
-            assert_eq!(events[first].data["content_block"]["name"], "Write");
-            assert_eq!(
-                events[first + 1].data["delta"]["partial_json"],
-                "{\"content\":"
-            );
+                .filter(|event| {
+                    event.event == "content_block_start"
+                        && event.data["content_block"]["type"] == "tool_use"
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(starts[0].data["content_block"]["name"], "Write");
+            let first_index = starts[0].data["index"].as_i64().unwrap();
+            let first_input = events
+                .iter()
+                .filter(|event| {
+                    event.data.get("index").and_then(Value::as_i64) == Some(first_index)
+                })
+                .filter_map(|event| {
+                    event
+                        .data
+                        .pointer("/delta/partial_json")
+                        .and_then(Value::as_str)
+                })
+                .collect::<String>();
+            assert_eq!(first_input, r#"{"content":"first"}"#);
             assert!(ctx.has_emitted_content());
             assert!(ctx.initial_tool_input.is_none());
         }
@@ -11812,7 +12072,9 @@ mod initial_tool_guard_tests {
         ] {
             let mut ctx = context();
             let _ = ctx.process_kiro_event(&prior);
-            let events = ctx.process_kiro_event(&tool("toolu_after", "Write", "{", false));
+            let mut events =
+                ctx.process_kiro_event(&tool("toolu_after", "Write", r#"{"key":"value"}"#, true));
+            events.extend(ctx.generate_final_events());
             assert!(
                 events
                     .iter()
@@ -11834,7 +12096,8 @@ mod initial_tool_guard_tests {
                 .is_empty()
         );
         let tail = "last bytes\"}";
-        let events = ctx.process_kiro_event(&tool("toolu_large", "Write", tail, true));
+        let mut events = ctx.process_kiro_event(&tool("toolu_large", "Write", tail, true));
+        events.extend(ctx.generate_final_events());
         assert!(ctx.initial_tool_input.is_none());
         assert_eq!(input(&events), prefix + tail);
         assert_eq!(
@@ -11866,6 +12129,7 @@ mod initial_tool_guard_tests {
         );
         let mut events = ctx.process_kiro_event(&tool("toolu_live", "Write", "}", true));
         events.extend(ctx.process_kiro_event(&tool("toolu_more", "Read", "{}", true)));
+        events.extend(ctx.generate_final_events());
         assert_eq!(
             events
                 .iter()
@@ -11881,11 +12145,9 @@ mod initial_tool_guard_tests {
     fn initial_tool_guard_default_haiku_and_server_tools_keep_existing_behavior() {
         let mut ctx =
             StreamContext::new_with_thinking("claude-haiku-4-5", 1, false, HashMap::new());
-        assert!(
-            ctx.process_kiro_event(&tool("toolu_haiku", "Write", "{", false))
-                .iter()
-                .any(|e| e.event == "content_block_start")
-        );
+        let _ = ctx.process_kiro_event(&tool("toolu_haiku", "Write", r#"{"key":"value"}"#, true));
+        let events = ctx.generate_final_events();
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
         let mut ctx = context();
         ctx.set_code_execution(Some(crate::model::config::CodeExecutionConfig::default()));
         let _ = ctx.process_kiro_event(&tool(
@@ -11912,6 +12174,216 @@ mod phase2_tests {
         let unknown = refusal_stop_details("CONTENT_FILTERED");
         assert_eq!(unknown["category"], serde_json::Value::Null);
         assert_eq!(unknown["explanation"], serde_json::Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod refusal_tool_order_regressions {
+    use super::*;
+
+    fn context() -> StreamContext {
+        let mut ctx = StreamContext::new_with_thinking("public-model", 100, true, HashMap::new());
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_buffer_initial_tool_input(false);
+        ctx.set_response_tool_policy(&policy);
+        let _ = ctx.generate_initial_events();
+        ctx
+    }
+
+    fn tool(id: &str, input: &str, stop: bool) -> Event {
+        Event::ToolUse(crate::kiro::model::events::ToolUseEvent {
+            name: "Write".into(),
+            tool_use_id: id.into(),
+            input: input.into(),
+            stop,
+        })
+    }
+
+    fn expire(ctx: &mut StreamContext) {
+        ctx.initial_tool_input_deadline = tokio::time::Instant::now();
+    }
+
+    fn assert_complete_tools(events: &[SseEvent], expected: usize) {
+        let mut open = HashMap::<i64, String>::new();
+        let mut complete = 0;
+        for e in events {
+            let index = e.data["index"].as_i64().unwrap_or(-1);
+            match e.event.as_str() {
+                "content_block_start" if e.data["content_block"]["type"] == "tool_use" => {
+                    assert!(
+                        e.data["content_block"]["id"]
+                            .as_str()
+                            .is_some_and(|v| !v.is_empty())
+                    );
+                    assert_eq!(e.data["content_block"]["name"], "Write");
+                    assert!(
+                        open.insert(index, String::new()).is_none(),
+                        "duplicate start"
+                    );
+                }
+                "content_block_delta" if e.data["delta"]["type"] == "input_json_delta" => {
+                    open.get_mut(&index)
+                        .expect("tool delta before start")
+                        .push_str(e.data["delta"]["partial_json"].as_str().unwrap());
+                }
+                "content_block_stop" if open.contains_key(&index) => {
+                    let input = open.remove(&index).unwrap();
+                    assert!(serde_json::from_str::<Value>(&input).unwrap().is_object());
+                    complete += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(open.is_empty(), "tool left open");
+        assert_eq!(complete, expected);
+    }
+
+    #[test]
+    fn deadline_same_fragment_releases_held_start_before_current_tail() {
+        let mut ctx = context();
+        let mut events = ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_slow", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn hidden_tool_keepalive_uses_ping_until_start_is_released() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false))
+                .is_empty()
+        );
+        assert!(ctx.claude_code_noop_delta_keepalive_event().is_none());
+        assert!(ctx.pending_initial_tool_input_deadline().is_some());
+    }
+
+    #[test]
+    fn timer_releases_pending_prefix_without_initial_input_or_new_fragment() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_slow", r#"{"content":"#, false))
+                .is_empty()
+        );
+        assert!(ctx.initial_tool_input.is_none());
+        expire(&mut ctx);
+        let mut events = ctx.flush_initial_tool_input_deadline();
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
+        assert!(ctx.flush_initial_tool_input_deadline().is_empty());
+        events.extend(ctx.process_kiro_event(&tool("toolu_slow", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn eof_before_deadline_releases_tool_once_without_regression() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_fast", r#"{"content":"done"}"#, true))
+                .is_empty()
+        );
+        assert!(!ctx.has_delivered_answer());
+        let events = ctx.generate_final_events();
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn refusal_and_error_discard_held_tool_and_preserve_raw_metering() {
+        for refusal in [false, true] {
+            let mut ctx = context();
+            let _ = ctx.process_kiro_event(&tool("toolu_held", r#"{"content":"done"}"#, true));
+            let _ = ctx.process_kiro_event(&Event::Metering(
+                serde_json::from_value(json!({"usage":0.125})).unwrap(),
+            ));
+            let mut events = if refusal {
+                ctx.process_kiro_event(&Event::Metadata(serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}})).unwrap()))
+            } else {
+                ctx.process_kiro_event(&Event::Error {
+                    error_code: "upstream".into(),
+                    error_message: "failed".into(),
+                })
+            };
+            expire(&mut ctx);
+            events.extend(ctx.flush_initial_tool_input_deadline());
+            events.extend(ctx.generate_final_events());
+            assert!(
+                events
+                    .iter()
+                    .all(|e| e.data["content_block"]["type"] != "tool_use")
+            );
+            assert!(!ctx.has_delivered_answer());
+            assert_eq!(ctx.kiro_metering_usage(), Some(0.125));
+            assert!(ctx.pending_refusal_sensitive_tool_events.is_empty());
+        }
+    }
+
+    #[test]
+    fn two_tools_straddling_deadline_preserve_each_block_order() {
+        let mut ctx = context();
+        let mut events =
+            ctx.process_kiro_event(&tool("toolu_first", r#"{"content":"first"}"#, true));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool(
+            "toolu_second",
+            r#"{"content":"second"}"#,
+            true,
+        )));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 2);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn interleaved_tools_crossing_deadline_keep_independent_inputs() {
+        let mut ctx = context();
+        let mut events = ctx.process_kiro_event(&tool("toolu_first", r#"{"content":"#, false));
+        events.extend(ctx.process_kiro_event(&tool("toolu_second", r#"{"content":"#, false)));
+        assert!(events.is_empty());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_first", r#""first"}"#, true)));
+        events.extend(ctx.process_kiro_event(&tool("toolu_second", r#""second"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 2);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn thinking_then_slow_tool_preserves_visible_protocol_and_delivery() {
+        let mut ctx = context();
+        ctx.set_omit_thinking_display(true, false);
+        let mut events = ctx.process_kiro_event(&Event::ReasoningContent(
+            serde_json::from_value(json!({"text":"private reasoning"})).unwrap(),
+        ));
+        events.extend(ctx.process_kiro_event(&tool("toolu_after", r#"{"content":"#, false)));
+        assert!(ctx.claude_code_noop_delta_keepalive_event().is_none());
+        expire(&mut ctx);
+        events.extend(ctx.process_kiro_event(&tool("toolu_after", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
+        assert!(!events.iter().any(|e| {
+            e.data["delta"]["thinking"]
+                .as_str()
+                .is_some_and(|v| v.contains("private reasoning"))
+        }));
+    }
+
+    #[test]
+    fn already_expired_tool_path_keeps_regular_streaming() {
+        let mut ctx = context();
+        expire(&mut ctx);
+        let mut events = ctx.process_kiro_event(&tool("toolu_late", r#"{"content":"#, false));
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
+        events.extend(ctx.process_kiro_event(&tool("toolu_late", r#""done"}"#, true)));
+        events.extend(ctx.generate_final_events());
+        assert_complete_tools(&events, 1);
+        assert!(ctx.has_delivered_answer());
     }
 }
 

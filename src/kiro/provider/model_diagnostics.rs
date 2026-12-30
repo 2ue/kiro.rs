@@ -218,6 +218,7 @@ mod tests {
 #[cfg(test)]
 mod integration_tests {
     use super::*;
+    use crate::http_client::ProxyConfig;
     use axum::{
         Json, Router,
         extract::{Query, State},
@@ -267,7 +268,7 @@ mod integration_tests {
             }
             assert_eq!(
                 headers["x-amz-target"],
-                "AmazonCodeWhispererService.ListAvailableModels"
+                "KiroControlPlaneBearerService.ListAvailableModels"
             );
         } else {
             assert_eq!(origin, "AI_EDITOR");
@@ -352,7 +353,7 @@ mod integration_tests {
         }));
         assert_eq!(
             provider.token_manager.runtime_config().default_endpoint,
-            "ide"
+            "cli"
         );
         assert!(
             provider
@@ -385,7 +386,12 @@ mod integration_tests {
         );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("cli".into(), Arc::new(CliEndpoint::new()));
-        let api_provider = KiroProvider::with_proxy(manager, None, endpoints, "cli".into());
+        let api_provider = KiroProvider::with_proxy(
+            manager,
+            Some(ProxyConfig::new(ProxyConfig::DIRECT)),
+            endpoints,
+            "cli".into(),
+        );
         let api_report = api_provider.diagnose_model_access(1).await.unwrap();
         assert_eq!(api_report.sources[0].status, "unsupported");
         assert_eq!(api_report.sources[0].http_sends, 0);

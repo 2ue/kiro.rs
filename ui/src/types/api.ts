@@ -42,6 +42,7 @@ export interface CredentialFacetsResponse {
   accountError: number
   unknown: number
   healthById: Record<number, CredentialHealthStatus>
+  disabledReasonCounts: Record<string, number>
   updatedAt: string
 }
 
@@ -70,6 +71,8 @@ export interface CredentialSummaryResponse {
 
 export interface SystemVersionResponse {
   version: string
+  /** 发布构建烧录的 tag（如 v0.0.344-4b3b7d7）；本地构建没有该字段。 */
+  buildTag?: string
 }
 
 export interface ScoreProfileRow {
@@ -135,6 +138,7 @@ export interface CredentialsPageQuery {
   rpm?: number
   concurrency?: number
   status?: string
+  disabledReason?: string
   enabled?: boolean
   runtimeStatus?: string
   authMethod?: string
@@ -685,6 +689,9 @@ export interface AddCredentialRequest {
   authRegion?: string
   apiRegion?: string
   machineId?: string
+  kiroVersion?: string
+  systemVersion?: string
+  nodeVersion?: string
   proxyUrl?: string
   proxyUsername?: string
   proxyPassword?: string
@@ -2220,6 +2227,7 @@ export type InjectionId =
   | 'toolChoiceTurnReminder'
   | 'webSearchGuidance'
   | 'emptyTurnNudge'
+  | 'integerOutputConstraint'
 
 export type InjectionTextKey =
   | 'taskQuality'
@@ -2835,6 +2843,12 @@ export interface RuntimeConfig {
   kiroUpstreamRegionRotationEnabled: boolean
   /** 允许 Region rotation 使用与 Profile ARN 区域不一致的候选。 */
   kiroRegionProfileArnMismatchAllowed: boolean
+  /** 全局默认端点：cli / ide / cli-responses / ide-responses / responses / runtime / codewhisperer / amazonq。 */
+  defaultEndpoint: string
+  /** CLI 协议版本：legacy（generateAssistantResponse）或 responses（/v1/responses）。 */
+  cliProtocolVersion: string
+  /** IDE 协议版本：legacy（generateAssistantResponse）或 responses（/v1/responses）。 */
+  ideProtocolVersion: string
   /** 同一认证类型的协议端点故障转移开关。 */
   kiroEndpointFallbackEnabled: boolean
   /** 协议端点候选顺序，例如 ide, runtime。 */
@@ -2842,6 +2856,18 @@ export interface RuntimeConfig {
   localBerserkModeEnabled: boolean
   localBerserkMaxRounds: number
   localBerserkRoundDelayMs: number
+  /** 账号防封总开关：关闭后会话粘性与请求抖动全部停用。 */
+  accountProtectionEnabled: boolean
+  /** 会话粘住账号：同一会话固定由同一账号处理。 */
+  accountProtectionSessionStickyEnabled: boolean
+  /** 上游请求节拍抖动开关。 */
+  accountProtectionRequestJitterEnabled: boolean
+  /** 请求节拍抖动最小毫秒数。 */
+  accountProtectionRequestJitterMinMs: number
+  /** 请求节拍抖动最大毫秒数。 */
+  accountProtectionRequestJitterMaxMs: number
+  /** 丢弃会话消息里注入的系统提示块（如 AGENTS.md 全文）。 */
+  stripSystemRemindersEnabled: boolean
   credentialInFlightLeaseMaxSecs: number
   dispatchGlobalMaxConcurrentRequests: number
   dispatchMaxQueuedRequests: number
@@ -2905,6 +2931,7 @@ export interface RuntimeConfig {
   forceHideThinking: boolean
   reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
   requestScreening: RequestScreeningConfig
+  screeningRevision?: string
   thinkingPolicy: ThinkingPolicyConfig
   exposeProxyWarnings: boolean
   auditLogRetentionEnabled: boolean
@@ -2939,6 +2966,7 @@ export interface RequestApiKeyItem {
   primary: boolean
   name: string
   enabled: boolean
+  trustedInternalProbe: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits: KeyUsageLimit[]
 }
@@ -2972,6 +3000,7 @@ export interface CreateRequestApiKeyRequest {
   enabled?: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits?: KeyUsageLimit[]
+  trustedInternalProbe?: boolean
 }
 
 export interface UpdateRequestApiKeyRequest {
@@ -2980,6 +3009,7 @@ export interface UpdateRequestApiKeyRequest {
   enabled?: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits?: KeyUsageLimit[]
+  trustedInternalProbe?: boolean
 }
 
 export interface UpdateAdminApiKeyRequest {
@@ -3696,6 +3726,10 @@ export interface ScreeningSequence {
 }
 export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
+  /** 禁用的规则不参与筛查与试测，与命中动作无关。 */
+  enabled?: boolean
+  /** 命中后转池覆盖：继承全局 / 总是允许 / 禁止转池。 */
+  transferOverride?: boolean | null
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
   requiredUserPatterns?: string[]
   requiredUserRawFullMatch?: boolean
@@ -3707,6 +3741,8 @@ export interface ScreeningRule {
 }
 export interface SessionProtectionConfig {
   enabled: boolean
+  matchHistoryPrefix?: boolean
+  requireDownstreamUser?: boolean
   blockOnLocalRule: boolean
   blockContentFilteredSession: boolean
   blockCyberSession: boolean
@@ -3717,9 +3753,91 @@ export interface SessionProtectionConfig {
   nonRetryableLocalInterception?: boolean
   upstreamErrorMarkers: string[]
   blockMatchedErrorSession: boolean
-  handlingFee: { enabled: boolean; amountUsd: string; mode?: 'usd' | 'output_tokens'; outputTokens?: number }
+  handlingFee: {
+    enabled: boolean
+    amountUsd: string
+    mode?: 'usd' | 'output_tokens'
+    outputTokens?: number
+    maxAddedOutputTokens?: number
+    chargeableReasons?: UpstreamHandlingFeeReason[]
+  }
 }
-export interface RequestScreeningConfig { rules: ScreeningRule[]; sessionProtection?: SessionProtectionConfig }
+export type UpstreamHandlingFeeReason = 'content_filtered' | 'cyber' | 'local_rule' | 'third_party_moderation' | 'existing_session_hold'
+export interface GlobalScreeningPolicy {
+  enabled: boolean
+  localPoolEnabled: boolean
+  externalPoolEnabled: boolean
+  riskFallbackEnabled: boolean
+  /** 各类命中信号是否允许转免检池；与 riskFallbackEnabled 同时生效。 */
+  transferOnLocalRule?: boolean
+  transferOnContentFiltered?: boolean
+  transferOnModelAccess?: boolean
+  transferOnCyber?: boolean
+  transferOnSessionHold?: boolean
+}
+export type ThirdPartyModerationProvider = 'open_ai' | 'type_safe' | 'aliyun_guardrails' | 'qwen3_guard'
+export interface ThirdPartyModerationConfig {
+  enabled: boolean
+  provider: ThirdPartyModerationProvider
+  baseUrl: string
+  model: string
+  apiKeyConfigured: boolean
+  aliyunAccessKeyConfigured: boolean
+  aliyunAccessKeyIdMasked: string
+  aliyunAccessKeySecretConfigured: boolean
+  apiKey?: string
+  aliyunAccessKeyId?: string
+  aliyunAccessKeySecret?: string
+  clearApiKey?: boolean
+  clearAliyunAccessKey?: boolean
+  aliyunRegion: string
+  scopes: ScreeningScope[]
+  action: 'block' | 'observe'
+  timeoutMs: number
+  maxInputChars: number
+  blockThresholdPercent: number
+  /** 媒体内容送审方式：剥离（默认）或保留占位标记。 */
+  mediaMode?: 'strip' | 'placeholder'
+  /** 同时审核上限，0 = 不限；满员的请求自动溢出到其他渠道。 */
+  maxConcurrent?: number
+}
+export interface ModerationChannel {
+  id: string
+  name: string
+  weight: number
+  reviewThresholdPercent?: number
+  qwenActions?: {
+    safe: 'pass' | 'force_review'
+    controversial: 'observe' | 'force_review' | 'block'
+    unsafe: 'observe' | 'force_review' | 'block'
+  }
+  config: ThirdPartyModerationConfig
+}
+export interface ModerationStage {
+  mode: 'parallel' | 'weighted' | 'failover'
+  onFailure?: 'reject' | 'allow' | 'next_stage'
+  samplePercent: number
+  includeSuspicious: boolean
+  historyReview?: {
+    windowMinutes: number
+    minRequests: number
+    samplePercent: number
+    includeUpstream: boolean
+  }
+  channels: ModerationChannel[]
+}
+export interface RequestScreeningConfig {
+  /** Missing preserves the pre-upgrade policy; it is not an explicit Off. */
+  globalPolicy?: GlobalScreeningPolicy
+  schemaVersion?: 2
+  rules: ScreeningRule[]
+  sessionProtection?: SessionProtectionConfig
+  thirdPartyModeration: ThirdPartyModerationConfig
+  moderationStages?: ModerationStage[]
+  observeOnly?: boolean
+  /** 审核渠道故障或整体无法判定时的处置方式。 */
+  evaluationFailureAction?: 'service_unavailable' | 'allow' | 'transfer_fallback' | 'reject_bad_request'
+}
 
 export interface ThinkingDefaults {
   computation: 'preserve' | 'official' | 'enabled' | 'disabled'

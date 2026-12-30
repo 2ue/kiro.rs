@@ -59,6 +59,7 @@ pub struct CredentialsPageQueryParams {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -81,6 +82,7 @@ impl From<CredentialsPageQueryParams> for super::service::CredentialListQuery {
             rpm: params.rpm,
             concurrency: params.concurrency,
             status: non_blank(params.status),
+            disabled_reason: non_blank(params.disabled_reason),
             enabled: params.enabled,
             runtime_status: non_blank(params.runtime_status),
             auth_method: non_blank(params.auth_method),
@@ -297,6 +299,7 @@ pub async fn restore_score_profile(
 pub async fn get_system_version() -> Json<SystemVersionResponse> {
     Json(SystemVersionResponse {
         version: env!("CARGO_PKG_VERSION"),
+        build_tag: option_env!("KIRO_RELEASE_TAG"),
     })
 }
 
@@ -1520,8 +1523,18 @@ pub async fn preview_request_screening(
 /// 更新运行时全局配置
 pub async fn update_runtime_config(
     State(state): State<AdminState>,
-    Json(payload): Json<UpdateRuntimeConfigRequest>,
+    payload: Result<Json<UpdateRuntimeConfigRequest>, axum::extract::rejection::JsonRejection>,
 ) -> impl IntoResponse {
+    let payload = match payload {
+        Ok(Json(payload)) => payload,
+        Err(error) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error":error.body_text()})),
+            )
+                .into_response();
+        }
+    };
     match state.service.update_runtime_config(payload) {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -1828,6 +1841,7 @@ fn export_credentials_filter(
         rpm: query.rpm,
         concurrency: query.concurrency,
         status,
+        disabled_reason: non_blank(query.disabled_reason.clone()),
         enabled: query.enabled,
         runtime_status: non_blank(query.runtime_status.clone()),
         auth_method: non_blank(query.auth_method.clone()),
@@ -1841,6 +1855,7 @@ fn export_credentials_filter(
         || filter.q.is_some()
         || filter.credential_id.is_some()
         || filter.account.is_some()
+        || filter.disabled_reason.is_some()
         || filter.region.is_some()
         || filter.model.is_some()
         || filter.endpoint.is_some()

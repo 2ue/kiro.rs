@@ -442,6 +442,8 @@ pub struct CredentialFacetsResponse {
     pub account_error: usize,
     pub unknown: usize,
     pub health_by_id: std::collections::HashMap<u64, &'static str>,
+    /// Exact structured disable reason counts under the other active filters.
+    pub disabled_reason_counts: std::collections::HashMap<String, usize>,
     pub updated_at: String,
 }
 
@@ -683,6 +685,8 @@ pub struct ExportCredentialsQuery {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    /// Exact structured disable reason, e.g. `NoClaudeModels`.
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -805,6 +809,18 @@ pub struct SetCredentialRegionsRequest {
     pub api_region: Option<Option<String>>,
 }
 
+fn deserialize_request_screening_update<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::model::request_screening::RequestScreeningUpdate>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(serde::de::Error::custom("requestScreening不能为null"));
+    }
+    Ok(Some(
+        crate::model::request_screening::RequestScreeningUpdate(value),
+    ))
+}
+
 fn deserialize_optional_f64_update<'de, D>(deserializer: D) -> Result<Option<Option<f64>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -855,6 +871,15 @@ pub struct UpdateCredentialAuthRequest {
     pub api_region: Option<String>,
     #[serde(default)]
     pub machine_id: Option<String>,
+    /// 凭据级 Kiro IDE 客户端版本（可选；留空继承全局）
+    #[serde(default, alias = "kiro_version")]
+    pub kiro_version: Option<String>,
+    /// 凭据级系统版本串（可选；留空继承全局）
+    #[serde(default, alias = "system_version")]
+    pub system_version: Option<String>,
+    /// 凭据级 Node 版本（可选；留空继承全局）
+    #[serde(default, alias = "node_version")]
+    pub node_version: Option<String>,
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
@@ -1088,9 +1113,9 @@ pub struct AddCredentialRequest {
     #[serde(default)]
     pub model_filter_mode: crate::model::model_support::ModelFilterMode,
 
-    /// API Key 凭据新增时是否自动请求上游模型列表并写入 supported_models。
+    /// 新增账号时是否自动查询模型并写入空白准入列表。保留手动限制。
     ///
-    /// None 表示使用调用入口的默认行为；单账号新增保持旧行为自动发现，批量导入默认关闭。
+    /// None 表示使用调用入口的默认行为；单账号新增仅 API Key 默认自动发现，批量导入默认关闭。
     #[serde(default, alias = "auto_discover_supported_models")]
     pub auto_discover_supported_models: Option<bool>,
 
@@ -1110,6 +1135,18 @@ pub struct AddCredentialRequest {
     /// 未配置时回退到 config.json 的 machineId
     #[serde(alias = "machine_id")]
     pub machine_id: Option<String>,
+
+    /// 凭据级 Kiro IDE 客户端版本（可选；留空继承全局）
+    #[serde(default, alias = "kiro_version")]
+    pub kiro_version: Option<String>,
+
+    /// 凭据级系统版本串（可选；留空继承全局）
+    #[serde(default, alias = "system_version")]
+    pub system_version: Option<String>,
+
+    /// 凭据级 Node 版本（可选；留空继承全局）
+    #[serde(default, alias = "node_version")]
+    pub node_version: Option<String>,
 
     /// 用户邮箱（可选，用于前端显示）
     pub email: Option<String>,
@@ -1308,7 +1345,7 @@ pub struct BatchCredentialImportRequest {
     pub duplicate_mode: BatchCredentialImportDuplicateMode,
     #[serde(default)]
     pub continue_on_error: bool,
-    /// 批量导入时是否自动发现 API Key 支持模型并写入模型白名单。默认关闭，避免导入后意外加模型限制。
+    /// 批量导入时是否自动发现账号支持模型并写入模型白名单。默认关闭，避免导入后意外加模型限制。
     #[serde(default)]
     pub auto_discover_supported_models: bool,
     pub credentials: Vec<AddCredentialRequest>,
@@ -1867,6 +1904,9 @@ pub struct ScoreProfileRestoreResponse {
 pub struct SystemVersionResponse {
     /// 当前服务版本，来自 Cargo package version。
     pub version: &'static str,
+    /// 发布构建烧录的 tag（如 `v0.0.344-4b3b7d7`）；本地/无标注构建为空。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build_tag: Option<&'static str>,
 }
 
 /// 设置负载均衡模式请求
@@ -1902,6 +1942,7 @@ pub struct RequestApiKeyItem {
     pub primary: bool,
     pub name: String,
     pub enabled: bool,
+    pub trusted_internal_probe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_admission: Option<RequestAdmissionConfig>,
     pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
@@ -1947,6 +1988,8 @@ pub struct CreateRequestApiKeyRequest {
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
     pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    #[serde(default)]
+    pub trusted_internal_probe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1963,6 +2006,8 @@ pub struct UpdateRequestApiKeyRequest {
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
     pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    #[serde(default)]
+    pub trusted_internal_probe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2088,11 +2133,20 @@ pub struct RuntimeConfigResponse {
     pub credential_prompt_logic_retry_max_attempts: u32,
     pub kiro_upstream_region_rotation_enabled: bool,
     pub kiro_region_profile_arn_mismatch_allowed: bool,
+    pub default_endpoint: String,
+    pub cli_protocol_version: String,
+    pub ide_protocol_version: String,
     pub kiro_endpoint_fallback_enabled: bool,
     pub kiro_endpoint_fallback_order: Vec<String>,
     pub local_berserk_mode_enabled: bool,
     pub local_berserk_max_rounds: u32,
     pub local_berserk_round_delay_ms: u64,
+    pub account_protection_enabled: bool,
+    pub account_protection_session_sticky_enabled: bool,
+    pub account_protection_request_jitter_enabled: bool,
+    pub account_protection_request_jitter_min_ms: u64,
+    pub account_protection_request_jitter_max_ms: u64,
+    pub strip_system_reminders_enabled: bool,
     pub credential_in_flight_lease_max_secs: u64,
     pub dispatch_global_max_concurrent_requests: u32,
     pub dispatch_max_queued_requests: u32,
@@ -2156,7 +2210,8 @@ pub struct RuntimeConfigResponse {
     pub extract_thinking: bool,
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
-    pub request_screening: crate::model::config::RequestScreeningConfig,
+    pub request_screening: crate::model::request_screening::RequestScreeningConfigResponse,
+    pub screening_revision: String,
     pub thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     pub expose_proxy_warnings: bool,
     pub audit_log_retention_enabled: bool,
@@ -2328,6 +2383,12 @@ pub struct UpdateRuntimeConfigRequest {
     #[serde(default)]
     pub kiro_region_profile_arn_mismatch_allowed: Option<bool>,
     #[serde(default)]
+    pub default_endpoint: Option<String>,
+    #[serde(default)]
+    pub cli_protocol_version: Option<String>,
+    #[serde(default)]
+    pub ide_protocol_version: Option<String>,
+    #[serde(default)]
     pub kiro_endpoint_fallback_enabled: Option<bool>,
     #[serde(default)]
     pub kiro_endpoint_fallback_order: Option<Vec<String>>,
@@ -2337,6 +2398,18 @@ pub struct UpdateRuntimeConfigRequest {
     pub local_berserk_max_rounds: Option<u32>,
     #[serde(default)]
     pub local_berserk_round_delay_ms: Option<u64>,
+    #[serde(default)]
+    pub account_protection_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_session_sticky_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_request_jitter_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_protection_request_jitter_min_ms: Option<u64>,
+    #[serde(default)]
+    pub account_protection_request_jitter_max_ms: Option<u64>,
+    #[serde(default)]
+    pub strip_system_reminders_enabled: Option<bool>,
     #[serde(default)]
     pub credential_in_flight_lease_max_secs: Option<u64>,
     #[serde(default)]
@@ -2464,8 +2537,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub force_hide_thinking: Option<bool>,
     #[serde(default)]
     pub reasoning_extraction_guard: Option<crate::model::config::ReasoningExtractionGuard>,
-    #[serde(default)]
-    pub request_screening: Option<crate::model::config::RequestScreeningConfig>,
+    #[serde(default, deserialize_with = "deserialize_request_screening_update")]
+    pub request_screening: Option<crate::model::request_screening::RequestScreeningUpdate>,
     #[serde(default)]
     pub thinking_policy: Option<crate::model::thinking_policy::ThinkingPolicyConfig>,
     /// 已停用的旧字段，现在是 `routeFeatures.defaults.thinkingTrigger`。收到时返回 400。
@@ -2748,6 +2821,7 @@ mod tests {
             "auth_region": "us-west-2",
             "api_region": "eu-west-1",
             "machine_id": "fake-machine-id",
+            "kiro_version": "2.0.555",
             "max_concurrent_requests": 3
         });
 
@@ -2779,6 +2853,9 @@ mod tests {
         assert_eq!(req.auth_region.as_deref(), Some("us-west-2"));
         assert_eq!(req.api_region.as_deref(), Some("eu-west-1"));
         assert_eq!(req.machine_id.as_deref(), Some("fake-machine-id"));
+        assert_eq!(req.kiro_version.as_deref(), Some("2.0.555"));
+        assert_eq!(req.system_version, None);
+        assert_eq!(req.node_version, None);
         assert_eq!(req.max_concurrent_requests, Some(3));
         assert_eq!(req.auto_discover_supported_models, None);
     }
@@ -2800,6 +2877,9 @@ mod tests {
             "authRegion": "us-west-2",
             "apiRegion": "eu-west-1",
             "machineId": "fake-machine-id",
+            "kiroVersion": "2.0.555",
+            "systemVersion": "win32#10.0.26100",
+            "nodeVersion": "20.18.1",
             "maxConcurrentRequests": 3
         });
 
@@ -2831,6 +2911,9 @@ mod tests {
         assert_eq!(req.auth_region.as_deref(), Some("us-west-2"));
         assert_eq!(req.api_region.as_deref(), Some("eu-west-1"));
         assert_eq!(req.machine_id.as_deref(), Some("fake-machine-id"));
+        assert_eq!(req.kiro_version.as_deref(), Some("2.0.555"));
+        assert_eq!(req.system_version.as_deref(), Some("win32#10.0.26100"));
+        assert_eq!(req.node_version.as_deref(), Some("20.18.1"));
         assert_eq!(req.max_concurrent_requests, Some(3));
         assert_eq!(req.auto_discover_supported_models, None);
     }

@@ -100,10 +100,10 @@ mod tests {
             profile.machine_id_source,
             MachineIdSource::DerivedRefreshToken
         );
-        assert_eq!(profile.endpoint, "ide");
+        assert_eq!(profile.endpoint, "cli");
         assert_eq!(
             profile.ua_profile,
-            "kiro-ide-js-1.0.34-codewhispererstreaming"
+            "kiro-cli-rust-1.3.15-streaming-0.1.16551"
         );
         assert!(!profile.machine_id_hash.contains("refresh-secret"));
         assert!(!profile.machine_id_hash.contains(&profile.machine_id));

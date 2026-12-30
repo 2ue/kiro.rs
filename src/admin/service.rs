@@ -101,6 +101,7 @@ use crate::kiro::provider::KiroProvider;
 use crate::kiro::token_manager::{
     CredentialAuthUpdate, CredentialBaseSnapshot, CredentialEntrySnapshot, KeepThenDeleteError,
     MultiTokenManager, RefreshFailure, RefreshFailureKind, RefreshFailureStage,
+    RuntimeConfigConflict,
 };
 use crate::model::config::{
     Config, ExternalPoolsConfig, MAX_LOCAL_BERSERK_ROUND_DELAY_MS, MAX_LOCAL_BERSERK_ROUNDS,
@@ -235,6 +236,18 @@ const PROXY_TEST_PREVIEW_CHARS: usize = 300;
 const ADMIN_EXTERNAL_POOL_TEST_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 const ADMIN_MODEL_TEST_RESPONSE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
+fn map_runtime_config_error(error: anyhow::Error) -> AdminServiceError {
+    match error.downcast::<AdminServiceError>() {
+        Ok(error) => error,
+        Err(error) => match error.downcast::<RuntimeConfigConflict>() {
+            Ok(_) => AdminServiceError::Conflict(
+                "运行配置已在其他实例更新，请加载最新配置后再保存".into(),
+            ),
+            Err(error) => AdminServiceError::InternalError(error.to_string()),
+        },
+    }
+}
+
 /// 积分单价只用于总览换算。0 视为未配置；负数、非有限值或明显离谱的值拒绝写入。
 fn normalize_kiro_credit_unit_price_usd(
     value: Option<f64>,
@@ -319,6 +332,7 @@ pub struct CredentialListQuery {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -702,6 +716,9 @@ fn request_api_key_items(
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| format!("请求 Key {}", index + 1)),
                 enabled: policy.map(|policy| policy.enabled).unwrap_or(true),
+                trusted_internal_probe: policy
+                    .map(|policy| policy.trusted_internal_probe)
+                    .unwrap_or(false),
                 request_admission: policy.and_then(|policy| policy.request_admission),
                 usage_limits: policy
                     .map(|policy| policy.usage_limits.clone())
@@ -986,6 +1003,95 @@ impl AdminService {
     pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
+
+    fn screening_revision(config: &Config) -> String {
+        let view = (
+            config.request_screening.response_view(),
+            config.reasoning_extraction_guard,
+        );
+        let encoded = serde_json::to_vec(&view).expect("screening response serializes");
+        let mut digest = Sha256::new();
+        digest.update(encoded);
+        if let Some(change_id) = &config.screening_change_id {
+            digest.update(change_id.as_bytes());
+        }
+        hex::encode(digest.finalize())
+    }
+
+    pub(super) fn update_screening_settings(
+        &self,
+        update: super::screening_handlers::ScreeningSettingsUpdate,
+    ) -> Result<RuntimeConfigResponse, AdminServiceError> {
+        let mut detail = Value::Null;
+        self.token_manager
+            .try_update_runtime_config(|config| {
+                if Self::screening_revision(config) != update.screening_revision {
+                    return Err(AdminServiceError::Conflict(
+                        "请求筛查已在其他位置更新，请加载最新配置后再保存".into(),
+                    )
+                    .into());
+                }
+                let before = config.clone();
+                config.request_screening = update
+                    .request_screening
+                    .merge_update(&config.request_screening)
+                    .map_err(AdminServiceError::InvalidCredential)?;
+                config.reasoning_extraction_guard = update.reasoning_extraction_guard;
+                detail = Self::runtime_config_audit_detail(&before, config);
+                Ok(())
+            })
+            .map_err(map_runtime_config_error)?;
+        self.audit(
+            "update_runtime_config",
+            "runtime_config",
+            Some("default".to_string()),
+            true,
+            None,
+            detail,
+        );
+        Ok(self.get_runtime_config())
+    }
+
+    pub(super) fn change_screening_rule(
+        &self,
+        incident_id: &str,
+        change: super::screening_handlers::RuleChange,
+    ) -> Result<String, AdminServiceError> {
+        let action = change.action();
+        let mut rule_id = String::new();
+        let mut validation_error = None;
+        self.token_manager
+            .try_update_runtime_config(|config| {
+                rule_id = change
+                    .apply(&mut config.request_screening)
+                    .and_then(|id| {
+                        config
+                            .request_screening
+                            .validate()
+                            .map_err(anyhow::Error::msg)?;
+                        Ok(id)
+                    })
+                    .inspect_err(|error| validation_error = Some(error.to_string()))?;
+                Ok(())
+            })
+            .map_err(|error| match validation_error {
+                Some(msg) => AdminServiceError::Conflict(msg),
+                None if error.downcast_ref::<RuntimeConfigConflict>().is_some() => {
+                    map_runtime_config_error(error)
+                }
+                None => AdminServiceError::InternalError("规则保存失败，配置未生效".into()),
+            })?;
+        self.audit(
+            "change_screening_rule",
+            "request_screening",
+            Some(rule_id.clone()),
+            true,
+            None,
+            json!({"incidentId":incident_id,"action":action}),
+        );
+        Ok(rule_id)
+    }
+
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,
@@ -1189,6 +1295,7 @@ impl AdminService {
 
     fn persist_request_api_keys(
         &self,
+        expected_version: Option<i64>,
         keys: Vec<String>,
         policies: Vec<RequestApiKeyPolicy>,
         action: &'static str,
@@ -1203,11 +1310,12 @@ impl AdminService {
             .map_err(AdminServiceError::InvalidCredential)?;
 
         self.token_manager
-            .update_runtime_config(|config| {
-                config.set_request_api_keys(keys.clone());
-                config.set_request_api_key_policies(policies.clone());
+            .try_update_runtime_config_at_version(expected_version, |config| {
+                config.set_request_api_keys(keys);
+                config.set_request_api_key_policies(policies);
+                Ok(())
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         let config = self.token_manager.runtime_config();
         self.refresh_request_api_key_runtime(&config);
         self.seed_request_key_usage_counters(&config);
@@ -1367,8 +1475,10 @@ impl AdminService {
             enabled: req.enabled.unwrap_or(true),
             request_admission: Some(admission),
             usage_limits,
+            trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
         });
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "create_request_api_key",
@@ -1445,10 +1555,14 @@ impl AdminService {
             if let Some(usage_limits) = req.usage_limits.clone() {
                 policy.usage_limits = usage_limits;
             }
+            if let Some(trusted_internal_probe) = req.trusted_internal_probe {
+                policy.trusted_internal_probe = trusted_internal_probe;
+            }
         } else if req.name.is_some()
             || req.enabled.is_some()
             || req.request_admission.is_some()
             || req.usage_limits.is_some()
+            || req.trusted_internal_probe.is_some()
         {
             policies.push(RequestApiKeyPolicy {
                 api_key: next_key.clone(),
@@ -1456,9 +1570,11 @@ impl AdminService {
                 enabled: req.enabled.unwrap_or(true),
                 request_admission: req.request_admission,
                 usage_limits: req.usage_limits.clone().unwrap_or_default(),
+                trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
             });
         }
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "update_request_api_key",
@@ -1482,6 +1598,7 @@ impl AdminService {
         remove_request_api_key_by_id(&mut keys, key_id)?;
         policies.retain(|policy| stable_request_api_key_id(&policy.api_key) != key_id);
         self.persist_request_api_keys(
+            current_config.runtime_config_db_version,
             keys,
             policies,
             "delete_request_api_key",
@@ -2040,7 +2157,7 @@ impl AdminService {
             .update_runtime_config(|config| {
                 config.admin_api_key = Some(next_admin_api_key.clone());
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "update_admin_api_key",
             "security_keys",
@@ -2123,6 +2240,9 @@ impl AdminService {
             auth_region: req.auth_region,
             api_region: req.api_region,
             machine_id: req.machine_id,
+            kiro_version: req.kiro_version,
+            system_version: req.system_version,
+            node_version: req.node_version,
             machine_id_source: None,
             fingerprint_version: None,
             email: req.email,
@@ -2376,6 +2496,8 @@ impl AdminService {
                     segment,
                     "apiKey"
                         | "apiKeys"
+                        | "aliyunAccessKeyId"
+                        | "aliyunAccessKeySecret"
                         | "adminApiKey"
                         | "countTokensApiKey"
                         | "accessToken"
@@ -3859,7 +3981,7 @@ impl AdminService {
         &self,
         req: AddCredentialRequest,
     ) -> Result<AddCredentialResponse, AdminServiceError> {
-        let auto_discover_supported_models = req.auto_discover_supported_models.unwrap_or(true);
+        let auto_discover_supported_models = single_add_auto_discover_supported_models(&req);
         self.add_credential_with_model_discovery(req, auto_discover_supported_models)
             .await
     }
@@ -4194,45 +4316,38 @@ impl AdminService {
         let warmup_remaining = req.warmup_remaining;
         let enable_overage_after_import = req.enable_overage_after_import.unwrap_or(false);
         let disabled = req.disabled.unwrap_or(false);
-        let mut new_cred = self.credential_from_request(req, disabled)?;
+        let new_cred = self.credential_from_request(req, disabled)?;
         self.reject_duplicate_credential_before_auxiliary_calls(&new_cred)?;
         let _in_flight = self.claim_credential_import(&new_cred)?;
-        let mut api_key_supported_models_autodiscovered = false;
-
-        if auto_discover_supported_models
-            && new_cred.is_api_key_credential()
-            && new_cred.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
-            && new_cred.supported_models.is_empty()
-        {
-            match self
-                .discover_supported_models_for_external_credential(new_cred.clone())
-                .await
-            {
-                Ok(supported_models) if !supported_models.is_empty() => {
-                    tracing::info!(
-                        supported_models_count = supported_models.len(),
-                        "API Key 凭据已自动发现支持模型"
-                    );
-                    new_cred.supported_models = supported_models;
-                    api_key_supported_models_autodiscovered = true;
-                }
-                Ok(_) => {
-                    tracing::warn!("API Key 凭据自动发现支持模型返回空列表，继续使用原始白名单");
-                }
-                Err(err) => {
-                    tracing::warn!(
-                        "API Key 凭据自动发现支持模型失败，继续使用原始白名单: {}",
-                        err
-                    );
-                }
-            }
-        }
-        let new_cred_is_api_key = new_cred.is_api_key_credential();
-        let new_cred_supported_models_count = new_cred.supported_models.len();
-
+        let mut warning = None;
         let credential_id = self
             .token_manager
-            .add_credential(new_cred)
+            .add_credential_with_setup(new_cred, |validated| async {
+                if !should_discover_import_models(&validated, auto_discover_supported_models) {
+                    return None;
+                }
+                let result = self
+                    .kiro_provider
+                    .list_available_models_before_insert(validated)
+                    .await;
+                let failure = match result {
+                    Ok(models) => {
+                        let models = Self::normalize_discovered_supported_models(
+                            models.into_iter().map(|model| model.model_id).collect(),
+                        );
+                        if !models.is_empty() {
+                            return Some(models);
+                        }
+                        "上游返回的模型目录为空"
+                    }
+                    Err(_) => "查询上游模型目录失败",
+                };
+                tracing::warn!(reason = failure, "导入账号未能自动发现模型");
+                warning = Some(format!(
+                    "{failure}，未写入账号准入模型，将沿用现有订阅等级限制。请手动同步支持模型"
+                ));
+                None
+            })
             .await
             .map_err(|e| self.classify_add_error(e))?;
         if let Some(warmup_remaining) = warmup_remaining {
@@ -4241,20 +4356,6 @@ impl AdminService {
                 .map_err(|e| self.classify_error(e, credential_id))?;
         }
 
-        let mut warning = None;
-        if api_key_supported_models_autodiscovered {
-            tracing::info!(
-                credential_id = credential_id,
-                supported_models_count = new_cred_supported_models_count,
-                "API Key 凭据支持模型已自动写入"
-            );
-        } else if auto_discover_supported_models
-            && new_cred_is_api_key
-            && new_cred_supported_models_count == 0
-        {
-            warning =
-                Some("API Key 凭据未自动发现支持模型，请在保存后手动同步支持模型".to_string());
-        }
         if enable_overage_after_import {
             if let Err(err) = self
                 .set_credential_overage(
@@ -4345,6 +4446,9 @@ impl AdminService {
             auth_region: req.auth_region,
             api_region: req.api_region,
             machine_id: req.machine_id,
+            kiro_version: req.kiro_version,
+            system_version: req.system_version,
+            node_version: req.node_version,
             email: req.email,
             endpoint: req.endpoint,
         };
@@ -6709,9 +6813,7 @@ impl AdminService {
                     config.subscription_model_lists.insert(key, list);
                 }
             })
-            .map_err(|e| {
-                AdminServiceError::InternalError(format!("保存订阅等级模型列表失败: {e}"))
-            })?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_subscription_model_list",
             "subscription_model_list",
@@ -6802,9 +6904,7 @@ impl AdminService {
             .update_runtime_config(move |config| {
                 config.subscription_model_lists.insert(key, list);
             })
-            .map_err(|e| {
-                AdminServiceError::InternalError(format!("保存订阅等级模型列表失败: {e}"))
-            })?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "sync_subscription_model_list",
             "subscription_model_list",
@@ -7450,6 +7550,7 @@ impl AdminService {
         let token_refresh_admission = self.token_manager.token_refresh_admission_snapshot();
         let refresh_clients = self.token_manager.refresh_client_cache_snapshot();
         RuntimeConfigResponse {
+            screening_revision: Self::screening_revision(&config),
             proxy_url: config.proxy_url.clone(),
             proxy_username: config.proxy_username.clone(),
             proxy_password: config.proxy_password.clone(),
@@ -7560,11 +7661,24 @@ impl AdminService {
             kiro_upstream_region_rotation_enabled: config.kiro_upstream_region_rotation_enabled,
             kiro_region_profile_arn_mismatch_allowed: config
                 .kiro_region_profile_arn_mismatch_allowed,
+            default_endpoint: config.default_endpoint.clone(),
+            cli_protocol_version: config.cli_protocol_version.clone(),
+            ide_protocol_version: config.ide_protocol_version.clone(),
             kiro_endpoint_fallback_enabled: config.kiro_endpoint_fallback_enabled,
             kiro_endpoint_fallback_order: config.kiro_endpoint_fallback_order.clone(),
             local_berserk_mode_enabled: config.local_berserk_mode_enabled,
             local_berserk_max_rounds: config.local_berserk_max_rounds,
             local_berserk_round_delay_ms: config.local_berserk_round_delay_ms,
+            account_protection_enabled: config.account_protection_enabled,
+            account_protection_session_sticky_enabled: config
+                .account_protection_session_sticky_enabled,
+            account_protection_request_jitter_enabled: config
+                .account_protection_request_jitter_enabled,
+            account_protection_request_jitter_min_ms: config
+                .account_protection_request_jitter_min_ms,
+            account_protection_request_jitter_max_ms: config
+                .account_protection_request_jitter_max_ms,
+            strip_system_reminders_enabled: config.strip_system_reminders_enabled,
             credential_in_flight_lease_max_secs: config.credential_in_flight_lease_max_secs,
             dispatch_global_max_concurrent_requests: config.dispatch_global_max_concurrent_requests,
             dispatch_max_queued_requests: config.dispatch_max_queued_requests,
@@ -7633,7 +7747,7 @@ impl AdminService {
             extract_thinking: config.extract_thinking,
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
-            request_screening: config.request_screening.clone(),
+            request_screening: config.request_screening.response_view(),
             thinking_policy: config.thinking_policy.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings,
             audit_log_retention_enabled: config.audit_log_retention_enabled,
@@ -7745,8 +7859,14 @@ impl AdminService {
         let mut updated = current.clone();
         let applied = super::score_profile::apply(&mut updated);
         self.token_manager
-            .update_runtime_config(move |config| *config = updated)
-            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+            .try_update_runtime_config_at_version(
+                current.runtime_config_db_version,
+                move |config| {
+                    *config = updated;
+                    Ok(())
+                },
+            )
+            .map_err(map_runtime_config_error)?;
 
         let after = self.token_manager.runtime_config();
         Ok(ScoreProfileApplyResponse {
@@ -7776,6 +7896,10 @@ impl AdminService {
                 "只能恢复满分配置自动留下的备份".to_string(),
             ));
         }
+        let expected_version = self
+            .token_manager
+            .runtime_config_snapshot()
+            .runtime_config_db_version;
         let loaded = self
             .postgres_store
             .load_runtime_config_backup(id)
@@ -7787,8 +7911,11 @@ impl AdminService {
             )));
         };
         self.token_manager
-            .update_runtime_config(move |current| *current = config)
-            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+            .try_update_runtime_config_at_version(expected_version, move |current| {
+                *current = config;
+                Ok(())
+            })
+            .map_err(map_runtime_config_error)?;
         Ok(ScoreProfileRestoreResponse {
             restored_from: id.to_string(),
             restored_label: label,
@@ -7906,6 +8033,28 @@ impl AdminService {
         let kiro_region_profile_arn_mismatch_allowed = req
             .kiro_region_profile_arn_mismatch_allowed
             .unwrap_or(current_config.kiro_region_profile_arn_mismatch_allowed);
+        let default_endpoint = req
+            .default_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| current_config.default_endpoint.clone());
+        if !self.known_endpoints.contains(&default_endpoint) {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "未知 Kiro 默认端点: {default_endpoint}"
+            )));
+        }
+        let cli_protocol_version = normalize_protocol_version(
+            req.cli_protocol_version.as_deref(),
+            &current_config.cli_protocol_version,
+            "cli",
+        )?;
+        let ide_protocol_version = normalize_protocol_version(
+            req.ide_protocol_version.as_deref(),
+            &current_config.ide_protocol_version,
+            "ide",
+        )?;
         let kiro_endpoint_fallback_enabled = req
             .kiro_endpoint_fallback_enabled
             .unwrap_or(current_config.kiro_endpoint_fallback_enabled);
@@ -7940,6 +8089,34 @@ impl AdminService {
         let local_berserk_round_delay_ms = req
             .local_berserk_round_delay_ms
             .unwrap_or(current_config.local_berserk_round_delay_ms);
+        let account_protection_enabled = req
+            .account_protection_enabled
+            .unwrap_or(current_config.account_protection_enabled);
+        let account_protection_session_sticky_enabled = req
+            .account_protection_session_sticky_enabled
+            .unwrap_or(current_config.account_protection_session_sticky_enabled);
+        let account_protection_request_jitter_enabled = req
+            .account_protection_request_jitter_enabled
+            .unwrap_or(current_config.account_protection_request_jitter_enabled);
+        let account_protection_request_jitter_min_ms = req
+            .account_protection_request_jitter_min_ms
+            .unwrap_or(current_config.account_protection_request_jitter_min_ms);
+        let account_protection_request_jitter_max_ms = req
+            .account_protection_request_jitter_max_ms
+            .unwrap_or(current_config.account_protection_request_jitter_max_ms);
+        let strip_system_reminders_enabled = req
+            .strip_system_reminders_enabled
+            .unwrap_or(current_config.strip_system_reminders_enabled);
+        if account_protection_request_jitter_max_ms > 60_000 {
+            return Err(AdminServiceError::InvalidCredential(
+                "accountProtectionRequestJitterMaxMs 不能超过 60000".to_string(),
+            ));
+        }
+        if account_protection_request_jitter_min_ms > account_protection_request_jitter_max_ms {
+            return Err(AdminServiceError::InvalidCredential(
+                "accountProtectionRequestJitterMinMs 不能大于 MaxMs".to_string(),
+            ));
+        }
         let credential_in_flight_lease_max_secs = req
             .credential_in_flight_lease_max_secs
             .unwrap_or(current_config.credential_in_flight_lease_max_secs);
@@ -8239,11 +8416,11 @@ impl AdminService {
             .map_err(AdminServiceError::InvalidCredential)?;
         let request_screening = req
             .request_screening
-            .clone()
+            .as_ref()
+            .map(|update| update.merge_update(&current_config.request_screening))
+            .transpose()
+            .map_err(AdminServiceError::InvalidCredential)?
             .unwrap_or_else(|| current_config.request_screening.clone());
-        let reasoning_extraction_guard = req
-            .reasoning_extraction_guard
-            .unwrap_or(current_config.reasoning_extraction_guard);
         let force_hide_thinking = req
             .force_hide_thinking
             .unwrap_or(current_config.force_hide_thinking);
@@ -8604,8 +8781,10 @@ impl AdminService {
         let credential_rpm = (req.credential_rpm > 0).then_some(req.credential_rpm);
         let compression = req.compression();
 
+        let screening_patch = req.request_screening.clone();
+        let expected_version = current_config.runtime_config_db_version;
         self.token_manager
-            .update_runtime_config(|config| {
+            .try_update_runtime_config_at_version(expected_version, |config| {
                 config.credential_rpm = credential_rpm;
                 config.request_admission = request_admission;
                 config.credential_max_concurrent_requests = req.credential_max_concurrent_requests;
@@ -8696,11 +8875,24 @@ impl AdminService {
                     kiro_upstream_region_rotation_enabled;
                 config.kiro_region_profile_arn_mismatch_allowed =
                     kiro_region_profile_arn_mismatch_allowed;
+                config.default_endpoint = default_endpoint;
+                config.cli_protocol_version = cli_protocol_version;
+                config.ide_protocol_version = ide_protocol_version;
                 config.kiro_endpoint_fallback_enabled = kiro_endpoint_fallback_enabled;
                 config.kiro_endpoint_fallback_order = normalized_endpoint_fallback_order;
                 config.local_berserk_mode_enabled = local_berserk_mode_enabled;
                 config.local_berserk_max_rounds = local_berserk_max_rounds;
                 config.local_berserk_round_delay_ms = local_berserk_round_delay_ms;
+                config.account_protection_enabled = account_protection_enabled;
+                config.account_protection_session_sticky_enabled =
+                    account_protection_session_sticky_enabled;
+                config.account_protection_request_jitter_enabled =
+                    account_protection_request_jitter_enabled;
+                config.account_protection_request_jitter_min_ms =
+                    account_protection_request_jitter_min_ms;
+                config.account_protection_request_jitter_max_ms =
+                    account_protection_request_jitter_max_ms;
+                config.strip_system_reminders_enabled = strip_system_reminders_enabled;
                 config.credential_in_flight_lease_max_secs = credential_in_flight_lease_max_secs;
                 config.dispatch_global_max_concurrent_requests =
                     dispatch_global_max_concurrent_requests;
@@ -8764,14 +8956,23 @@ impl AdminService {
                 config.forced_model_mapping = forced_model_mapping;
                 config.extract_thinking = extract_thinking;
                 config.force_hide_thinking = force_hide_thinking;
-                config.reasoning_extraction_guard = reasoning_extraction_guard;
-                config.request_screening = request_screening.clone();
+                if let Some(guard) = req.reasoning_extraction_guard {
+                    config.reasoning_extraction_guard = guard;
+                }
+                // Re-merge under the manager's write transaction, so an old
+                // client's omitted field cannot restore a stale scope snapshot.
+                if let Some(patch) = &screening_patch {
+                    config.request_screening = patch
+                        .merge_update(&config.request_screening)
+                        .map_err(anyhow::Error::msg)?;
+                }
                 config.thinking_policy = thinking_policy.clone();
                 config.expose_proxy_warnings = expose_proxy_warnings;
                 config.audit_log_retention_enabled = audit_log_retention_enabled;
                 config.audit_log_retention_days = audit_log_retention_days;
+                Ok(())
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.request_admission.update_config(request_admission);
         let updated_config = self.token_manager.runtime_config();
         self.refresh_request_api_key_runtime(&updated_config);
@@ -8850,7 +9051,7 @@ impl AdminService {
 
         self.token_manager
             .set_load_balancing_mode(req.mode.clone())
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_load_balancing_mode",
             "runtime_config",
@@ -9560,6 +9761,24 @@ fn validate_runtime_cooldown_settings(
     Ok(())
 }
 
+/// 归一化协议版本：只接受 `legacy` / `responses`，空值沿用当前值。
+fn normalize_protocol_version(
+    requested: Option<&str>,
+    current: &str,
+    family: &str,
+) -> Result<String, AdminServiceError> {
+    let Some(value) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(current.to_string());
+    };
+    let normalized = value.to_ascii_lowercase();
+    match normalized.as_str() {
+        "legacy" | "responses" => Ok(normalized),
+        _ => Err(AdminServiceError::InvalidCredential(format!(
+            "{family}ProtocolVersion 只支持 legacy 或 responses，收到: {value}"
+        ))),
+    }
+}
+
 /// 校验狂暴模式的两个数值参数。
 ///
 /// 轮数上限 10：总尝试量是 账号数 × region数 × 轮数，放开轮数会让单个下游请求
@@ -10031,6 +10250,17 @@ fn resolve_add_credential_auth_method(req: &AddCredentialRequest) -> String {
     .map(|kind| kind.as_str())
     .unwrap_or("social")
     .to_string()
+}
+
+fn single_add_auto_discover_supported_models(req: &AddCredentialRequest) -> bool {
+    req.auto_discover_supported_models
+        .unwrap_or_else(|| resolve_add_credential_auth_method(req) == "api_key")
+}
+
+fn should_discover_import_models(credential: &KiroCredentials, enabled: bool) -> bool {
+    enabled
+        && credential.model_filter_mode == crate::model::model_support::ModelFilterMode::Allowlist
+        && credential.supported_models.is_empty()
 }
 
 fn is_duplicate_credential_error(err: &AdminServiceError) -> bool {
@@ -10624,6 +10854,16 @@ fn credential_matches_query(
         }
     }
 
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
+    }
+
     if let Some(account) = query.account.as_deref() {
         let account = account.trim().to_lowercase();
         if !account.is_empty()
@@ -10804,6 +11044,16 @@ fn credential_base_matches_query(
         if credential.id != credential_id {
             return false;
         }
+    }
+
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
     }
 
     if let Some(account) = query.account.as_deref() {
@@ -11020,6 +11270,46 @@ fn subscription_search_terms(title: Option<&str>) -> Vec<String> {
     vec![title.to_string(), key, label.to_string()]
 }
 
+fn disabled_reason_search_label(reason: &str) -> &'static str {
+    match reason {
+        "Manual" => "手动禁用",
+        "TooManyFailures" => "连续失败禁用",
+        "TooManyRefreshFailures" => "刷新失败禁用",
+        "QuotaExceeded" => "额度用尽",
+        "InvalidRefreshToken" => "Token 失效",
+        "InvalidConfig" => "配置无效",
+        "TemporarilySuspended" => "账号暂停",
+        "AccountSuspended" => "账号封禁",
+        "AccountLocked" => "账号锁定",
+        "NoClaudeModels" => "无可用 Claude 模型",
+        "SelectedModelRefusal" => "selected-model 拒答",
+        "ModelAccessRestricted" => "上游模型访问受限",
+        _ => "",
+    }
+}
+
+fn credential_system_tag_search_label(tag: &str) -> &'static str {
+    match tag {
+        "上游模型访问受限" => "模型权限受限",
+        "上游selected-model拒答" => "selected-model 拒答",
+        _ => "",
+    }
+}
+
+fn credential_tag_search_terms(tags: &[String]) -> String {
+    tags.iter()
+        .flat_map(|tag| {
+            let label = credential_system_tag_search_label(tag);
+            if label.is_empty() {
+                vec![tag.as_str()]
+            } else {
+                vec![tag.as_str(), label]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn credential_search_text(credential: &CredentialStatusItem) -> String {
     [
         Some(credential.id.to_string()),
@@ -11039,6 +11329,15 @@ fn credential_search_text(credential: &CredentialStatusItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         credential.cooldown_reason.clone(),
         credential.last_error_kind.clone(),
         credential.last_error_reason.clone(),
@@ -11087,6 +11386,15 @@ fn credential_base_search_text(credential: &CredentialListItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         Some(credential.endpoint.clone()),
         credential.auth_method.clone(),
         credential.provider.clone(),
@@ -12163,6 +12471,10 @@ fn export_filter_audit_detail(filter: &CredentialListQuery) -> serde_json::Value
     put("rpm", filter.rpm.map(Into::into));
     put("concurrency", filter.concurrency.map(Into::into));
     put("status", filter.status.clone().map(Into::into));
+    put(
+        "disabledReason",
+        filter.disabled_reason.clone().map(Into::into),
+    );
     put("enabled", filter.enabled.map(Into::into));
     put(
         "runtimeStatus",
@@ -12215,6 +12527,7 @@ const ACCOUNT_ERROR_DISABLE_REASONS: &[&str] = &[
     "AccountSuspended",
     "AccountLocked",
     "NoClaudeModels",
+    "ModelAccessRestricted",
 ];
 
 fn route_scenario_disabled_reason_is_unusable(reason: &str) -> bool {
@@ -12373,6 +12686,8 @@ fn credential_filter_facets(
     enable_query.status = None;
     let mut health_query = query.clone();
     health_query.status = None;
+    let mut reason_query = query.clone();
+    reason_query.disabled_reason = None;
     let mut response = super::types::CredentialFacetsResponse::default();
     for credential in credentials {
         if credential_matches_query(credential, &enable_query) {
@@ -12391,6 +12706,17 @@ fn credential_filter_facets(
                 "account_error" => response.account_error += 1,
                 _ => response.unknown += 1,
             }
+        }
+        if credential_matches_query(credential, &reason_query)
+            && let Some(reason) = credential
+                .disabled_reason
+                .as_deref()
+                .filter(|reason| !reason.is_empty())
+        {
+            *response
+                .disabled_reason_counts
+                .entry(reason.to_string())
+                .or_default() += 1;
         }
     }
     response.health_by_id = credentials
@@ -12572,16 +12898,18 @@ impl AdminService {
         local: &super::route_scenarios::RoutePolicy,
         external: &super::route_scenarios::RoutePolicy,
     ) -> Result<(), AdminServiceError> {
-        let mut external_pools = self.token_manager.runtime_config().external_pools;
-        external_pools.local_pool_route_mode = local.route_mode;
-        external_pools.local_pool_route_rules = local.route_rules.clone();
-        external_pools.external_pool_route_mode = external.route_mode;
-        external_pools.external_pool_route_rules = external.route_rules.clone();
-        validate_external_pools_config(&external_pools)
-            .map_err(AdminServiceError::InvalidCredential)?;
         self.token_manager
-            .update_runtime_config(|config| config.external_pools = external_pools.clone())
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .try_update_runtime_config(|config| {
+                let pools = &mut config.external_pools;
+                pools.local_pool_route_mode = local.route_mode;
+                pools.local_pool_route_rules = local.route_rules.clone();
+                pools.external_pool_route_mode = external.route_mode;
+                pools.external_pool_route_rules = external.route_rules.clone();
+                validate_external_pools_config(pools)
+                    .map_err(AdminServiceError::InvalidCredential)?;
+                Ok(())
+            })
+            .map_err(map_runtime_config_error)?;
         self.external_pool_manager
             .invalidate_external_pool_policy_state();
         self.invalidate_admin_cache_pattern("admin_cache:external_pools:*");
@@ -12731,7 +13059,7 @@ impl AdminService {
                 config.public_pool_view_enabled = enabled;
                 config.public_pool_free_accounts = free_accounts;
             })
-            .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
+            .map_err(map_runtime_config_error)?;
         self.audit(
             "set_public_pool_view",
             "runtime_config",

@@ -20,8 +20,10 @@ use crate::model::model_support::{model_is_supported_by_list, normalize_supporte
 /// `Config.defaultEndpoint` 默认为 `ide`，OAuth/IDE 登录账号继续使用该默认值；
 /// 但 `ksk_...` API Key 是 Kiro CLI/headless 认证形态，默认走 `cli` 可以避免
 /// 误带 IDE/profile 语义。
-pub const KIRO_API_KEY_DEFAULT_ENDPOINT: &str = "cli";
+pub const KIRO_API_KEY_DEFAULT_ENDPOINT: &str = "cli-responses";
 pub const MAX_CREDENTIAL_TAGS: usize = 32;
+pub(crate) const API_PAYMENT_REQUIRED: &str = "api_payment_required";
+pub(crate) const NO_CLAUDE_MODELS: &str = "NoClaudeModels";
 pub const MAX_CREDENTIAL_TAG_LENGTH: usize = 64;
 pub const MAX_CREDENTIAL_TAGS_TOTAL_CHARS: usize = 1024;
 
@@ -161,6 +163,26 @@ pub struct KiroCredentials {
     #[serde(skip_serializing_if = "Option::is_none", alias = "machine_id_source")]
     pub machine_id_source: Option<String>,
 
+    /// 凭据级 Kiro IDE 客户端版本（可选）。
+    ///
+    /// `None`/空白表示继承全局配置（含自动同步与请求快照）；配置后该账号的
+    /// User-Agent、x-amz-user-agent 与系统串统一使用这个版本，构成独立自洽的
+    /// 客户端画像。
+    #[serde(skip_serializing_if = "Option::is_none", alias = "kiro_version")]
+    pub kiro_version: Option<String>,
+
+    /// 凭据级系统版本串（可选，对应全局 `systemVersion`）。
+    ///
+    /// `None` 表示继承全局默认（按 OS 取默认值）。
+    #[serde(skip_serializing_if = "Option::is_none", alias = "system_version")]
+    pub system_version: Option<String>,
+
+    /// 凭据级 Node 版本（可选，对应全局 `nodeVersion`）。
+    ///
+    /// `None` 表示继承全局默认。
+    #[serde(skip_serializing_if = "Option::is_none", alias = "node_version")]
+    pub node_version: Option<String>,
+
     /// 账号身份派生规则版本。
     #[serde(skip_serializing_if = "Option::is_none", alias = "fingerprint_version")]
     pub fingerprint_version: Option<String>,
@@ -270,6 +292,9 @@ impl fmt::Debug for KiroCredentials {
             .field("machine_id_present", &self.machine_id.is_some())
             .field("machine_id_source", &self.machine_id_source)
             .field("fingerprint_version", &self.fingerprint_version)
+            .field("kiro_version_present", &self.kiro_version.is_some())
+            .field("system_version_present", &self.system_version.is_some())
+            .field("node_version_present", &self.node_version.is_some())
             .field("email_present", &self.email.is_some())
             .field(
                 "subscription_title_present",
@@ -515,6 +540,9 @@ impl KiroCredentials {
             && self.machine_id == other.machine_id
             && self.machine_id_source == other.machine_id_source
             && self.fingerprint_version == other.fingerprint_version
+            && self.kiro_version == other.kiro_version
+            && self.system_version == other.system_version
+            && self.node_version == other.node_version
             && self.email == other.email
             && self.subscription_title == other.subscription_title
             && self.supported_models == other.supported_models
@@ -562,6 +590,27 @@ impl KiroCredentials {
             .unwrap_or(config.effective_api_region())
     }
 
+    /// 获取有效的 Kiro IDE 客户端版本（凭据覆盖 > 全局）。
+    ///
+    /// 凭据配置了 `kiro_version`（非空）时使用凭据值，构成独立客户端画像；
+    /// 否则继承全局（含自动同步发现的候选版本与请求级快照）。
+    pub fn effective_kiro_version(&self, config: &Config) -> String {
+        normalized_optional(self.kiro_version.clone())
+            .unwrap_or_else(|| config.effective_kiro_version())
+    }
+
+    /// 获取有效的系统版本串（凭据覆盖 > 全局按 OS 默认）。
+    pub fn effective_system_version(&self, config: &Config) -> String {
+        normalized_optional(self.system_version.clone())
+            .unwrap_or_else(|| config.system_version.clone())
+    }
+
+    /// 获取有效的 Node 版本（凭据覆盖 > 全局默认）。
+    pub fn effective_node_version(&self, config: &Config) -> String {
+        normalized_optional(self.node_version.clone())
+            .unwrap_or_else(|| config.node_version.clone())
+    }
+
     /// 是否走这个账号自己的线路（凭据级代理或绑定的代理资源）。这类账号的网络/传输故障
     /// 可能出在它自己的代理上，属于账号线路问题；走全局代理或直连时与具体账号无关。
     pub fn uses_dedicated_proxy(&self) -> bool {
@@ -576,7 +625,11 @@ impl KiroCredentials {
     /// 特殊值 "direct" 表示显式不使用代理（即使全局配置了代理）
     pub fn effective_proxy(&self, global_proxy: Option<&ProxyConfig>) -> Option<ProxyConfig> {
         match self.proxy_url.as_deref() {
-            Some(url) if url.eq_ignore_ascii_case(Self::PROXY_DIRECT) => None,
+            // "direct" 是显式直连：返回 direct 配置而不是 None，避免 build_client
+            // 把 None 当作"未配置代理"而跟随系统/环境代理。
+            Some(url) if url.eq_ignore_ascii_case(Self::PROXY_DIRECT) => {
+                Some(ProxyConfig::new(Self::PROXY_DIRECT))
+            }
             Some(url) => {
                 let mut proxy = ProxyConfig::new(url);
                 if let (Some(username), Some(password)) =
@@ -866,6 +919,7 @@ pub fn normalize_credential_tags(tags: &mut Vec<String>) -> Result<(), String> {
     let mut normalized = Vec::with_capacity(tags.len().min(MAX_CREDENTIAL_TAGS));
     let mut seen = HashSet::new();
     let mut total_chars = 0usize;
+    let mut user_tags = 0;
 
     for raw in tags.drain(..) {
         let tag = raw.trim();
@@ -879,10 +933,15 @@ pub fn normalize_credential_tags(tags: &mut Vec<String>) -> Result<(), String> {
                 MAX_CREDENTIAL_TAG_LENGTH
             ));
         }
-        if normalized.len() >= MAX_CREDENTIAL_TAGS {
+        // Reserve room for both system markers even on a fully tagged account.
+        // Dropping an operator tag here would also lose it on the next reload.
+        if !matches!(tag, NO_CLAUDE_MODELS | API_PAYMENT_REQUIRED) {
+            user_tags += 1;
+            total_chars = total_chars.saturating_add(length);
+        }
+        if user_tags > MAX_CREDENTIAL_TAGS {
             return Err(format!("单个账号最多保存 {} 个标签", MAX_CREDENTIAL_TAGS));
         }
-        total_chars = total_chars.saturating_add(length);
         if total_chars > MAX_CREDENTIAL_TAGS_TOTAL_CHARS {
             return Err(format!(
                 "账号标签总字符数不能超过 {}",
@@ -911,6 +970,73 @@ impl KiroCredentials {
 mod tests {
     use super::*;
     use crate::model::config::Config;
+
+    #[test]
+    fn payment_required_markers_do_not_displace_or_duplicate_existing_tags() {
+        let mut tags: Vec<_> = (0..MAX_CREDENTIAL_TAGS)
+            .map(|i| format!("{i:032}"))
+            .collect();
+        let existing = tags.clone();
+        for _ in 0..2 {
+            tags.extend([NO_CLAUDE_MODELS.to_owned(), API_PAYMENT_REQUIRED.to_owned()]);
+            normalize_credential_tags(&mut tags).unwrap();
+        }
+        assert_eq!(&tags[..MAX_CREDENTIAL_TAGS], &existing);
+        assert_eq!(
+            &tags[MAX_CREDENTIAL_TAGS..],
+            ["NoClaudeModels", "api_payment_required"]
+        );
+    }
+
+    #[test]
+    fn client_profile_overrides_take_precedence_and_blank_fields_inherit_global() {
+        let mut pinned = Config::default();
+        pinned.pin_kiro_version_for_request("1.4.999".to_string());
+
+        // 缺失字段继承全局（含请求级快照）。
+        let credential = KiroCredentials::default();
+        assert_eq!(credential.effective_kiro_version(&pinned), "1.4.999");
+        assert_eq!(
+            credential.effective_system_version(&pinned),
+            pinned.system_version
+        );
+        assert_eq!(
+            credential.effective_node_version(&pinned),
+            pinned.node_version
+        );
+
+        // 凭据级覆盖优先于全局（含快照），同一凭据内自洽。
+        let credential: KiroCredentials = serde_json::from_str(
+            r#"{"kiroVersion":"2.0.555","systemVersion":"win32#10.0.26100","nodeVersion":"20.18.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(credential.effective_kiro_version(&pinned), "2.0.555");
+        assert_eq!(
+            credential.effective_system_version(&pinned),
+            "win32#10.0.26100"
+        );
+        assert_eq!(credential.effective_node_version(&pinned), "20.18.1");
+
+        // 空白/None 等价于未配置。
+        let blank: KiroCredentials =
+            serde_json::from_str(r#"{"kiroVersion":"  ","systemVersion":"","nodeVersion":null}"#)
+                .unwrap();
+        assert_eq!(blank.effective_kiro_version(&pinned), "1.4.999");
+        assert_eq!(
+            blank.effective_system_version(&pinned),
+            pinned.system_version
+        );
+
+        // snake_case alias 兼容旧导入格式。
+        let snake: KiroCredentials = serde_json::from_str(r#"{"kiro_version":"2.0.777"}"#).unwrap();
+        assert_eq!(snake.effective_kiro_version(&pinned), "2.0.777");
+
+        // 未配置时序列化不输出这三个字段。
+        let encoded = serde_json::to_value(KiroCredentials::default()).unwrap();
+        assert!(encoded.get("kiroVersion").is_none());
+        assert!(encoded.get("systemVersion").is_none());
+        assert!(encoded.get("nodeVersion").is_none());
+    }
 
     #[test]
     fn forced_target_model_roundtrips_and_empty_override_inherits_global() {
@@ -1032,6 +1158,9 @@ mod tests {
             api_region: Some("api-region-sensitive-value".to_string()),
             machine_id: Some("machine-id-sensitive-value".to_string()),
             machine_id_source: Some("stored_credential".to_string()),
+            kiro_version: Some("kiro-version-sensitive-value".to_string()),
+            system_version: Some("system-version-sensitive-value".to_string()),
+            node_version: Some("node-version-sensitive-value".to_string()),
             fingerprint_version: Some("account-v2".to_string()),
             email: Some("email-sensitive-value@example.invalid".to_string()),
             subscription_title: Some("subscription-sensitive-value".to_string()),
@@ -1069,6 +1198,9 @@ mod tests {
             credentials.auth_region.as_deref().unwrap(),
             credentials.api_region.as_deref().unwrap(),
             credentials.machine_id.as_deref().unwrap(),
+            credentials.kiro_version.as_deref().unwrap(),
+            credentials.system_version.as_deref().unwrap(),
+            credentials.node_version.as_deref().unwrap(),
             credentials.email.as_deref().unwrap(),
             credentials.subscription_title.as_deref().unwrap(),
             credentials.supported_models[0].as_str(),
@@ -1086,6 +1218,9 @@ mod tests {
         assert!(debug_output.contains("id: Some(42)"));
         assert!(debug_output.contains("access_token_present: true"));
         assert!(debug_output.contains("email_present: true"));
+        assert!(debug_output.contains("kiro_version_present: true"));
+        assert!(debug_output.contains("system_version_present: true"));
+        assert!(debug_output.contains("node_version_present: true"));
     }
 
     #[test]
@@ -2078,8 +2213,10 @@ mod tests {
         let mut creds = KiroCredentials::default();
         creds.proxy_url = Some("direct".to_string());
 
+        // "direct" 是显式直连：返回 direct 配置（build_client 会据此 no_proxy），
+        // 而不是 None——None 会被 build_client 当作"未配置代理"而跟随系统代理。
         let result = creds.effective_proxy(Some(&global));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(ProxyConfig::new("direct")));
     }
 
     #[test]
@@ -2089,7 +2226,7 @@ mod tests {
         creds.proxy_url = Some("DIRECT".to_string());
 
         let result = creds.effective_proxy(Some(&global));
-        assert_eq!(result, None);
+        assert_eq!(result, Some(ProxyConfig::new("direct")));
     }
 
     #[test]

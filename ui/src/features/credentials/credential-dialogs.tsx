@@ -49,6 +49,27 @@ import {
   testModelLabel,
 } from '@/lib/test-models'
 import { extractErrorMessage } from '@/lib/utils'
+
+const CREDENTIAL_ENDPOINT_GROUPS: { label: string; options: { value: string; label: string }[] }[] = [
+  {
+    label: '仅 API Key 凭据可用',
+    options: [
+      { value: 'cli', label: 'CLI · 旧版' },
+    ],
+  },
+  {
+    label: 'OAuth 凭据可用（除 CLI 旧版外全部，含 CLI 最新）',
+    options: [
+      { value: 'cli-responses', label: 'CLI · 最新 /v1/responses' },
+      { value: 'ide-responses', label: 'IDE · 最新 /v1/responses' },
+      { value: 'ide', label: 'IDE · 旧版' },
+      { value: 'responses', label: 'Responses 兼容（自动身份）' },
+      { value: 'runtime', label: 'Runtime 兼容' },
+      { value: 'codewhisperer', label: 'CodeWhisperer 兼容' },
+      { value: 'amazonq', label: 'Amazon Q 兼容' },
+    ],
+  },
+]
 import { downloadBlob, timestampedFilename } from '@/lib/download'
 import { useAddCredential, useBatchUpdateCredentials, useCredentials, useProxyResources, useTestCredential } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
@@ -104,6 +125,9 @@ export interface CredentialParameterDefaults {
   authRegion: string
   apiRegion: string
   machineId: string
+  kiroVersion: string
+  systemVersion: string
+  nodeVersion: string
   endpoint: string
   proxyMode: ProxyAssignmentMode
   proxyResourceId: string
@@ -126,6 +150,9 @@ export function initialParameterDefaults(): CredentialParameterDefaults {
     authRegion: '',
     apiRegion: '',
     machineId: '',
+    kiroVersion: '',
+    systemVersion: '',
+    nodeVersion: '',
     endpoint: '',
     proxyMode: 'single',
     proxyResourceId: '',
@@ -139,7 +166,7 @@ export function initialParameterDefaults(): CredentialParameterDefaults {
 }
 
 function initialCredentialForm() {
-  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, tags: [] as string[] }
+  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', kiroVersion: '', systemVersion: '', nodeVersion: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, tags: [] as string[] }
 }
 
 function formFromCredential(c: AddCredentialRequest) {
@@ -154,7 +181,9 @@ function formFromCredential(c: AddCredentialRequest) {
     fast: c.fast ? String(c.fast) : '',
     maxConcurrentRequests: typeof c.maxConcurrentRequests === 'number' ? String(c.maxConcurrentRequests) : '',
     disabled: c.disabled ? 'true' : 'false',
-    machineId: c.machineId || '', proxyUrl: c.proxyUrl || '', proxyUsername: c.proxyUsername || '',
+    machineId: c.machineId || '',
+    kiroVersion: c.kiroVersion || '', systemVersion: c.systemVersion || '', nodeVersion: c.nodeVersion || '',
+    proxyUrl: c.proxyUrl || '', proxyUsername: c.proxyUsername || '',
     proxyPassword: c.proxyPassword || '', proxyResourceId: c.proxyResourceId ? String(c.proxyResourceId) : '',
     endpoint: c.endpoint || '',
     enableOverageAfterImport: c.enableOverageAfterImport === true,
@@ -220,6 +249,9 @@ export function mergeCredentialDefaults(
     authRegion: optionalTrimmed(cred.authRegion) || optionalTrimmed(defaults.authRegion),
     apiRegion: optionalTrimmed(cred.apiRegion) || optionalTrimmed(defaults.apiRegion),
     machineId: optionalTrimmed(cred.machineId) || optionalTrimmed(defaults.machineId),
+    kiroVersion: optionalTrimmed(cred.kiroVersion) || optionalTrimmed(defaults.kiroVersion),
+    systemVersion: optionalTrimmed(cred.systemVersion) || optionalTrimmed(defaults.systemVersion),
+    nodeVersion: optionalTrimmed(cred.nodeVersion) || optionalTrimmed(defaults.nodeVersion),
     endpoint: optionalTrimmed(cred.endpoint) || optionalTrimmed(defaults.endpoint),
     enableOverageAfterImport: typeof cred.enableOverageAfterImport === 'undefined' || cred.enableOverageAfterImport === null ? defaults.enableOverageAfterImport : cred.enableOverageAfterImport,
     proxyResourceId,
@@ -345,10 +377,26 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
           </Field>
           <Field label="默认优先级" description="数字越小越优先"><Input type="number" min={0} value={defaults.priority} disabled={disabled} onChange={(e) => update('priority', e.target.value)} /></Field>
           <Field label="默认 Fast" description="数字越大越先打满；留空或 0 关闭"><Input type="number" min={0} value={defaults.fast} disabled={disabled} onChange={(e) => update('fast', e.target.value)} placeholder="留空关闭" /></Field>
-          <Field label="端点"><Input value={defaults.endpoint} disabled={disabled} onChange={(e) => update('endpoint', e.target.value)} placeholder="ide / cli" /></Field>
+          <Field label="端点" description="留空跟随全局默认端点">
+            <Select value={defaults.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={disabled}>
+              <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__default__">跟随全局默认</SelectItem>
+                {CREDENTIAL_ENDPOINT_GROUPS.map((group) => (
+                  <SelectGroup key={group.label}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.options.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
           <Field label="默认账号并发" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.maxConcurrentRequests} disabled={disabled} onChange={(e) => update('maxConcurrentRequests', e.target.value)} /></Field>
           <Field label="默认账号 RPM" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.rpm} disabled={disabled} onChange={(e) => update('rpm', e.target.value)} /></Field>
-          <Field label="Machine ID"><Input value={defaults.machineId} disabled={disabled} onChange={(e) => update('machineId', e.target.value)} /></Field>
+          <Field label="默认 Machine ID"><Input value={defaults.machineId} disabled={disabled} onChange={(e) => update('machineId', e.target.value)} /></Field>
+          <Field label="默认 Kiro 版本" description="留空继承全局"><Input className="font-mono" value={defaults.kiroVersion} disabled={disabled} onChange={(e) => update('kiroVersion', e.target.value)} placeholder="留空继承全局" /></Field>
+          <Field label="默认系统版本" description="留空继承全局"><Input className="font-mono" value={defaults.systemVersion} disabled={disabled} onChange={(e) => update('systemVersion', e.target.value)} placeholder="留空继承全局" /></Field>
+          <Field label="默认 Node 版本" description="留空继承全局"><Input className="font-mono" value={defaults.nodeVersion} disabled={disabled} onChange={(e) => update('nodeVersion', e.target.value)} placeholder="留空继承全局" /></Field>
           <Field label="Auth Region"><Input className="font-mono" value={defaults.authRegion} disabled={disabled} onChange={(e) => update('authRegion', e.target.value)} placeholder="us-east-1" /></Field>
           <Field label="API Region"><Input className="font-mono" value={defaults.apiRegion} disabled={disabled} onChange={(e) => update('apiRegion', e.target.value)} placeholder="us-east-1" /></Field>
           <Field label="Region 兼容" description="未设置 Auth Region 时的回退"><Input className="font-mono" value={defaults.region} disabled={disabled} onChange={(e) => update('region', e.target.value)} placeholder="us-east-1" /></Field>
@@ -494,6 +542,9 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
       maxConcurrentRequests,
       disabled: form.disabled === 'true',
       machineId: form.machineId.trim() || undefined,
+      kiroVersion: form.kiroVersion.trim() || undefined,
+      systemVersion: form.systemVersion.trim() || undefined,
+      nodeVersion: form.nodeVersion.trim() || undefined,
       proxyResourceId: form.proxyResourceId ? Number(form.proxyResourceId) : undefined,
       proxyUrl: form.proxyUrl.trim() || undefined,
       proxyUsername: form.proxyUsername.trim() || undefined,
@@ -606,7 +657,20 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
               </SelectContent>
             </Select>
           </Field>
-          <Field label="端点"><Input value={form.endpoint} disabled={add.isPending} onChange={(e) => update('endpoint', e.target.value)} placeholder="ide / cli" /></Field>
+          <Field label="端点" description="留空跟随全局默认端点">
+            <Select value={form.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={add.isPending}>
+              <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__default__">跟随全局默认</SelectItem>
+                {CREDENTIAL_ENDPOINT_GROUPS.map((group) => (
+                  <SelectGroup key={group.label}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.options.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
         </FieldGrid>
 
         <div className="flex justify-end gap-2 pt-2">

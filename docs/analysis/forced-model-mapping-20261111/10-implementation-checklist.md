@@ -177,7 +177,7 @@ pub struct ForcedModelRule { pub families: Vec<String>, pub target: String }
   - `memory_*`（command、path 等）
   - `computer_*`（action、coordinate、text 等）
   - `web_fetch_*`（url）
-  
+
   这些工具在强制模式和非强制模式下都补全，因为补全对现状本身也是修复。
 - [x] T10.2 `computer_toolset_*`：展开成成员工具（screenshot、left_click、type、key、mouse_move、scroll、zoom 等），每个成员带上自己的 schema。响应中这些成员的 tool_use 补上 `"toolset_name":"computer"`。
 - [x] T10.3 强制模式下静默移除以下工具：`mcp_toolset`（以及顶层的 `mcp_servers`）、advisor、`tool_search_tool_*`。代码执行未开启时，同时移除 `code_execution_*`。

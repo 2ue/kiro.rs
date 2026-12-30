@@ -22,12 +22,55 @@ pub(super) async fn handle_messages_endpoint(
         .as_ref()
         .map(|provider| request_runtime_config(&state, provider))
         .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
+    FROZEN_REQUEST_RUNTIME
+        .scope(
+            runtime,
+            Box::pin(handle_messages_endpoint_scoped(
+                state,
+                headers,
+                raw_body,
+                endpoint,
+                request_api_key_id,
+                ingress_id,
+                attribution,
+                original_body,
+            )),
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_messages_endpoint_scoped(
+    state: AppState,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
+) -> Response {
+    let runtime = state
+        .kiro_provider
+        .as_ref()
+        .map(|provider| request_runtime_config(&state, provider))
+        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
     let policy = &runtime.request_screening.session_protection;
+    let trusted_internal_probe = request_api_key_id.as_deref().is_some_and(|request_key_id| {
+        runtime.provider_config.as_ref().is_some_and(|config| {
+            config.request_api_key_policies().iter().any(|key| {
+                key.trusted_internal_probe
+                    && crate::common::auth::request_api_key_id(&key.api_key) == request_key_id
+            })
+        })
+    });
     let fee = policy.handling_fee.configured_positive().then(|| {
-        Arc::new(super::super::handling_fee::HandlingFeeState::new(
+        let mut fee = super::super::handling_fee::HandlingFeeState::new(
             policy.handling_fee.clone(),
             policy.upstream_error_markers.clone(),
-        ))
+        );
+        fee.set_trusted_internal_probe(trusted_internal_probe);
+        Arc::new(fee)
     });
     let probe = fee.as_ref().map(|_| probe_raw_messages_body(&raw_body));
     let model = probe
@@ -39,18 +82,134 @@ pub(super) async fn handle_messages_endpoint(
         .and_then(|probe| probe.stream)
         .unwrap_or(false);
     let pricing = state.pricing_catalog.clone();
-    let response = handle_messages_endpoint_inner(
-        state,
-        headers,
-        raw_body,
-        endpoint,
-        request_api_key_id,
-        ingress_id,
-        attribution,
-        original_body,
-        fee.clone(),
-    )
-    .await;
+    let budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
+        runtime.inference_upstream_max_attempts,
+        runtime.auxiliary_upstream_max_attempts,
+    ));
+    if let Some(config) = runtime.provider_config.clone() {
+        budget.freeze_provider_config(config);
+    }
+    let attribution = attribution.map(|attribution| attribution.with_inference_budget(&budget));
+    let mut transferred = false;
+    let response = loop {
+        let response = Box::pin(handle_messages_endpoint_inner(
+            state.clone(),
+            headers.clone(),
+            raw_body.clone(),
+            endpoint.clone(),
+            request_api_key_id.clone(),
+            ingress_id.clone(),
+            attribution.clone(),
+            original_body.clone(),
+            fee.clone(),
+            budget.clone(),
+            runtime.clone(),
+        ))
+        .await;
+        let control = response
+            .extensions()
+            .get::<super::super::pool_screening::PoolScreeningControl>()
+            .cloned()
+            .or_else(|| budget.pool_control());
+        if let Some(control) = control
+            && let Some(policy) = budget.pool_screening()
+        {
+            if !policy
+                .public_committed
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                drop(response);
+                if !transferred && control.to.is_some() {
+                    // Drop the old body/lease before entering the target queue.
+                    policy.mark_handoff_handled();
+                    budget.begin_risk_handoff_usage();
+                    transferred = true;
+                    continue;
+                }
+                if !budget.has_final_usage()
+                    && let Ok(payload) = serde_json::from_slice::<MessagesRequest>(&raw_body)
+                {
+                    let input = token::count_all_tokens(
+                        &payload.model,
+                        payload.system.as_deref(),
+                        &payload.messages,
+                        payload.tools.as_deref(),
+                    ) as i32;
+                    let context = prepare_usage_context_with_inference_attempt_budget(
+                        &state,
+                        runtime.cache_policy_for_path(&endpoint),
+                        &endpoint,
+                        payload.stream,
+                        &payload,
+                        None,
+                        None,
+                        None,
+                        input,
+                        budget.clone(),
+                        request_api_key_id.clone(),
+                        None,
+                        false,
+                        false,
+                    );
+                    context
+                        .attach_credential(None, None, false, false, Vec::new())
+                        .record_failure_with_public_error(
+                            UsageRecordStatus::Error,
+                            control.public_type(),
+                            control.public_risk().detail(),
+                            Some(UsagePublicError {
+                                status_code: control.public_status().as_u16(),
+                                error_type: control.public_type().into(),
+                                message: control.public_risk().message,
+                            }),
+                        );
+                }
+                break control.response(budget.request_id());
+            }
+        }
+        break response;
+    };
+    let response = if !response.status().is_success()
+        && budget.needs_pre_usage_terminal_projection()
+    {
+        let (mut parts, body) = response.into_parts();
+        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                parts.status = StatusCode::BAD_GATEWAY;
+                Bytes::from(serde_json::to_vec(&json!({"type":"error", "request_id":budget.request_id(), "error":{"type":"api_error", "message":envelope::PUBLIC_PROCESSING_FAILED_MESSAGE}})).unwrap())
+            }
+        };
+        let mut value = serde_json::from_slice::<Value>(&bytes).ok();
+        budget.project_pre_usage_terminal(
+            parts.status.as_u16(),
+            value.as_ref().and_then(|v| v["error"]["type"].as_str()),
+            value.as_ref().and_then(|v| v["error"]["message"].as_str()),
+            &pricing,
+        );
+        parts.headers.remove("request-id");
+        parts.headers.remove("anthropic-request-id");
+        envelope::insert_request_id_headers(&mut parts.headers, budget.request_id());
+        let bytes = if let Some(value) = value.as_mut() {
+            if value.get("request_id").is_some() {
+                value["request_id"] = json!(budget.request_id());
+            }
+            Bytes::from(serde_json::to_vec(value).unwrap_or_else(|_| bytes.to_vec()))
+        } else {
+            bytes
+        };
+        parts.headers.remove(header::CONTENT_LENGTH);
+        Response::from_parts(parts, Body::from(bytes))
+    } else {
+        response
+    };
+    let stream_body_owns_result = response.status().is_success()
+        && response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+    budget.finish_deferred_usage(stream_body_owns_result);
     match fee {
         Some(fee) => {
             super::super::handling_fee_delivery::deliver(
@@ -77,17 +236,10 @@ async fn handle_messages_endpoint_inner(
     attribution: Option<RequestRejectionAttribution>,
     original_body: Option<Bytes>,
     handling_fee: Option<Arc<super::super::handling_fee::HandlingFeeState>>,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    runtime_config: Arc<RequestRuntimeConfig>,
 ) -> Response {
     let original_body = original_body.unwrap_or_else(|| raw_body.clone());
-    let runtime_config = state
-        .kiro_provider
-        .as_ref()
-        .map(|provider| request_runtime_config(&state, provider))
-        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
-    let inference_attempt_budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
-        runtime_config.inference_upstream_max_attempts,
-        runtime_config.auxiliary_upstream_max_attempts,
-    ));
     inference_attempt_budget.set_dispatch_route(&endpoint);
     inference_attempt_budget
         .set_first_output_deadline_after(runtime_config.inference_first_output_timeout_secs);
@@ -155,18 +307,46 @@ async fn handle_messages_endpoint_inner(
         );
         return error.to_response(&request_id);
     }
-    let session_protection = if runtime_config.request_screening.session_protection.enabled
-        || runtime_config
-            .request_screening
-            .session_protection
-            .handling_fee
-            .configured_positive()
-    {
-        let Some(pool) = state
-            .kiro_provider
-            .as_ref()
-            .and_then(|p| p.screening_pool())
-        else {
+    let explicit_global = runtime_config.request_screening.global_policy.is_some();
+    if explicit_global && inference_attempt_budget.pool_screening().is_none() {
+        let external = &runtime_config.external_pools;
+        let strict_external = external.external_pools_enabled
+            && external.external_direct_policy_enabled
+            && external.external_pool_route_allowed(&endpoint);
+        inference_attempt_budget.set_pool_screening(
+            super::super::pool_screening::RequestPoolScreening::new(
+                runtime_config.request_screening.clone(),
+                raw_body.clone(),
+                runtime_config.reasoning_extraction_guard,
+                endpoint.clone(),
+                request_api_key_id.clone(),
+                inference_attempt_budget.request_id().to_string(),
+                external.local_pool_route_allowed(&endpoint) && !strict_external,
+                external.external_pools_enabled && external.external_pool_route_allowed(&endpoint),
+            ),
+        );
+    }
+    let global_active = runtime_config
+        .request_screening
+        .global_policy
+        .is_none_or(|p| p.enabled && (p.local_pool_enabled || p.external_pool_enabled));
+    let screening_pool = state
+        .kiro_provider
+        .as_ref()
+        .and_then(|p| p.screening_pool());
+    let legacy_storage_required = !explicit_global
+        && (runtime_config.request_screening.session_protection.enabled
+            || runtime_config
+                .request_screening
+                .session_protection
+                .handling_fee
+                .configured_positive());
+    let collect_evidence =
+        global_active && (explicit_global || runtime_config.request_screening.enabled());
+    let session_protection = if let Some(existing) = inference_attempt_budget.protection() {
+        Some(existing.clone())
+    } else if legacy_storage_required || (collect_evidence && screening_pool.is_some()) {
+        let Some(pool) = screening_pool else {
             return envelope::error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "api_error",
@@ -198,11 +378,13 @@ async fn handle_messages_endpoint_inner(
             runtime_config.request_screening.session_protection.clone(),
             &headers,
             original_body,
+            &raw_body,
             endpoint.clone(),
             request_api_key_id.clone(),
             key_name,
             ingress_id.clone(),
-            &serde_json::to_value(&runtime_config.request_screening).unwrap_or_default(),
+            runtime_config.screening_rules_hash(),
+            &raw_probe,
         ) {
             Ok(context) => context,
             Err(message) => {
@@ -213,39 +395,64 @@ async fn handle_messages_endpoint_inner(
                 );
             }
         };
-        match context.existing_block().await {
-            Ok(Some(incident)) => {
-                let risk = super::super::risk_error::RiskError::blocked_session()
-                    .with_non_retryable_request(
-                        runtime_config
-                            .request_screening
-                            .session_protection
-                            .non_retryable_upstream_refusal,
+        if !explicit_global {
+            match context.existing_block().await {
+                Ok(Some(incident)) => {
+                    let risk = super::super::risk_error::RiskError::blocked_session()
+                        .with_non_retryable_request(
+                            runtime_config
+                                .request_screening
+                                .session_protection
+                                .non_retryable_upstream_refusal,
+                        );
+                    let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
+                    let mut usage_context =
+                        request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
+                    usage_context.conversation_id = context.conversation_id().cloned();
+                    let metadata = json!({
+                        "riskError":risk,
+                        "requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}
+                    });
+                    if let Err(error) = context
+                        .record(
+                            inference_attempt_budget.request_id(),
+                            None,
+                            "existing_session_hold",
+                            metadata.clone(),
+                            false,
+                        )
+                        .await
+                    {
+                        tracing::error!(%error, "failed to record held session follow-up");
+                    }
+                    if let Some(fee) = inference_attempt_budget.handling_fee() {
+                        fee.charge_screening(
+                            "existing_session_hold",
+                            &risk,
+                            &state.pricing_catalog,
+                            usage_context.model.as_deref().unwrap_or_default(),
+                            0,
+                        );
+                    }
+                    record_pre_usage_rejection_with_metadata_and_context(
+                        attribution.as_ref(),
+                        RequestRejectionReason::RequestScreeningBlocked,
+                        &endpoint,
+                        &response,
+                        Some(metadata),
+                        Some(usage_context),
                     );
-                let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
-                let mut usage_context =
-                    request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
-                usage_context.conversation_id = context.session_id.clone();
-                record_pre_usage_rejection_with_metadata_and_context(
-                    attribution.as_ref(),
-                    RequestRejectionReason::RequestScreeningBlocked,
-                    &endpoint,
-                    &response,
-                    Some(
-                        json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
-                    ),
-                    Some(usage_context),
-                );
-                return response;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
-                return envelope::error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "api_error",
-                    "Session protection storage unavailable; request was not sent upstream.",
-                );
+                    return response;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
+                    return envelope::error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "api_error",
+                        "Session protection storage unavailable; request was not sent upstream.",
+                    );
+                }
             }
         }
         inference_attempt_budget.set_protection(context.clone());
@@ -253,42 +460,53 @@ async fn handle_messages_endpoint_inner(
     } else {
         None
     };
-    let mut screening_hits = match super::super::request_screening::inspect(
-        &raw_body,
-        &runtime_config.request_screening,
-        &endpoint,
-        request_api_key_id.as_deref(),
-        false,
-    ) {
-        Ok(hits) => hits,
-        Err(error) => {
-            tracing::error!(
-                endpoint,
-                error,
-                "request screening configuration or request is invalid"
-            );
-            let response = envelope::error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                "Request screening could not evaluate this request.",
-            );
-            record_pre_usage_rejection_with_metadata_and_context(
-                attribution.as_ref(),
-                RequestRejectionReason::RequestScreeningBlocked,
-                &endpoint,
-                &response,
-                Some(
-                    json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
-                ),
-                request_rejection_usage_context_from_probe(&raw_probe),
-            );
-            return response;
+    let mut screening_hits = if explicit_global {
+        Vec::new()
+    } else {
+        match super::super::request_screening::inspect_scoped(
+            &raw_body,
+            &runtime_config.request_screening,
+            &endpoint,
+            request_api_key_id.as_deref(),
+            session_protection
+                .as_ref()
+                .and_then(|p| p.downstream_user()),
+            false,
+        ) {
+            Ok(hits) => hits,
+            Err(error) => {
+                tracing::error!(
+                    endpoint,
+                    error,
+                    "request screening configuration or request is invalid"
+                );
+                let response = envelope::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "Request screening could not evaluate this request.",
+                );
+                record_pre_usage_rejection_with_metadata_and_context(
+                    attribution.as_ref(),
+                    RequestRejectionReason::RequestScreeningBlocked,
+                    &endpoint,
+                    &response,
+                    Some(
+                        json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
+                    ),
+                    request_rejection_usage_context_from_probe(&raw_probe),
+                );
+                return response;
+            }
         }
     };
-    let reasoning_guard_clause = super::super::reasoning_guard::matched_clause(
-        &raw_body,
-        runtime_config.reasoning_extraction_guard,
-    );
+    let reasoning_guard_clause = if explicit_global {
+        None
+    } else {
+        super::super::reasoning_guard::matched_clause(
+            &raw_body,
+            runtime_config.reasoning_extraction_guard,
+        )
+    };
     let reasoning_guard_blocked = reasoning_guard_clause.is_some();
     if let Some(clause) = reasoning_guard_clause {
         screening_hits.push(super::super::request_screening::reasoning_guard_hit(
@@ -360,6 +578,15 @@ async fn handle_messages_endpoint_inner(
             usage_context.conversation_id = session_protection
                 .as_ref()
                 .and_then(|p| p.session_id.clone());
+            if let Some(fee) = inference_attempt_budget.handling_fee() {
+                fee.charge_screening(
+                    "local_rule",
+                    &risk,
+                    &state.pricing_catalog,
+                    usage_context.model.as_deref().unwrap_or_default(),
+                    0,
+                );
+            }
             record_pre_usage_rejection_with_metadata_and_context(
                 attribution.as_ref(),
                 if reasoning_guard_blocked {
@@ -375,6 +602,19 @@ async fn handle_messages_endpoint_inner(
                 Some(usage_context),
             );
             return response;
+        }
+        if let Some(protection) = &session_protection
+            && let Err(error) = protection
+                .record(
+                    inference_attempt_budget.request_id(),
+                    None,
+                    "request_screening_observe",
+                    json!({"requestScreening":screening_metadata}),
+                    false,
+                )
+                .await
+        {
+            tracing::error!(%error, "failed to persist legacy screening evidence");
         }
     }
     let thinking_policy_input = raw_body.clone();
@@ -674,7 +914,9 @@ async fn handle_messages_endpoint_inner(
         ))
         .await;
     }
-    if should_try_raw_external_routes(requires_normalized_body) {
+    if should_try_raw_external_routes(requires_normalized_body)
+        && inference_attempt_budget.permits_pool(super::super::pool_screening::PoolSide::External)
+    {
         if let Some(response) = maybe_raw_external_direct_response(
             &state,
             headers.clone(),
@@ -766,6 +1008,7 @@ async fn screening_external_only_response(
                 &runtime.external_pools,
                 endpoint,
                 probe.model.as_deref().unwrap_or(""),
+                probe.model.as_deref(),
             )
             .await
     {
@@ -776,7 +1019,7 @@ async fn screening_external_only_response(
             headers,
             body.clone(),
             endpoint,
-            envelope::request_id(),
+            budget.request_id().to_string(),
             UsageRouteSubtype::ExternalDirectPolicy,
             None,
             Some("request_screening_external_only".into()),
@@ -869,6 +1112,10 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         allow_native_between_tools,
     ) {
         Ok(mut payload) => {
+            strip_system_reminder_blocks(
+                &mut payload,
+                runtime_config.strip_system_reminders_enabled,
+            );
             if keep_system_position {
                 super::super::forced_model::apply_mid_conversation_controls(
                     &raw_body,
@@ -973,6 +1220,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
                 &runtime_config.external_pools,
                 endpoint,
                 model,
+                None,
             )
         });
     // A forced model mapping dispatches the local request under its target model.
@@ -982,8 +1230,11 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         .map(|forced| forced.target_model);
     let dispatch_model = dispatch_model.as_deref().unwrap_or(model);
     if !external_can_take_route
+        && runtime_config
+            .external_pools
+            .local_pool_route_allowed(endpoint)
         && let Some(retry_after_secs) =
-            provider.dispatch_queue_full_retry_after(Some(dispatch_model))
+            provider.dispatch_queue_full_retry_after(dispatch_model, endpoint)
     {
         if let Some(attribution) = attribution {
             attribution.apply_local_temporary_backoff(retry_after_secs);
@@ -1028,6 +1279,15 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     let local_state = provider.local_pool_route_state_cached_for_route(Some(model), Some(endpoint));
     let (status, error_type, message, reason, retry_after_secs) =
         local_pool_fast_fail_response_parts(local_state.kind, local_state.retry_after_secs)?;
+    let no_local_candidate_for_any_route = matches!(
+        local_state.kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    ) && matches!(
+        provider
+            .local_pool_route_state_cached_for_route(None, None)
+            .kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    );
 
     if let (Some(attribution), Some(retry_after_secs)) = (attribution, retry_after_secs) {
         attribution.apply_local_temporary_backoff(retry_after_secs);
@@ -1046,16 +1306,15 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         retry_after_secs = ?retry_after_secs,
         "local credential pool is unavailable and no external pool takeover is available; rejecting before full body processing"
     );
-    let response = match retry_after_secs {
-        Some(retry_after_secs) => envelope::error_response_with_id_and_headers(
-            status,
-            error_type,
-            message,
-            &request_id,
-            [("retry-after", retry_after_secs.to_string())],
-        ),
-        None => envelope::error_response_with_id(status, error_type, message, &request_id),
-    };
+    let response = local_pool_fast_fail_response(
+        local_state.kind,
+        status,
+        error_type,
+        message,
+        &request_id,
+        retry_after_secs,
+        no_local_candidate_for_any_route,
+    );
     record_pre_usage_rejection_with_metadata_and_context(
         attribution,
         reason,
@@ -1065,6 +1324,39 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         request_rejection_usage_context_from_probe(raw_probe),
     );
     Some(response)
+}
+
+fn local_pool_fast_fail_response(
+    kind: LocalPoolRouteStateKind,
+    status: StatusCode,
+    error_type: &'static str,
+    message: String,
+    request_id: &str,
+    retry_after_secs: Option<u64>,
+    no_local_candidate_for_any_route: bool,
+) -> Response {
+    if let Some(retry_after_secs) = retry_after_secs {
+        return envelope::error_response_with_id_and_headers(
+            status,
+            error_type,
+            message,
+            request_id,
+            [("retry-after", retry_after_secs.to_string())],
+        );
+    }
+    let mut response = envelope::error_response_with_id(status, error_type, message, request_id);
+    if matches!(
+        kind,
+        LocalPoolRouteStateKind::NoCredentials | LocalPoolRouteStateKind::AllDisabled
+    ) {
+        let stop = if no_local_candidate_for_any_route {
+            envelope::GatewayRetryStop::Source
+        } else {
+            envelope::GatewayRetryStop::Route
+        };
+        stop.apply(response.headers_mut());
+    }
+    response
 }
 
 fn local_pool_fast_fail_response_parts(
@@ -1469,6 +1761,65 @@ fn normalize_message_roles(payload: &mut MessagesRequest, keep_position: bool) {
 /// has no system role, and a `<system-reminder>` block folded into a turn is read as background
 /// context and not followed (0 of 9 in A/B runs); the exchange is followed (6 of 6), after tool
 /// results too, and replays as a fixed prefix.
+/// Whether one content block is a plain text block carrying an injected
+/// `<system-reminder>` payload.
+fn block_is_system_reminder(block: &Value) -> bool {
+    block.get("type").and_then(Value::as_str) == Some("text")
+        && block
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.trim_start().starts_with("<system-reminder>"))
+}
+
+/// Discards the injected system-reminder text blocks inside conversation messages
+/// (Claude Code folds the AGENTS.md/CLAUDE.md contents into the first user turn this
+/// way). The client's own `system` array is left untouched, so identity prompts stay
+/// intact; empty turns are dropped with their blocks.
+fn strip_system_reminder_blocks(payload: &mut MessagesRequest, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let mut removed_blocks = 0usize;
+    let mut removed_messages = 0usize;
+    let mut kept = Vec::with_capacity(payload.messages.len());
+    for mut message in std::mem::take(&mut payload.messages) {
+        match &mut message.content {
+            Value::String(text) if text.trim_start().starts_with("<system-reminder>") => {
+                removed_blocks += 1;
+                removed_messages += 1;
+            }
+            Value::Array(blocks) => {
+                let before = blocks.len();
+                blocks.retain(|block| !block_is_system_reminder(block));
+                removed_blocks += before - blocks.len();
+                if blocks.is_empty() {
+                    removed_messages += 1;
+                } else {
+                    kept.push(message);
+                }
+            }
+            // 反序列化会把单元素 content 数组折叠成单个块对象。
+            Value::Object(_) => {
+                if block_is_system_reminder(&message.content) {
+                    removed_blocks += 1;
+                    removed_messages += 1;
+                } else {
+                    kept.push(message);
+                }
+            }
+            _ => kept.push(message),
+        }
+    }
+    payload.messages = kept;
+    if removed_blocks > 0 {
+        tracing::info!(
+            stripped_reminder_blocks = removed_blocks,
+            stripped_empty_messages = removed_messages,
+            "discarded injected system reminder blocks"
+        );
+    }
+}
+
 fn insert_instruction_turn(kept: &mut Vec<crate::anthropic::types::Message>, text: &str) {
     let message = |role: &str, content: String| crate::anthropic::types::Message {
         role: role.to_string(),
@@ -1783,6 +2134,47 @@ mod tests {
             value["output_config"] = json!({"effort":effort});
         }
         Bytes::from(format!(" {} ", value))
+    }
+
+    fn strip_reminder_payload(messages: serde_json::Value) -> MessagesRequest {
+        serde_json::from_value(serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 64,
+            "messages": messages,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn strip_system_reminders_respects_the_switch_and_block_shape() {
+        let reminder_block = serde_json::json!({
+            "type": "text",
+            "text": "<system-reminder>\nContents of D:\\kiro\\AGENTS.md\n</system-reminder>"
+        });
+        let plain_block = serde_json::json!({"type": "text", "text": "Reply ready"});
+        let mixed = serde_json::json!([
+            {"role": "user", "content": [reminder_block.clone(), plain_block.clone()]},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": reminder_block.clone()},
+            {"role": "user", "content": "<system-reminder>\nstandalone\n</system-reminder>"},
+        ]);
+
+        let mut disabled = strip_reminder_payload(mixed.clone());
+        strip_system_reminder_blocks(&mut disabled, false);
+        assert_eq!(disabled.messages.len(), 4, "关闭时原样保留");
+
+        let mut enabled = strip_reminder_payload(mixed);
+        strip_system_reminder_blocks(&mut enabled, true);
+        assert_eq!(
+            enabled.messages.len(),
+            2,
+            "变空的首条消息与独立 reminder 消息被移除"
+        );
+        let first = &enabled.messages[0];
+        let blocks = first.content.as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "普通文本块保留");
+        assert_eq!(blocks[0]["text"], plain_block["text"]);
+        assert_eq!(enabled.messages[1].content, serde_json::json!("ok"));
     }
 
     fn parse_native_between_tools_body(
@@ -3113,7 +3505,49 @@ mod tests {
                     "round {round}"
                 );
                 assert_eq!(retry_after, None, "round {round}");
+                let response = local_pool_fast_fail_response(
+                    kind,
+                    status,
+                    error_type,
+                    message,
+                    "req_local_pool_fast_fail",
+                    retry_after,
+                    matches!(
+                        kind,
+                        LocalPoolRouteStateKind::NoCredentials
+                            | LocalPoolRouteStateKind::AllDisabled
+                    ),
+                );
+                assert_eq!(
+                    response
+                        .headers()
+                        .get(envelope::SHOULD_RETRY_HEADER)
+                        .and_then(|value| value.to_str().ok())
+                        == Some("false"),
+                    matches!(
+                        kind,
+                        LocalPoolRouteStateKind::NoCredentials
+                            | LocalPoolRouteStateKind::AllDisabled
+                    ),
+                    "round {round}: {kind:?} terminal retry header"
+                );
             }
+
+            let response = local_pool_fast_fail_response(
+                LocalPoolRouteStateKind::AllDisabled,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                envelope::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE.to_string(),
+                "req_route_disabled",
+                None,
+                false,
+            );
+            assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(envelope::SHOULD_RETRY_HEADER)
+            );
 
             // A degraded Redis scheduler is served from local state by the dispatch path, so the
             // entry must not turn it into a pool-wide rejection.

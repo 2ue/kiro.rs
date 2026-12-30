@@ -1,0 +1,567 @@
+{
+  "completeWithViolations": 33,
+  "truncatedWithExplicitUpstreamReason": 1,
+  "wireDiagnostics": [
+    {
+      "service": "forced-1",
+      "requestId": "req_01fYhNrE2CENCgV4suBCPNNN",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "b63bd3341d9093e3505806dab1c5f4621ef6fd6366c285f9422b451ef2686303",
+      "violations": [
+        {
+          "path": "drama_project_create/properties/sourceText/maxLength",
+          "value": 6000000,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-1-req_01fYhNrE2CENCgV4suBCPNNN.private.json"
+    },
+    {
+      "service": "forced-1",
+      "requestId": "req_01PzVztD7zJHBnZVmDyD2RFg",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "b40b4ea5b0ce314c8823465a9d7e9ff0430cd8d17e5de1ca59bfab281262a2b1",
+      "violations": [
+        {
+          "path": "drama_project_create/properties/sourceText/maxLength",
+          "value": 6000000,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-1-req_01PzVztD7zJHBnZVmDyD2RFg.private.json"
+    },
+    {
+      "service": "forced-1",
+      "requestId": "req_01iRKDCqACyXWoWrcE3tLd4E",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "bb2260c8344363230d36f09a145c77e5b5fb6e7ea873dbb6285c5423a631242f",
+      "violations": [
+        {
+          "path": "drama_project_create/properties/sourceText/maxLength",
+          "value": 6000000,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-1-req_01iRKDCqACyXWoWrcE3tLd4E.private.json"
+    },
+    {
+      "service": "forced-1",
+      "requestId": "req_01VDQwJNqTVmZTBFrgPsuJkN",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "8fd2940885acd96cbb7fa22ace13241a276dc805e1b4304a2bc3133b32f4d2f5",
+      "violations": [
+        {
+          "path": "sessions_spawn/properties/attachments/items/properties/content/maxLength",
+          "value": 6700000,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-1-req_01VDQwJNqTVmZTBFrgPsuJkN.private.json"
+    },
+    {
+      "service": "forced-1",
+      "requestId": "req_01hJpmZxJ2YG87kr5bfvsqVt",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "56227ff7d5e949c9f48cfcc6183050e0e1d68fec59c06a54c1fdacabf7660dd6",
+      "violations": [
+        {
+          "path": "design_document_write/properties/content/maxLength",
+          "value": 2097152,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-1-req_01hJpmZxJ2YG87kr5bfvsqVt.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01gJaF4ieenQN6wWHxAC3hvu",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "0f718fdb57f56d26d1999376edc17e62513df4cbb2e7d4edcd46e32785cacdc6",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01gJaF4ieenQN6wWHxAC3hvu.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01Wjn9CyBmuMGcYE2wVGdYp8",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "67430cbec6dded090b2363d611ad184620f3b7de0cbb251eac04a217ffc4550f",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01Wjn9CyBmuMGcYE2wVGdYp8.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01SYUsEDY2amh8PQLZjZ2Smh",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "d4e5bbcc042b7e0b16e76411230022b40ba13baf2f9c8d65e9e3cba773e41fa2",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01SYUsEDY2amh8PQLZjZ2Smh.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01Ni9Rvnej6cVFRn416fCUx3",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "5e5ed33eeec95a6b02316b412be69fdcdc37bb4fb10966097c5528d6b67802b0",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01Ni9Rvnej6cVFRn416fCUx3.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01wk3d5CM46hQjUk5J8mM4w1",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "d52ae091d7cc15e4d7575b1f9eb6cf2b5ab85158f7947d3137186449b8639e77",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01wk3d5CM46hQjUk5J8mM4w1.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_01vzDDrFMo8AoP3HXWZEiw4S",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "7d6c76f1a163d4204a70cbe0ff17ec2c345d7fec1d73eb455f1f4269cedd6f4c",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_01vzDDrFMo8AoP3HXWZEiw4S.private.json"
+    },
+    {
+      "service": "forced-2",
+      "requestId": "req_018rWifGBHQkWWf3TT1rCHHh",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "824719ae146b9d87bd91d048c79c64ce8dfce2094f1eb9a615c0fad44dbbe545",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-2-req_018rWifGBHQkWWf3TT1rCHHh.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01FstQXHW7BfEag4mmEJ5SbZ",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "2a5a22c778bab34ac0f6c0b2b839b8da9fa0c034f500f98d75aa5d8610509db6",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01FstQXHW7BfEag4mmEJ5SbZ.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01bkEA4JeSgBuYMS89rpHXSd",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "63d34a0e87f95538145000d4ad322d0884a02c26832d4338bd8b745bf50eb1a7",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01bkEA4JeSgBuYMS89rpHXSd.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01pSCmB96d6SWb9XZuqL3BZr",
+      "captured": true,
+      "truncated": true,
+      "wireSha256": "e4930e1fa0e68aa564654e1afd5ec3ca6678e53c56a4cd35d92c5c9bf33ec495",
+      "violations": [],
+      "contentSha256Matches": null
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01ruEve1CDaSJsycQNL6z9Kb",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "4d5e6d3403b58af33e04e4d89d5f38a13282499be918efe7a93085574b584937",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01ruEve1CDaSJsycQNL6z9Kb.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_013EvKGC4sPDTcFUGMw9cxnd",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "96bdfe9ea211ed6cafd473691a9ad7053da7936bbfde49b6d6caabf4f4355426",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_013EvKGC4sPDTcFUGMw9cxnd.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01psGKAbwUC3WVvijSSuUBqP",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "bd7b4dc63464f5b7cfa8aec6bec8491b6f71e479ae7b669ca39bd8c46f62ff5d",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01psGKAbwUC3WVvijSSuUBqP.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01Mh5VtHZQiAEEyL7aonhjT2",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "fc9f0dcddaee4bf3fe9526c7accc59bf77dc21ddd672d810a50db19d01926aa6",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01Mh5VtHZQiAEEyL7aonhjT2.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01MB7rvPrJGxfaHatGet61aD",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "fdc1b4be95c6c8630dd2fa530a5d2c455b3d885d29175b507e34b1423eac7c20",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01MB7rvPrJGxfaHatGet61aD.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_013XKZPwAxNVe3xcSJbpa1SF",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "50a85227be3295598cf0c8ffd7724f1759149de8c09d2e6f2db8e5126ed78290",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_013XKZPwAxNVe3xcSJbpa1SF.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01AuCVk555tQZpq1i3JAP8bX",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "bb1f0aaa1fe297cae9cfba04e9e4bd45c0376ef3dd76728e3667c83b115fa345",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01AuCVk555tQZpq1i3JAP8bX.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_011wwbGzWpPg3Yf82p6CxU1K",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "07a27f330fb7bc6e48f9e7f75f00288faa58b1c7d4c7ef92cfe890bdd1a20625",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_011wwbGzWpPg3Yf82p6CxU1K.private.json"
+    },
+    {
+      "service": "forced-3",
+      "requestId": "req_01ttQw73X63KAkTxfrCDMJXJ",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "806838b26578bc02c583d7d15833b70a3dd70754ea6cfca85b6f0a1675a2d528",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-3-req_01ttQw73X63KAkTxfrCDMJXJ.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_01MsjAbGwqE9CFbnjdCYPt3x",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "2bc23af5b66f5822514b02e9f2ad961e15f981d34398a499e44604d3f9f43e01",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_01MsjAbGwqE9CFbnjdCYPt3x.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_01WB6PjgxncNtdShAghzydop",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "2340a0ec19cbeb2c1cfe3641eb393e78a8bd4a303fd017c5b3529c6b9681631a",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_01WB6PjgxncNtdShAghzydop.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_019sPbXbyVu4Lx5UoFipExEt",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "1da51ddd03241ef08908ddd1944bd243e9b523b0bca298008ee72903491a9545",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_019sPbXbyVu4Lx5UoFipExEt.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_01CF8Zh9g1GKWJ3bhUgSKjWK",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "085790f587ce08f98a2b35eabc3a310d4d3535b5c426adfc896355b404fbbc55",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_01CF8Zh9g1GKWJ3bhUgSKjWK.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_01MtEtZLjw6hPs9E4xpFXjpo",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "26abc67ea1d3af37a9c56ac665763eed764eed1cddde03bb08230ee509cb803e",
+      "violations": [
+        {
+          "path": "design_document_write/properties/content/maxLength",
+          "value": 2097152,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_01MtEtZLjw6hPs9E4xpFXjpo.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_0147Ug9van73QHrddaysjv1W",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "a0a185018b9ceafc9bf95520112ba0e745fe9977db90760d1246f6e6effaf818",
+      "violations": [
+        {
+          "path": "design_document_write/properties/content/maxLength",
+          "value": 2097152,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_0147Ug9van73QHrddaysjv1W.private.json"
+    },
+    {
+      "service": "forced-4",
+      "requestId": "req_01BD3HfAhLgQt6CQE6nqpwT8",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "ca1cbdadf28d1083cdec4f95952d5382c5c75e39ffd1b89aaefbe09135404334",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-4-req_01BD3HfAhLgQt6CQE6nqpwT8.private.json"
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_01Cqch47xmgypoZLAxctJMqa",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "002279dd75c7ef97c460ba560f0c073510334489bd992062ddf617eba410911b",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-5-req_01Cqch47xmgypoZLAxctJMqa.private.json"
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_01LW4rCmpJ1jG3sez8Y9p6jg",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "cf0aeabc63fd667043bab7fd39f1dcfe3eaf03ef6672ee84651bec4064723949",
+      "violations": [
+        {
+          "path": "sessions_spawn/properties/attachments/items/properties/content/maxLength",
+          "value": 6700000,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-5-req_01LW4rCmpJ1jG3sez8Y9p6jg.private.json"
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_01RWz8qhfEgnCTfwvMw4Q1q5",
+      "captured": true,
+      "truncated": false,
+      "wireSha256": "ecb680ad2d0c764f05d0105786f94da4c74034546291c0f7b30426ccdf9a47ee",
+      "violations": [
+        {
+          "path": "sandbox/properties/files/items/properties/content/maxLength",
+          "value": 1048576,
+          "upstreamCeiling": 1000000
+        }
+      ],
+      "contentSha256Matches": true,
+      "privateDiagnosticFile": "tool-schema-wire-evidence/forced-5-req_01RWz8qhfEgnCTfwvMw4Q1q5.private.json"
+    }
+  ],
+  "clientVersusWire": [
+    {
+      "service": "forced-1",
+      "requestId": "req_01PzVztD7zJHBnZVmDyD2RFg",
+      "clientSchemaViolations": [
+        {
+          "path": "drama_project_create/properties/sourceText/maxLength",
+          "value": 6000000
+        }
+      ],
+      "clientTools": 38
+    },
+    {
+      "service": "forced-1",
+      "requestId": "req_01fYhNrE2CENCgV4suBCPNNN",
+      "clientSchemaViolations": [
+        {
+          "path": "drama_project_create/properties/sourceText/maxLength",
+          "value": 6000000
+        }
+      ],
+      "clientTools": 38
+    }
+  ]
+}

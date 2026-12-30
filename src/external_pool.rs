@@ -209,6 +209,8 @@ const EXTERNAL_POOL_ERROR_RESPONSE_MAX_BYTES: usize = 1024 * 1024;
 const EXTERNAL_POOL_NON_STREAM_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 const EXTERNAL_POOL_DEFAULT_RESPONSE_BODY_TIMEOUT_SECS: u64 = 180;
 const SAFE_EXTERNAL_STREAM_ERROR_EVENT: &str = "external upstream emitted an error event";
+const EXTERNAL_STREAM_PRE_OUTPUT_ERROR_EVENT: &str = "stream_pre_output_error_event";
+const EXTERNAL_SUCCESS_ERROR_ENVELOPE: &str = "success_error_envelope";
 const EXTERNAL_POOL_AUTO_DISABLE_REASONS: &[&str] = &[
     "auth_error",
     "security_lock",
@@ -546,6 +548,18 @@ impl Default for ExternalPoolModelMappingMode {
 }
 
 impl ExternalPoolModelMappingMode {
+    pub(crate) fn requires_mapping(
+        self,
+        require_match: bool,
+        body_mode: ExternalPoolRequestBodyMode,
+        raw_model_mode: ExternalPoolRawModelMode,
+    ) -> bool {
+        require_match
+            && self != Self::Passthrough
+            && !(body_mode == ExternalPoolRequestBodyMode::RawPassthrough
+                && raw_model_mode == ExternalPoolRawModelMode::None)
+    }
+
     pub fn parse(value: &str) -> Self {
         Self::parse_known(value).unwrap_or_default()
     }
@@ -663,6 +677,7 @@ pub(crate) struct ExternalPoolEligibility {
     pub(crate) supported_models: Arc<Vec<String>>,
     pub(crate) model_filter_mode: crate::model::model_support::ModelFilterMode,
     pub(crate) model_mapping_mode: ExternalPoolModelMappingMode,
+    pub(crate) requires_mapping: bool,
     pub(crate) model_mapping_rules: Arc<Vec<ModelMappingRule>>,
     pub(crate) normalize_model_version_dots: bool,
     pub(crate) route_mode: ExternalPoolRouteMode,
@@ -687,6 +702,7 @@ fn external_pool_eligibility_from_pool(pool: &ExternalPool) -> ExternalPoolEligi
         auto_disabled_until: pool.auto_disabled_until,
         model_filter_mode: pool.model_filter_mode,
         model_mapping_mode: pool.model_mapping_mode,
+        requires_mapping: pool.requires_mapping(),
         model_mapping_rules: Arc::new(pool.model_mapping_rules.clone()),
         normalize_model_version_dots: pool.normalize_model_version_dots,
         supported_models: Arc::new(normalize_supported_models(pool.supported_models.clone())),
@@ -696,6 +712,28 @@ fn external_pool_eligibility_from_pool(pool: &ExternalPool) -> ExternalPoolEligi
 }
 
 impl ExternalPool {
+    fn requires_mapping(&self) -> bool {
+        self.model_mapping_mode.requires_mapping(
+            self.model_mapping_require_match,
+            self.request_body_mode,
+            self.raw_model_mode,
+        )
+    }
+
+    fn preflight_mapping_allowed(
+        &self,
+        candidates: Option<&[String]>,
+        processed: Option<&str>,
+    ) -> bool {
+        !self.requires_mapping()
+            || preflight_mapping_matches(
+                self.model_mapping_mode,
+                &self.model_mapping_rules,
+                candidates,
+                processed,
+            )
+    }
+
     pub fn is_auto_disabled_now(&self) -> bool {
         if !self.auto_disabled {
             return false;
@@ -1146,6 +1184,8 @@ impl ExternalRouteRequestPreparationCache {
 #[derive(Clone)]
 pub struct ExternalRouteRequest {
     pub force_hide_thinking: bool,
+    /// Frozen, route-resolved opt-in. Raw/normalized retries share the same decision.
+    pub(crate) integer_output_constraint_enabled: bool,
     /// Immutable bytes after entry defaults, before compatibility/body transformations.
     pub effective_raw_body: Bytes,
     /// Probe bound to `effective_raw_body`; shared across every failover candidate.
@@ -1215,6 +1255,116 @@ pub struct ExternalRouteRequest {
     pub payload_guard_retry_config: Option<PayloadGuardConfig>,
     pub inference_attempt_budget: Arc<InferenceAttemptBudget>,
     pub request_api_key_id: Option<String>,
+}
+
+/// Owns cancellation before an external response body can install its stream
+/// usage guard. The outer guard also covers authoritative snapshot loading;
+/// the inner guard adds exact selected-pool and physical-send attribution.
+#[derive(Clone)]
+struct ExternalCancellationAttribution {
+    pool: Option<ExternalPool>,
+    pending_selection: bool,
+    attempts: Vec<ExternalPoolAttempt>,
+    selected_at: Instant,
+    sends_before_selection: u32,
+}
+
+struct ExternalPreResponseUsageGuard {
+    manager: ExternalPoolManager,
+    route: Option<ExternalRouteRequest>,
+    attribution: Arc<SyncMutex<ExternalCancellationAttribution>>,
+}
+
+impl ExternalPreResponseUsageGuard {
+    fn new(
+        manager: &ExternalPoolManager,
+        route: &ExternalRouteRequest,
+        attribution: Option<Arc<SyncMutex<ExternalCancellationAttribution>>>,
+    ) -> Self {
+        Self {
+            manager: manager.clone(),
+            route: route
+                .inference_attempt_budget
+                .pool_screening()
+                .is_some()
+                .then(|| route.clone()),
+            attribution: attribution.unwrap_or_else(|| {
+                Arc::new(SyncMutex::new(ExternalCancellationAttribution {
+                    pool: None,
+                    pending_selection: false,
+                    attempts: Vec::new(),
+                    selected_at: Instant::now(),
+                    sends_before_selection: route
+                        .inference_attempt_budget
+                        .snapshot()
+                        .external_attempts,
+                }))
+            }),
+        }
+    }
+    fn select(&self, pool: &ExternalPool, attempts: &[ExternalPoolAttempt]) {
+        let Some(route) = self.route.as_ref() else {
+            return;
+        };
+        let mut state = self.attribution.lock();
+        state.pool = Some(pool.clone());
+        state.pending_selection = true;
+        state.attempts = attempts.to_vec();
+        state.selected_at = Instant::now();
+        state.sends_before_selection = route.inference_attempt_budget.snapshot().external_attempts;
+    }
+    fn complete_attempts(&self, attempts: &[ExternalPoolAttempt]) {
+        if self.route.is_none() {
+            return;
+        }
+        let mut state = self.attribution.lock();
+        state.attempts = attempts.to_vec();
+        state.pending_selection = false;
+    }
+    fn disarm(mut self) {
+        self.route = None;
+    }
+}
+
+impl Drop for ExternalPreResponseUsageGuard {
+    fn drop(&mut self) {
+        let Some(route) = self.route.as_ref() else {
+            return;
+        };
+        if route.inference_attempt_budget.pool_screening().is_none()
+            || route.inference_attempt_budget.has_final_usage()
+        {
+            return;
+        }
+        // Front-end cancellation can precede abort-polling the early-commit
+        // background task. Both owners must see the same exact attribution.
+        let mut state = self.attribution.lock().clone();
+        if state.pending_selection
+            && let Some(pool) = state.pool.as_ref()
+        {
+            let sent = route.inference_attempt_budget.snapshot().external_attempts
+                > state.sends_before_selection;
+            state.attempts.push(ExternalPoolAttempt {
+                attempt: state.attempts.len().saturating_add(1) as u32,
+                pool_id: pool.id,
+                pool_name: pool.name.clone(),
+                outbound_model: None,
+                status: None,
+                action: if sent {
+                    "client_dropped"
+                } else {
+                    "selected_not_sent"
+                }
+                .into(),
+                duration_ms: state.selected_at.elapsed().as_millis() as u64,
+                error_type: Some("client_dropped".into()),
+                error_message: Some("Client disconnected before an external response".into()),
+                raw_upstream_error: None,
+            });
+        }
+        self.manager
+            .record_external_client_dropped(route, state.pool.as_ref(), state.attempts);
+    }
 }
 
 fn route_allows_degraded_fallback_local_lease(route: &ExternalRouteRequest) -> bool {
@@ -1586,10 +1736,26 @@ struct ExternalForwardResponse {
     outbound_model: Option<String>,
     outbound_body: Bytes,
     billing: Option<ExternalPoolBilling>,
-    empty_delivery: bool,
-    downstream_stop_reason: Option<String>,
+    delivery: ExternalDeliverySummary,
     stream_usage_capture: Option<Arc<SyncMutex<ExternalUsageCapture>>>,
     stream_usage_projection: Option<ExternalUsageProjectionContext>,
+}
+
+#[derive(Default)]
+struct ExternalDeliverySummary {
+    empty: bool,
+    stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
+}
+
+impl ExternalDeliverySummary {
+    fn from_capture(capture: &ExternalUsageCapture) -> Self {
+        Self {
+            empty: !capture.delivery.has_answer(),
+            stop_reason: capture.downstream_stop_reason.clone(),
+            review_reason: capture.review_reason,
+        }
+    }
 }
 
 struct PreparedExternalForwardRequest {
@@ -1664,6 +1830,7 @@ fn external_early_commit_downstream_gone_error(
 }
 
 const EXTERNAL_EARLY_COMMIT_CLIENT_GONE_REASON: &str = "early_commit_client_gone";
+const EXTERNAL_UPSTREAM_RETRY_VETO_REASON: &str = "upstream_retry_veto";
 const EXTERNAL_EARLY_COMMIT_CLIENT_GONE_MESSAGE: &str =
     "downstream client disconnected before the external stream produced output";
 
@@ -1742,6 +1909,8 @@ fn external_attempt_rejection_final_error(
     attempts: Vec<ExternalPoolAttempt>,
 ) -> ExternalPoolFinalError {
     ExternalPoolFinalError {
+        gateway_retry_stop: None,
+        retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "service_unavailable".to_string(),
         route_error_type: "inference_attempt_policy".to_string(),
@@ -1773,32 +1942,7 @@ impl ExternalAuthoritativeRefusal {
     const MESSAGE: &'static str = "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).";
 
     fn from_upstream_error_json(value: &serde_json::Value) -> Option<Self> {
-        let object = value.as_object()?;
-        if object
-            .get("type")
-            .is_some_and(|kind| kind.as_str() != Some("error"))
-            || [
-                "content",
-                "choices",
-                "output",
-                "messages",
-                "role",
-                "completion",
-            ]
-            .iter()
-            .any(|key| object.contains_key(*key))
-        {
-            return None;
-        }
-        let error = object.get("error")?.as_object()?;
-        if [object.get("source"), error.get("source")]
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .any(|source| source.eq_ignore_ascii_case("local"))
-        {
-            return None;
-        }
+        let error = external_error_fields(value)?;
         (error.get("type").and_then(serde_json::Value::as_str) == Some("content_filtered")
             && error.get("code").and_then(serde_json::Value::as_str)
                 == Some("session_cannot_continue"))
@@ -1867,17 +2011,115 @@ impl ExternalAuthoritativeRefusal {
     }
 }
 
-fn external_authoritative_refusal_before_output(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExternalUpstreamSignal {
+    ModelUnavailable,
+    RateLimit,
+}
+
+impl ExternalUpstreamSignal {
+    fn from_error_json(value: &serde_json::Value) -> Option<Self> {
+        let error = external_error_fields(value)?;
+        if external_review_reason(value).is_some() {
+            return None;
+        }
+
+        let mut signal = None;
+        for key in ["code", "type"] {
+            let Some(field) = error.get(key).filter(|field| !field.is_null()) else {
+                continue;
+            };
+            let current = match field.as_str()?.trim().to_ascii_lowercase().as_str() {
+                "model_not_found"
+                | "model_unavailable"
+                | "model_not_available"
+                | "unsupported_model" => Self::ModelUnavailable,
+                "rate_limit_error"
+                | "rate_limit_exceeded"
+                | "rate_limit"
+                | "service_request_rate_exceeded"
+                | "too_many_requests" => Self::RateLimit,
+                "api_error" if key == "type" => continue,
+                "not_found_error" if key == "type" && anthropic_model_not_found(error) => {
+                    Self::ModelUnavailable
+                }
+                "not_found_error" | "invalid_request_error"
+                    if key == "type" && signal == Some(Self::ModelUnavailable) =>
+                {
+                    continue;
+                }
+                _ => return None,
+            };
+            if signal.is_some_and(|previous| previous != current) {
+                return None;
+            }
+            signal = Some(current);
+        }
+        signal
+    }
+
+    fn into_pre_output_error(
+        self,
+        protocol_error: &'static str,
+        retry_after: Option<Duration>,
+        config: &ExternalPoolsConfig,
+    ) -> ExternalPoolError {
+        let mut error = self.into_error(StatusCode::OK, retry_after, config);
+        error.protocol_error = Some(protocol_error);
+        error
+    }
+
+    fn into_error(
+        self,
+        status: StatusCode,
+        retry_after: Option<Duration>,
+        config: &ExternalPoolsConfig,
+    ) -> ExternalPoolError {
+        let (message, cooldown) = match self {
+            Self::ModelUnavailable => (
+                "external upstream model is unavailable",
+                (config.external_pool_model_unavailable_cooldown_mode
+                    != ExternalPoolModelUnavailableCooldownMode::Disabled)
+                    .then(|| {
+                        (
+                            external_pool_cooldown_duration(
+                                retry_after,
+                                config.external_pool_model_unavailable_cooldown_secs,
+                            ),
+                            "model_unavailable",
+                        )
+                    }),
+            ),
+            Self::RateLimit => (
+                "external upstream rate limited the request",
+                Some((
+                    external_pool_cooldown_duration(
+                        retry_after,
+                        config.external_pool_rate_limit_cooldown_secs,
+                    ),
+                    "rate_limit",
+                )),
+            ),
+        };
+        classified_external_error(status, message, true, None, cooldown)
+    }
+}
+
+fn external_error_event_before_output(
     event: &[u8],
     route: &ExternalRouteRequest,
+    pool: &ExternalPool,
+    config: &ExternalPoolsConfig,
+    retry_after: Option<Duration>,
     outbound_model: Option<String>,
-) -> Option<ExternalForwardError> {
-    let text = std::str::from_utf8(event).ok()?;
+) -> ExternalForwardError {
+    let text = std::str::from_utf8(event).unwrap_or_default();
     let explicit_error = external_sse_event_name(event).as_deref() == Some("error");
-    for line in text.lines() {
-        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue;
-        };
+    let data_lines = text.lines().filter_map(|line| line.strip_prefix("data:"));
+    // Never let one fragment of a multi-line SSE event drive scheduling.
+    let single_payload = data_lines.clone().take(2).count() == 1;
+    let mut signal = None;
+    for data in data_lines {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(data.trim()) else {
             continue;
         };
@@ -1885,22 +2127,53 @@ fn external_authoritative_refusal_before_output(
             continue;
         }
         let Some(refusal) = ExternalAuthoritativeRefusal::from_upstream_error_json(&value) else {
+            observe_external_review_only(
+                &route.inference_attempt_budget,
+                &value,
+                pool.id,
+                &pool.name,
+            );
+            if single_payload {
+                signal = ExternalUpstreamSignal::from_error_json(&value);
+            }
             continue;
         };
         // Observe the original upstream JSON once. Public projection never enters fee matching.
-        observe_external_policy_fee(&route.inference_attempt_budget, &value);
+        observe_external_policy_fee(&route.inference_attempt_budget, &value, pool.id, &pool.name);
         let raw = RawUpstreamError::from_bytes(
             "external_pool_stream",
             Some(StatusCode::OK.as_u16()),
             Some("text/event-stream"),
             event,
         );
-        return Some(ExternalForwardError::new(
+        return ExternalForwardError::new(
             refusal.upstream_error(StatusCode::OK, raw),
             outbound_model,
-        ));
+        );
     }
-    None
+    tracing::warn!(
+        request_id = %route.request_id,
+        error_id = %route.error_id,
+        pool_id = pool.id,
+        pool_name = %pool.name,
+        "external pool stream emitted error event before downstream semantic output"
+    );
+    if let Some(signal) = signal {
+        return ExternalForwardError::new(
+            signal.into_pre_output_error(
+                EXTERNAL_STREAM_PRE_OUTPUT_ERROR_EVENT,
+                retry_after,
+                config,
+            ),
+            outbound_model,
+        );
+    }
+    external_pre_output_stream_protocol_error(
+        SAFE_EXTERNAL_STREAM_ERROR_EVENT,
+        EXTERNAL_STREAM_PRE_OUTPUT_ERROR_EVENT,
+        config,
+        outbound_model,
+    )
 }
 
 #[derive(Debug)]
@@ -1967,33 +2240,138 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
-fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
-    let Some(fee) = budget.handling_fee() else {
-        return false;
+fn external_error_fields(
+    value: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    let object = value.as_object()?;
+    if object
+        .get("type")
+        .is_some_and(|kind| kind.as_str() != Some("error"))
+        || [
+            "content",
+            "choices",
+            "output",
+            "messages",
+            "role",
+            "completion",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return None;
+    }
+    let error = object.get("error")?.as_object()?;
+    if [object.get("source"), error.get("source")]
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .any(|source| source.eq_ignore_ascii_case("local"))
+    {
+        return None;
+    }
+    Some(error)
+}
+
+fn external_review_reason(value: &serde_json::Value) -> Option<&'static str> {
+    let error = external_error_fields(value)?;
+    ["type", "code", "category"]
+        .into_iter()
+        .filter_map(|key| error.get(key).and_then(serde_json::Value::as_str))
+        .find_map(crate::anthropic::session_protection::review_stop_reason)
+}
+
+fn observe_external_review_only(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
+    if external_error_fields(value).is_none()
+        || budget.protection().is_none()
+        || budget
+            .content_policy(crate::anthropic::pool_screening::PoolSide::External)
+            .is_none()
+    {
+        return;
+    }
+    let event = crate::kiro::model::events::Event::Exception {
+        exception_type: "external_error".into(),
+        message: value.to_string(),
     };
-    if !fee.observe_upstream_error_json(value) {
-        return false;
+    if let Some(metadata) = budget.refusal_metadata(&event) {
+        budget.record_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
     }
-    if let Some(risk) = fee.public_refusal() {
-        budget.set_risk_error(risk);
+}
+
+fn record_external_review_reason(
+    budget: &InferenceAttemptBudget,
+    pool_id: u64,
+    pool_name: &str,
+    reason: &'static str,
+) {
+    budget.record_external_refusal(
+        &crate::kiro::model::events::MetadataEvent {
+            stop_reason: Some(reason.into()),
+            ..Default::default()
+        },
+        pool_id,
+        pool_name,
+    );
+}
+
+fn observe_external_policy_fee(
+    budget: &InferenceAttemptBudget,
+    value: &serde_json::Value,
+    pool_id: u64,
+    pool_name: &str,
+) {
+    // Fee observation and content policy are independent. Only trusted error
+    // envelopes arrive here; assistant text is never a risk-marker source.
+    if let Some(fee) = budget.handling_fee() {
+        fee.observe_upstream_error_json(value);
     }
-    budget.stop_for_policy();
-    true
+    let event = crate::kiro::model::events::Event::Exception {
+        exception_type: "external_error".into(),
+        message: value.to_string(),
+    };
+    let metadata = if ExternalAuthoritativeRefusal::from_upstream_error_json(value).is_some() {
+        Some(std::borrow::Cow::Owned(
+            crate::kiro::model::events::MetadataEvent {
+                stop_reason: Some("CONTENT_FILTERED".into()),
+                ..Default::default()
+            },
+        ))
+    } else {
+        budget.refusal_metadata(&event)
+    };
+    if let Some(metadata) = metadata {
+        budget.observe_classified_external_refusal(&metadata, pool_id, pool_name);
+    } else if let Some(reason) = external_review_reason(value) {
+        record_external_review_reason(budget, pool_id, pool_name, reason);
+    }
 }
 
 pub enum ExternalPoolForwardOutcome {
     Response(Response),
     FinalError(ExternalPoolFinalError),
+    Control(crate::anthropic::pool_screening::PoolScreeningControl),
 }
+
+const NO_AVAILABLE_EXTERNAL_POOL_MESSAGE: &str = "No available external fallback pools";
 
 #[derive(Debug, Clone)]
 pub struct ExternalPoolFinalError {
     pub status: StatusCode,
+    /// Safe, bounded target-channel wait hint; never contains upstream headers.
+    pub retry_after_secs: Option<u64>,
     pub response_error_type: String,
     pub route_error_type: String,
     pub message: String,
     pub error_id: String,
     pub retryable: bool,
+    pub(crate) gateway_retry_stop: Option<envelope::GatewayRetryStop>,
     pub attempts: Vec<ExternalPoolAttempt>,
     pub pool_id: Option<u64>,
     pub pool_name: Option<String>,
@@ -2065,13 +2443,31 @@ impl ExternalPoolFinalError {
             }
             return response;
         }
-        envelope::error_response_with_id_and_headers(
+        let mut response = envelope::error_response_with_id_and_headers(
             public_status,
             public_error_type,
             message,
             request_id,
             [("x-error-id", self.error_id)],
-        )
+        );
+        if public_status == StatusCode::SERVICE_UNAVAILABLE
+            && let Some(scope) = self.gateway_retry_stop
+        {
+            scope.apply(response.headers_mut());
+        }
+        if (public_status == StatusCode::TOO_MANY_REQUESTS
+            || (public_status == StatusCode::SERVICE_UNAVAILABLE
+                && self.gateway_retry_stop == Some(envelope::GatewayRetryStop::Route)))
+            && let Some(seconds) = self.retry_after_secs
+            && let Ok(value) = HeaderValue::from_str(
+                &seconds
+                    .clamp(1, EXTERNAL_POOL_RETRY_AFTER_MAX_SECS)
+                    .to_string(),
+            )
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        response
     }
 
     fn public_status(&self) -> StatusCode {
@@ -2223,6 +2619,7 @@ struct ExternalUsageCapture {
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
+    review_reason: Option<&'static str>,
     raw: Option<CacheUsage>,
     upstream_usage: UpstreamUsage,
     shaped: Option<CacheUsage>,
@@ -2304,6 +2701,15 @@ fn settle_external_sse_delivery(
         if let Some(mut value) = external_sse_data_value(event) {
             let mut state = capture.lock();
             state.delivery.observe_value(&value);
+            // Some stream modes omit usage capture. Keep review-only hints separate
+            // from the stop reason used to settle billing and route a retry.
+            if state.review_reason.is_none() {
+                state.review_reason = external_review_reason(&value).or_else(|| {
+                    external_stop_reason_from_value(&value)
+                        .as_deref()
+                        .and_then(crate::anthropic::session_protection::review_stop_reason)
+                });
+            }
             state.delivery_tracked = true;
             if value["type"] == "message_start" {
                 state.upstream_start_usage = value.pointer("/message/usage").cloned();
@@ -4028,6 +4434,7 @@ pub struct ExternalPoolManager {
     authoritative_refresh_end_gate: Arc<SyncMutex<Option<Arc<TestDispatchAfterPrepareGate>>>>,
     observed_pool_data_generation: Arc<AtomicU64>,
     success_reset_recent: Arc<SyncMutex<HashMap<u64, Instant>>>,
+    automatic_failover: Arc<SyncMutex<retry_pipeline::AutomaticFailover>>,
     success_reset_semaphore: Arc<Semaphore>,
     quality_sample_semaphore: Arc<Semaphore>,
     #[cfg(test)]
@@ -4972,6 +5379,7 @@ enum PoolDispatchFenceResult {
 
 #[derive(Debug, Clone, Default)]
 struct PoolAvailabilitySnapshot {
+    model_cooldown_pools: usize,
     eligible_pools: usize,
     available_pools: usize,
     temporary_unavailable_pools: usize,
@@ -5050,6 +5458,7 @@ struct CachedAuthoritativePoolSnapshot {
     result: Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable>,
     fresh_until: Instant,
     stale_until: Instant,
+    load_succeeded: bool,
 }
 
 struct PoolDispatchFenceFlight {
@@ -5058,14 +5467,14 @@ struct PoolDispatchFenceFlight {
 }
 
 #[cfg(test)]
-struct TestDispatchAfterPrepareGate {
-    prepared: tokio::sync::Barrier,
-    resume: tokio::sync::Barrier,
+pub(crate) struct TestDispatchAfterPrepareGate {
+    pub(crate) prepared: tokio::sync::Barrier,
+    pub(crate) resume: tokio::sync::Barrier,
 }
 
 #[cfg(test)]
 impl TestDispatchAfterPrepareGate {
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             prepared: tokio::sync::Barrier::new(2),
             resume: tokio::sync::Barrier::new(2),
@@ -5141,6 +5550,10 @@ impl PoolAvailabilitySnapshot {
         reason: Option<String>,
         scope: PoolCooldownScope,
     ) {
+        let model_unavailable = reason.as_deref() == Some("model_unavailable");
+        if scope == PoolCooldownScope::Model && model_unavailable && remaining_secs > 0 {
+            self.model_cooldown_pools += 1;
+        }
         let remaining_secs = remaining_secs.max(1);
         let wait_for = Duration::from_secs(remaining_secs);
         let should_replace = self
@@ -5153,21 +5566,20 @@ impl PoolAvailabilitySnapshot {
             self.cooldown_reason = reason;
             self.cooldown_scope = Some(scope);
         }
-        let wait_reason = if self.cooldown_reason.as_deref() == Some("model_unavailable") {
-            PoolCapacityWaitReason::ModelUnavailable
-        } else {
-            PoolCapacityWaitReason::Cooldown
-        };
-        self.wait_reason.get_or_insert(wait_reason);
-        if self.wait_reason == Some(PoolCapacityWaitReason::Cooldown)
-            && wait_reason == PoolCapacityWaitReason::ModelUnavailable
-        {
-            self.wait_reason = Some(wait_reason);
+        // The shortest cooldown determines the wakeup, but any waitable pool
+        // takes precedence over a model-unavailable pool, in either scan order.
+        if model_unavailable {
+            self.wait_reason
+                .get_or_insert(PoolCapacityWaitReason::ModelUnavailable);
+        } else if self.wait_reason != Some(PoolCapacityWaitReason::Full) {
+            self.wait_reason = Some(PoolCapacityWaitReason::Cooldown);
         }
     }
 
     fn capacity_context(&self) -> PoolCapacityWaitContext {
         PoolCapacityWaitContext {
+            all_in_model_cooldown: self.eligible_pools > 0
+                && self.model_cooldown_pools == self.eligible_pools,
             reason: self.wait_reason.unwrap_or(PoolCapacityWaitReason::Full),
             wait_for: self.wait_for,
             cooldown_reason: self.cooldown_reason.clone(),
@@ -5200,6 +5612,7 @@ fn selection_unavailable_snapshot(
 
 #[derive(Debug, Clone)]
 struct PoolCapacityWaitContext {
+    all_in_model_cooldown: bool,
     reason: PoolCapacityWaitReason,
     wait_for: Option<Duration>,
     cooldown_reason: Option<String>,
@@ -5214,6 +5627,7 @@ struct PoolCapacityWaitContext {
 impl PoolCapacityWaitContext {
     fn from_unavailable(unavailable: &PoolAcquireUnavailable) -> Self {
         Self {
+            all_in_model_cooldown: false,
             reason: unavailable.reason,
             wait_for: unavailable.wait_for,
             cooldown_reason: None,
@@ -5224,11 +5638,6 @@ impl PoolCapacityWaitContext {
             temporary_unavailable_pools: 0,
             coordinator_unavailable_kind: None,
         }
-    }
-
-    fn is_model_unavailable(&self) -> bool {
-        self.reason == PoolCapacityWaitReason::ModelUnavailable
-            || self.cooldown_reason.as_deref() == Some("model_unavailable")
     }
 }
 
@@ -5362,6 +5771,7 @@ impl ExternalPoolManager {
             authoritative_refresh_end_gate: Arc::new(SyncMutex::new(None)),
             observed_pool_data_generation: Arc::new(AtomicU64::new(0)),
             success_reset_recent: Arc::new(SyncMutex::new(HashMap::new())),
+            automatic_failover: Arc::default(),
             success_reset_semaphore: Arc::new(Semaphore::new(
                 EXTERNAL_POOL_SUCCESS_RESET_MAX_TASKS,
             )),
@@ -5508,6 +5918,7 @@ impl ExternalPoolManager {
             result: Ok(pools),
             fresh_until: now + fresh_ttl,
             stale_until: now + stale_ttl.max(fresh_ttl),
+            load_succeeded: true,
         });
         true
     }
@@ -5537,7 +5948,11 @@ impl ExternalPoolManager {
             .static_pool_snapshot
             .lock()
             .as_ref()
-            .filter(|snapshot| snapshot.load_succeeded && snapshot.stale_until > now)
+            .filter(|snapshot| {
+                snapshot.generation.wrapping_add(1) == generation
+                    && snapshot.load_succeeded
+                    && snapshot.stale_until > now
+            })
             .map(|snapshot| snapshot.pools.as_ref().clone());
         let had_previous_static_pools = previous_static_pools.is_some();
         let mut static_pools = previous_static_pools.unwrap_or_default();
@@ -5567,7 +5982,9 @@ impl ExternalPoolManager {
             .lock()
             .as_ref()
             .filter(|snapshot| {
-                snapshot.stale_until > now
+                snapshot.generation.wrapping_add(1) == generation
+                    && snapshot.load_succeeded
+                    && snapshot.fresh_until > now
                     && snapshot
                         .result
                         .as_ref()
@@ -6007,12 +6424,14 @@ impl ExternalPoolManager {
                         result: Ok(pools),
                         fresh_until: now + EXTERNAL_POOL_AUTHORITATIVE_SNAPSHOT_FAILURE_RETRY,
                         stale_until,
+                        load_succeeded: false,
                     });
                     return true;
                 }
                 Err(err)
             }
         };
+        let load_succeeded = result.is_ok();
         let (fresh_until, stale_until) = if result.is_ok() {
             (
                 now + EXTERNAL_POOL_AUTHORITATIVE_SNAPSHOT_TTL,
@@ -6027,6 +6446,7 @@ impl ExternalPoolManager {
             result,
             fresh_until,
             stale_until,
+            load_succeeded,
         });
         true
     }
@@ -6168,6 +6588,13 @@ impl ExternalPoolManager {
     async fn load_authoritative_pool_snapshot(
         &self,
     ) -> Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable> {
+        self.load_authoritative_snapshot_with_staleness(true).await
+    }
+
+    async fn load_authoritative_snapshot_with_staleness(
+        &self,
+        allow_stale: bool,
+    ) -> Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable> {
         let deadline = Instant::now() + self.authoritative_pool_snapshot_wait_timeout;
         loop {
             let changed = self.authoritative_pool_snapshot_changed.notified();
@@ -6177,11 +6604,11 @@ impl ExternalPoolManager {
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
             match self.cached_authoritative_pool_snapshot(generation) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
-                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
+                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) if allow_stale => {
                     self.maybe_spawn_authoritative_pool_snapshot_refresh(generation);
                     return Ok(pools);
                 }
-                None => {}
+                _ => {}
             }
             if let Ok(refresh_guard) = self
                 .authoritative_pool_snapshot_refresh_lock
@@ -6193,18 +6620,23 @@ impl ExternalPoolManager {
                     Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
                     Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
                         self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
-                        return Ok(pools);
+                        if allow_stale {
+                            return Ok(pools);
+                        }
                     }
-                    None => {}
+                    None => {
+                        self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard)
+                    }
                 }
-                self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
             }
 
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
             match self.cached_authoritative_pool_snapshot(generation) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
-                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => return Ok(pools),
-                None => {}
+                Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) if allow_stale => {
+                    return Ok(pools);
+                }
+                _ => {}
             }
             if tokio::time::timeout_at(deadline, changed.as_mut())
                 .await
@@ -6484,7 +6916,7 @@ impl ExternalPoolManager {
         model: &str,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates([model]);
-        self.has_eligible_pool_matching(config, None, Some(&model_candidates), None)
+        self.has_eligible_pool_matching(config, Some(model), Some(&model_candidates), None)
             .await
     }
 
@@ -6493,9 +6925,10 @@ impl ExternalPoolManager {
         config: &ExternalPoolsConfig,
         endpoint: &str,
         model: &str,
+        processed: Option<&str>,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates([model]);
-        self.has_eligible_pool_matching(config, None, Some(&model_candidates), Some(endpoint))
+        self.has_eligible_pool_matching(config, processed, Some(&model_candidates), Some(endpoint))
             .await
     }
 
@@ -6503,12 +6936,81 @@ impl ExternalPoolManager {
     pub async fn has_eligible_pool_for_body_mode_and_model(
         &self,
         config: &ExternalPoolsConfig,
-        body_mode: ExternalPoolRequestBodyMode,
+        _body_mode: ExternalPoolRequestBodyMode,
         model: Option<&str>,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates(model);
-        self.has_eligible_pool_matching(config, Some(body_mode), Some(&model_candidates), None)
+        self.has_eligible_pool_matching(config, model, Some(&model_candidates), None)
             .await
+    }
+
+    /// A stale snapshot can supply dispatch candidates, but cannot prove their absence.
+    pub(crate) async fn confirm_external_retry_stop(
+        &self,
+        model: &str,
+        endpoint: &str,
+        wait_secs: Option<u64>,
+    ) -> Option<(envelope::GatewayRetryStop, Option<u64>)> {
+        self.load_authoritative_snapshot_with_staleness(false)
+            .await
+            .ok()?;
+        let candidates = normalize_external_pool_support_candidates([model]);
+        self.cached_external_retry_stop(&candidates, endpoint, None, wait_secs)
+    }
+
+    fn cached_external_retry_stop(
+        &self,
+        candidates: &[String],
+        endpoint: &str,
+        route: Option<&ExternalRouteRequest>,
+        wait_secs: Option<u64>,
+    ) -> Option<(envelope::GatewayRetryStop, Option<u64>)> {
+        let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
+        let (pools, fresh_until) = {
+            let snapshot = self.authoritative_pool_snapshot.lock();
+            let cached = snapshot.as_ref().filter(|cached| {
+                cached.generation == generation
+                    && cached.load_succeeded
+                    && cached.fresh_until > Instant::now()
+            })?;
+            (cached.result.as_ref().ok()?.clone(), cached.fresh_until)
+        };
+        let mut scope = envelope::GatewayRetryStop::Source;
+        let mut earliest_recovery: Option<DateTime<Utc>> = None;
+        for pool in pools.iter().filter(|pool| pool.enabled) {
+            if !external_pool_matches_supported_models_normalized(pool, Some(candidates)) {
+                continue;
+            }
+            let compatible = match route {
+                Some(route) => external_pool_resolved_model_allowed(pool, route),
+                None => pool.preflight_mapping_allowed(Some(candidates), None),
+            };
+            if !compatible || !external_pool_route_allowed(pool, Some(endpoint)) {
+                scope = envelope::GatewayRetryStop::Route;
+                continue;
+            }
+            // A recoverable pool rules out a permanent stop. A timed stop is
+            // allowed only after local dispatch ruled out every other route.
+            if wait_secs.is_none() || !pool.auto_disabled {
+                return None;
+            }
+            let until = pool.auto_disabled_until?;
+            earliest_recovery = Some(earliest_recovery.map_or(until, |prev| prev.min(until)));
+        }
+        let retry_after = if let Some(until) = earliest_recovery {
+            let remaining = (until - Utc::now()).to_std().ok()?;
+            if scope != envelope::GatewayRetryStop::Source
+                || remaining <= Duration::from_secs(wait_secs?)
+            {
+                return None;
+            }
+            Some(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0))
+        } else {
+            None
+        };
+        (self.static_pool_snapshot_generation.load(Ordering::Acquire) == generation
+            && fresh_until > Instant::now())
+        .then_some((scope, retry_after))
     }
 
     pub fn has_cached_eligible_pool_for_route_and_model(
@@ -6516,11 +7018,12 @@ impl ExternalPoolManager {
         config: &ExternalPoolsConfig,
         endpoint: &str,
         model: &str,
+        processed: Option<&str>,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates([model]);
         self.has_cached_eligible_pool_matching(
             config,
-            None,
+            processed,
             Some(&model_candidates),
             Some(endpoint),
         )
@@ -6529,11 +7032,10 @@ impl ExternalPoolManager {
     fn has_cached_eligible_pool_matching(
         &self,
         config: &ExternalPoolsConfig,
-        body_mode_filter: Option<ExternalPoolRequestBodyMode>,
+        processed: Option<&str>,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
     ) -> bool {
-        let _ = body_mode_filter;
         if !config.external_pools_enabled {
             return false;
         }
@@ -6545,7 +7047,11 @@ impl ExternalPoolManager {
             pool.enabled
                 && !pool.is_auto_disabled_at(now)
                 && external_pool_eligibility_route_allowed(pool, endpoint)
-                && external_pool_eligibility_matches_supported_models(pool, model_candidates)
+                && external_pool_eligibility_matches_supported_models(
+                    pool,
+                    model_candidates,
+                    processed,
+                )
         })
     }
 
@@ -6559,7 +7065,7 @@ impl ExternalPoolManager {
         let model_candidates = normalize_external_pool_support_candidates([model]);
         self.has_immediately_available_pool_matching(
             config,
-            None,
+            Some(model),
             Some(&model_candidates),
             None,
             max_wait,
@@ -6572,12 +7078,13 @@ impl ExternalPoolManager {
         config: &ExternalPoolsConfig,
         endpoint: &str,
         model: &str,
+        processed: Option<&str>,
         max_wait: Duration,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates([model]);
         self.has_immediately_available_pool_matching(
             config,
-            None,
+            processed,
             Some(&model_candidates),
             Some(endpoint),
             max_wait,
@@ -6594,7 +7101,7 @@ impl ExternalPoolManager {
         let model_candidates = normalize_external_pool_support_candidates([model]);
         self.has_cached_immediately_available_pool_matching(
             config,
-            None,
+            Some(model),
             Some(&model_candidates),
             None,
         )
@@ -6605,11 +7112,12 @@ impl ExternalPoolManager {
         config: &ExternalPoolsConfig,
         endpoint: &str,
         model: &str,
+        processed: Option<&str>,
     ) -> bool {
         let model_candidates = normalize_external_pool_support_candidates([model]);
         self.has_cached_immediately_available_pool_matching(
             config,
-            None,
+            processed,
             Some(&model_candidates),
             Some(endpoint),
         )
@@ -6618,11 +7126,10 @@ impl ExternalPoolManager {
     async fn has_eligible_pool_matching(
         &self,
         config: &ExternalPoolsConfig,
-        body_mode_filter: Option<ExternalPoolRequestBodyMode>,
+        processed: Option<&str>,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
     ) -> bool {
-        let _ = body_mode_filter;
         if !config.external_pools_enabled {
             return false;
         }
@@ -6632,18 +7139,21 @@ impl ExternalPoolManager {
             pool.enabled
                 && !pool.is_auto_disabled_at(now)
                 && external_pool_eligibility_route_allowed(pool, endpoint)
-                && external_pool_eligibility_matches_supported_models(pool, model_candidates)
+                && external_pool_eligibility_matches_supported_models(
+                    pool,
+                    model_candidates,
+                    processed,
+                )
         })
     }
 
     fn has_cached_immediately_available_pool_matching(
         &self,
         config: &ExternalPoolsConfig,
-        body_mode_filter: Option<ExternalPoolRequestBodyMode>,
+        processed: Option<&str>,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
     ) -> bool {
-        let _ = body_mode_filter;
         if !config.external_pools_enabled {
             return false;
         }
@@ -6657,6 +7167,7 @@ impl ExternalPoolManager {
                 pool.enabled
                     && !pool.is_auto_disabled_now()
                     && external_pool_route_allowed(pool, endpoint)
+                    && pool.preflight_mapping_allowed(model_candidates, processed)
                     && external_pool_matches_supported_models_normalized(pool, model_candidates)
             })
             .cloned()
@@ -6694,7 +7205,7 @@ impl ExternalPoolManager {
     async fn has_immediately_available_pool_matching(
         &self,
         config: &ExternalPoolsConfig,
-        body_mode_filter: Option<ExternalPoolRequestBodyMode>,
+        processed: Option<&str>,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
         max_wait: Duration,
@@ -6716,13 +7227,18 @@ impl ExternalPoolManager {
                 }
             };
             let cooldown_candidates = model_candidates.unwrap_or(&[]);
+            let mapping_misses = authoritative_pools
+                .iter()
+                .filter(|pool| !pool.preflight_mapping_allowed(model_candidates, processed))
+                .map(|pool| pool.id)
+                .collect();
             let selection = self
                 .scan_pool_availability_from_snapshot(
                     &authoritative_pools,
-                    &HashSet::new(),
+                    &mapping_misses,
                     config,
                     true,
-                    body_mode_filter,
+                    None,
                     model_candidates,
                     Some(cooldown_candidates),
                     endpoint,
@@ -6760,6 +7276,7 @@ impl ExternalPoolManager {
         match self.forward_with_failover_result(config, route).await {
             ExternalPoolForwardOutcome::Response(response) => response,
             ExternalPoolForwardOutcome::FinalError(err) => err.into_response(&request_id),
+            ExternalPoolForwardOutcome::Control(control) => control.response(&request_id),
         }
     }
 
@@ -6768,19 +7285,45 @@ impl ExternalPoolManager {
         config: ExternalPoolsConfig,
         route: ExternalRouteRequest,
     ) -> ExternalPoolForwardOutcome {
-        // 装箱：换池循环的 future 很大，直接内联会撑大所有调用方的栈帧。
-        if route.early_commit.is_some() || !route.is_stream() || !config.external_pools_enabled {
-            return Box::pin(self.forward_with_failover_inner(config, route, None)).await;
+        let cancellation_guard = ExternalPreResponseUsageGuard::new(self, &route, None);
+        let outcome = async {
+            route.inference_attempt_budget.begin_retry_dispatch();
+            // 装箱：换池循环的 future 很大，直接内联会撑大所有调用方的栈帧。
+            if route.early_commit.is_some() || !route.is_stream() || !config.external_pools_enabled
+            {
+                return Box::pin(self.forward_with_failover_inner(
+                    config,
+                    route,
+                    None,
+                    cancellation_guard.attribution.clone(),
+                ))
+                .await;
+            }
+            // 只加载一次权威快照并交给换池循环复用，不因判断模式多等一次。
+            let snapshot = self.load_authoritative_pool_snapshot().await;
+            let early_commit = snapshot
+                .as_ref()
+                .is_ok_and(|pools| route_prefers_early_commit(pools, &route));
+            if early_commit {
+                return Box::pin(self.forward_with_early_commit(
+                    config,
+                    route,
+                    snapshot,
+                    cancellation_guard.attribution.clone(),
+                ))
+                .await;
+            }
+            Box::pin(self.forward_with_failover_inner(
+                config,
+                route,
+                Some(snapshot),
+                cancellation_guard.attribution.clone(),
+            ))
+            .await
         }
-        // 只加载一次权威快照并交给换池循环复用，不因判断模式多等一次。
-        let snapshot = self.load_authoritative_pool_snapshot().await;
-        let early_commit = snapshot
-            .as_ref()
-            .is_ok_and(|pools| route_prefers_early_commit(pools, &route));
-        if early_commit {
-            return Box::pin(self.forward_with_early_commit(config, route, snapshot)).await;
-        }
-        Box::pin(self.forward_with_failover_inner(config, route, Some(snapshot))).await
+        .await;
+        cancellation_guard.disarm();
+        outcome
     }
 
     /// 收到首个上游 message_start 后返回 SSE，之前的失败保持 HTTP 错误语义。
@@ -6790,6 +7333,7 @@ impl ExternalPoolManager {
         config: ExternalPoolsConfig,
         mut route: ExternalRouteRequest,
         snapshot: Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable>,
+        cancellation_attribution: Arc<SyncMutex<ExternalCancellationAttribution>>,
     ) -> ExternalPoolForwardOutcome {
         let request_id = route.request_id.clone();
         let error_id = route.error_id.clone();
@@ -6799,6 +7343,7 @@ impl ExternalPoolManager {
             route.latency_trace.clone(),
             ready_sender,
         );
+        downstream.set_pool_policy(route.inference_attempt_budget.pool_screening().cloned());
         route.early_commit = Some(downstream.clone());
         let manager = self.clone();
         let (tail_sender, tail_receiver) = tokio::sync::oneshot::channel::<EarlyCommitTail>();
@@ -6811,7 +7356,12 @@ impl ExternalPoolManager {
             let mut keepalive =
                 tokio::time::interval(external_pool_stream_keepalive_interval(idle_timeout));
             keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let forward = manager.forward_with_failover_inner(config, route, Some(snapshot));
+            let forward = manager.forward_with_failover_inner(
+                config,
+                route,
+                Some(snapshot),
+                cancellation_attribution,
+            );
             tokio::pin!(forward);
             let outcome = loop {
                 tokio::select! {
@@ -6829,6 +7379,14 @@ impl ExternalPoolManager {
                         task_downstream.mark_response_committed();
                     }
                     EarlyCommitTail::Stream(response.into_body().into_data_stream().boxed())
+                }
+                ExternalPoolForwardOutcome::Control(control) => {
+                    if !task_downstream.response_committed() {
+                        task_downstream.control_before_response_commit(control);
+                    } else {
+                        let _=task_downstream.send(Bytes::from(format!("event: error\ndata: {}\n\n",json!({"type":"error","request_id":task_request_id,"error":control.public_risk().public_error()})))).await;
+                    }
+                    EarlyCommitTail::Done
                 }
                 ExternalPoolForwardOutcome::FinalError(err) => {
                     if task_downstream.response_committed() {
@@ -6855,8 +7413,13 @@ impl ExternalPoolManager {
                                 .send(external_stream_read_error_sse(&task_request_id))
                                 .await;
                         } else {
+                            let error_type = if err.is_rate_limit() {
+                                "rate_limit_error"
+                            } else {
+                                "api_error"
+                            };
                             task_downstream
-                                .send_terminal_error(&task_error_id, &task_request_id)
+                                .send_terminal_error(error_type, &task_error_id, &task_request_id)
                                 .await;
                         }
                     } else {
@@ -6878,10 +7441,15 @@ impl ExternalPoolManager {
                     tail_receiver,
                 ))
             }
+            Ok(EarlyCommitResponseReady::Control(control)) => {
+                ExternalPoolForwardOutcome::Control(control)
+            }
             Ok(EarlyCommitResponseReady::Failed(error)) => {
                 ExternalPoolForwardOutcome::FinalError(error)
             }
             Err(_) => ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
+                retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "bad_gateway".to_string(),
                 route_error_type: "external_pool_early_commit_start_failed".to_string(),
@@ -6902,7 +7470,11 @@ impl ExternalPoolManager {
         preloaded_snapshot: Option<
             Result<Arc<Vec<ExternalPool>>, ExternalPoolSelectionUnavailable>,
         >,
+        cancellation_attribution: Arc<SyncMutex<ExternalCancellationAttribution>>,
     ) -> ExternalPoolForwardOutcome {
+        let cancellation_guard =
+            ExternalPreResponseUsageGuard::new(self, &route, Some(cancellation_attribution));
+        let outcome = async {
         let mut route = route;
         if !config.external_pools_enabled {
             self.record_external_failure(
@@ -6918,6 +7490,8 @@ impl ExternalPoolManager {
                 ),
             );
             return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
+                retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "service_unavailable".to_string(),
                 route_error_type: "external_pool_unavailable".to_string(),
@@ -6944,6 +7518,8 @@ impl ExternalPoolManager {
                 ),
             );
             return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                gateway_retry_stop: None,
+                retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "service_unavailable".to_string(),
                 route_error_type: "external_pool_route_blocked".to_string(),
@@ -6967,7 +7543,10 @@ impl ExternalPoolManager {
         };
 
         let mut excluded = HashSet::new();
-        let mut attempts = Vec::new();
+        // Lease races only exclude a pool during one selection pass. No send has occurred.
+        let mut lease_races = HashSet::new();
+        let mut waitable_race = None;
+        let mut attempts: Vec<ExternalPoolAttempt> = Vec::new();
         let mut last_error: Option<(ExternalPool, ExternalPoolError)> = None;
         let mut queue_guard: Option<ExternalPoolQueueGuard> = None;
         let mut wait_started_at: Option<Instant> = None;
@@ -6976,7 +7555,7 @@ impl ExternalPoolManager {
         let mut same_pool_retry_counts: HashMap<u64, u32> = HashMap::new();
         let mut attempt_rejection = None;
         let mut preselected_pool: Option<ExternalPool> = None;
-        let dispatch_deadline = external_dispatch_deadline(&route, &config);
+        let mut dispatch_deadline = external_dispatch_deadline(&route, &config);
         let authoritative_pools = match preloaded_snapshot {
             Some(snapshot) => snapshot,
             None => self.load_authoritative_pool_snapshot().await,
@@ -7098,6 +7677,18 @@ impl ExternalPoolManager {
                 });
                 break;
             }
+            let mut selection_excluded = if config.external_pool_retry_max_attempts == 0
+                && let Some((failed, err)) = &last_error
+                && err.retryable
+                && excluded.contains(&failed.id)
+                && let Some(kind) = attempts.last().and_then(|attempt| attempt.error_type.as_deref())
+            {
+                self.automatic_failover.lock().retry_exclusions(
+                    &route, failed, kind, &authoritative_pools, &excluded, Instant::now(),
+                )
+            } else {
+                std::borrow::Cow::Borrowed(&excluded)
+            };
             let mut selection = match preselected_pool.take() {
                 Some(pool) => PoolSelectionSnapshot {
                     selected_pool: Some(pool),
@@ -7107,7 +7698,7 @@ impl ExternalPoolManager {
                 None => {
                     self.select_pool_for_route_from_snapshot(
                         &authoritative_pools,
-                        &excluded,
+                        &selection_excluded,
                         &config,
                         &route,
                     )
@@ -7120,7 +7711,7 @@ impl ExternalPoolManager {
             .then(|| {
                 self.select_degraded_fallback_local_pool_from_snapshot(
                     &authoritative_pools,
-                    &excluded,
+                    &selection_excluded,
                     &route,
                     &config,
                 )
@@ -7203,6 +7794,8 @@ impl ExternalPoolManager {
                         ),
                     );
                     return ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+                        gateway_retry_stop: None,
+                        retry_after_secs: None,
                         status: StatusCode::SERVICE_UNAVAILABLE,
                         response_error_type: "service_unavailable".to_string(),
                         route_error_type: error_type.to_string(),
@@ -7216,6 +7809,7 @@ impl ExternalPoolManager {
                 }
                 break;
             };
+            cancellation_guard.select(&pool, &attempts);
             let pool_id = pool.id;
             let acquire_result = if selection.degraded_fallback_local_lease {
                 self.acquire_degraded_fallback_local_pool(&pool)
@@ -7241,7 +7835,7 @@ impl ExternalPoolManager {
             };
             let lease = match acquire_result {
                 PoolAcquireResult::Acquired(lease) => lease,
-                PoolAcquireResult::Unavailable(mut unavailable) => {
+                PoolAcquireResult::Unavailable(unavailable) => {
                     tracing::debug!(
                         pool_id,
                         reason = ?unavailable.reason,
@@ -7249,30 +7843,40 @@ impl ExternalPoolManager {
                         exclude_pool_for_reselect = unavailable.exclude_pool_for_reselect,
                         "外部池选中后并发 lease 未占用，本次请求尝试重选或按配置等待"
                     );
+                    let mut context = PoolCapacityWaitContext::from_unavailable(&unavailable);
                     if unavailable.exclude_pool_for_reselect {
-                        excluded.insert(pool_id);
+                        lease_races.insert(pool_id);
+                        selection_excluded.to_mut().extend(lease_races.iter().copied());
                         let reselection = self
                             .select_pool_for_route_from_snapshot(
                                 &authoritative_pools,
-                                &excluded,
+                                &selection_excluded,
                                 &config,
                                 &route,
                             )
                             .await;
                         if reselection.availability.coordinator_unavailable {
-                            unavailable = PoolAcquireUnavailable {
-                                reason: PoolCapacityWaitReason::CoordinatorUnavailable,
-                                wait_for: None,
-                                exclude_pool_for_reselect: false,
-                                detail: "reselection_coordinator_error",
-                            };
+                            context = reselection.availability.capacity_context();
                         } else if let Some(next_pool) = reselection.selected_pool {
+                            if matches!(context.reason, PoolCapacityWaitReason::Full | PoolCapacityWaitReason::Cooldown) {
+                                waitable_race = Some(context);
+                            }
                             local_handoff_left = local_handoff_allowed;
                             preselected_pool = Some(next_pool);
                             continue;
+                        } else if unavailable.reason == PoolCapacityWaitReason::ModelUnavailable {
+                            if matches!(
+                                reselection.availability.wait_reason,
+                                Some(PoolCapacityWaitReason::Full | PoolCapacityWaitReason::Cooldown)
+                            ) {
+                                context = reselection.availability.capacity_context();
+                            } else if let Some(previous) = waitable_race.take() {
+                                context = previous;
+                            }
                         }
-                        excluded.remove(&pool_id);
                     }
+                    lease_races.clear();
+                    waitable_race = None;
                     if local_handoff_allowed {
                         return self.external_dispatch_deadline_outcome(&route, attempts, &config);
                     }
@@ -7281,7 +7885,7 @@ impl ExternalPoolManager {
                             &route,
                             attempts.clone(),
                             &config,
-                            PoolCapacityWaitContext::from_unavailable(&unavailable),
+                            context,
                             &mut queue_guard,
                             &mut wait_started_at,
                             &mut capacity_waiter,
@@ -7308,8 +7912,42 @@ impl ExternalPoolManager {
                     }
                 }
             };
+            lease_races.clear();
+            waitable_race = None;
             capacity_waiter.finish_acquired();
             drop(queue_guard.take());
+            if let Err(control) = route
+                .inference_attempt_budget
+                .gate_pool(crate::anthropic::pool_screening::PoolSide::External)
+                .await
+            {
+                drop(lease);
+                if control.to.is_none() {
+                    self.record_external(
+                        &route,
+                        Some(&pool),
+                        attempts.clone(),
+                        UsageRecordStatus::Error,
+                        Some(control.public_type().into()),
+                        Some(control.public_risk().message.clone()),
+                        Some(control.public_risk().detail()),
+                        UsageErrorDiagnostics {
+                            public_error: Some(UsagePublicError {
+                                status_code: control.public_status().as_u16(),
+                                error_type: control.public_type().into(),
+                                message: control.public_risk().message.clone(),
+                            }),
+                            ..Default::default()
+                        },
+                        None,
+                        None,
+                        None,
+                    );
+                }
+                return ExternalPoolForwardOutcome::Control(control);
+            }
+            // The gate may have completed moderation since the initial capacity check.
+            dispatch_deadline = external_dispatch_deadline(&route, &config);
             if dispatch_deadline.is_some_and(|deadline| Instant::now() >= deadline)
                 && !pre_output_failover_allowed
                 && !local_handoff_allowed
@@ -7398,6 +8036,7 @@ impl ExternalPoolManager {
             };
             match result {
                 Ok(forwarded) => {
+                    self.automatic_failover.lock().success(&route, &pool);
                     attempts.push(ExternalPoolAttempt {
                         attempt: current_attempt,
                         pool_id,
@@ -7410,6 +8049,7 @@ impl ExternalPoolManager {
                         error_message: None,
                         raw_upstream_error: None,
                     });
+                    cancellation_guard.complete_attempts(&attempts);
                     if route.is_stream() {
                         return ExternalPoolForwardOutcome::Response(
                             self.wrap_external_stream_usage_record(
@@ -7437,11 +8077,61 @@ impl ExternalPoolManager {
                         &pool,
                         attempts.clone(),
                         forwarded.billing,
-                        (forwarded.downstream_stop_reason, forwarded.empty_delivery),
+                        forwarded.delivery,
                     );
                     return ExternalPoolForwardOutcome::Response(forwarded.response);
                 }
                 Err(forward_err) => {
+                    if let Some(control) = route.inference_attempt_budget.pool_control() {
+                        if control.from == crate::anthropic::pool_screening::PoolSide::External
+                            && control.cause == "authoritative_upstream"
+                            && forward_err.attempt_rejection.is_none()
+                        {
+                            if let Some(policy) = route.inference_attempt_budget.pool_screening() {
+                                policy.record_source_evidence(crate::anthropic::pool_screening::PoolSide::External,json!({
+                                    "attempt":current_attempt,"poolId":pool_id,"poolName":pool.name,
+                                    "priorAttempts":attempts,"status":forward_err.err.status.map(|s|s.as_u16()),
+                                    "errorType":error_type_for_external_error(&forward_err.err),"rawUpstreamError":forward_err.err.raw_upstream_error,
+                                }));
+                            }
+                            let budget = &route.inference_attempt_budget;
+                            if let Some(protection) = budget.protection()
+                                && let Err(error) = protection.record(
+                                    &route.request_id, None, "external_upstream_refusal",
+                                    budget.external_policy_incident(pool_id, &pool.name, &control.risk, forward_err.err.raw_upstream_error.as_ref()),
+                                    budget.pool_screening().is_some_and(|p|p.upstream_hold_requested()),
+                                ).await
+                            {
+                                tracing::error!(%error, request_id=%route.request_id, "external refusal evidence persistence failed");
+                            }
+                        }
+                        if control.to.is_none() {
+                            self.record_external(
+                                &route,
+                                Some(&pool),
+                                attempts.clone(),
+                                UsageRecordStatus::Error,
+                                Some(control.public_type().into()),
+                                Some(control.public_risk().message.clone()),
+                                Some(control.public_risk().detail()),
+                                UsageErrorDiagnostics {
+                                    status_code: forward_err.err.status.map(|s| s.as_u16()),
+                                    source: Some("external_account".into()),
+                                    raw_upstream_error: forward_err.err.raw_upstream_error.clone(),
+                                    public_error: Some(UsagePublicError {
+                                        status_code: control.public_status().as_u16(),
+                                        error_type: control.public_type().into(),
+                                        message: control.public_risk().message.clone(),
+                                    }),
+                                    ..Default::default()
+                                },
+                                None,
+                                None,
+                                None,
+                            );
+                        }
+                        return ExternalPoolForwardOutcome::Control(control);
+                    }
                     if let Some(rejection) = forward_err.attempt_rejection {
                         return self
                             .external_attempt_rejection_outcome(&route, attempts, rejection);
@@ -7462,6 +8152,7 @@ impl ExternalPoolManager {
                             error_message: Some(forward_err.err.message.clone()),
                             raw_upstream_error: None,
                         });
+                    cancellation_guard.complete_attempts(&attempts);
                         self.record_external_client_dropped(&route, Some(&pool), attempts.clone());
                         return ExternalPoolForwardOutcome::FinalError(
                             external_final_error_from_error(
@@ -7482,6 +8173,7 @@ impl ExternalPoolManager {
                     } else {
                         "fail"
                     };
+                    let failure_kind = error_type_for_external_error(&err);
                     attempts.push(ExternalPoolAttempt {
                         attempt: current_attempt,
                         pool_id,
@@ -7490,10 +8182,11 @@ impl ExternalPoolManager {
                         status: err.status.map(|status| status.as_u16()),
                         action: action.to_string(),
                         duration_ms: started.elapsed().as_millis() as u64,
-                        error_type: Some(error_type_for_external_error(&err).to_string()),
+                        error_type: Some(failure_kind.clone()),
                         error_message: Some(err.message.clone()),
                         raw_upstream_error: err.raw_upstream_error.clone(),
                     });
+                    cancellation_guard.complete_attempts(&attempts);
                     if let Some(retry_route) = (pool.request_body_mode
                         == ExternalPoolRequestBodyMode::Normalized
                         && should_retry_external_payload_guard(&route, &err))
@@ -7531,6 +8224,10 @@ impl ExternalPoolManager {
                     if !route.inference_attempt_budget.policy_stopped()
                         && *same_pool_retry_count < same_pool_retry_limit
                         && route.inference_attempt_budget.available_attempts(0) > 0
+                        && !(config.external_pool_retry_max_attempts == 0
+                            && self.automatic_failover.lock().skip_replay(
+                                &route, &pool, &failure_kind, Instant::now(),
+                            ))
                     {
                         *same_pool_retry_count = (*same_pool_retry_count).saturating_add(1);
                         if let Some(last) = attempts.last_mut() {
@@ -7600,6 +8297,15 @@ impl ExternalPoolManager {
                         self.auto_disable_pool_if_configured(&pool, &config, reason, &err.message)
                             .await;
                     }
+                    // Count the final result once per candidate, even if only replay is enabled.
+                    if config.external_pool_retry_max_attempts == 0
+                        && err.retryable
+                        && (cross_pool_retry || same_pool_retry_limit > 0)
+                    {
+                        self.automatic_failover.lock().record_failure(
+                            &route, &pool, &failure_kind, Instant::now(),
+                        );
+                    }
                     if cross_pool_retry {
                         last_failure_was_pre_output =
                             external_error_is_pre_output_stream_failure(&err);
@@ -7608,7 +8314,6 @@ impl ExternalPoolManager {
                         pool_attempt_index = pool_attempt_index.saturating_add(1);
                         continue;
                     }
-                    let error_type = error_type_for_external_error(&err);
                     let response_error_type = anthropic_error_type_for_external_error(&err);
                     let (record_message, message_truncated) = external_error_record_message(&err);
                     let diagnostics = external_error_diagnostics(
@@ -7621,7 +8326,7 @@ impl ExternalPoolManager {
                         &route,
                         Some(&pool),
                         attempts.clone(),
-                        &error_type,
+                        &failure_kind,
                         &record_message,
                         diagnostics,
                     );
@@ -7668,24 +8373,82 @@ impl ExternalPoolManager {
             None,
             attempts.clone(),
             "external_pool_unavailable",
-            "No available external fallback pools",
+            NO_AVAILABLE_EXTERNAL_POOL_MESSAGE,
             synthetic_external_error_diagnostics(
                 &route,
                 StatusCode::SERVICE_UNAVAILABLE,
                 "external_dispatch",
             ),
         );
+        let gateway_retry_stop = self.empty_pool_retry_stop(&config, &route, &attempts, &excluded);
         ExternalPoolForwardOutcome::FinalError(ExternalPoolFinalError {
+            gateway_retry_stop,
+            retry_after_secs: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             response_error_type: "service_unavailable".to_string(),
             route_error_type: "external_pool_unavailable".to_string(),
-            message: "No available external fallback pools".to_string(),
+            message: NO_AVAILABLE_EXTERNAL_POOL_MESSAGE.to_string(),
             error_id: route.error_id.clone(),
             retryable: false,
             attempts,
             pool_id: None,
             pool_name: None,
         })
+        }.await;
+        cancellation_guard.disarm();
+        outcome
+    }
+
+    fn empty_pool_retry_stop(
+        &self,
+        config: &ExternalPoolsConfig,
+        route: &ExternalRouteRequest,
+        attempts: &[ExternalPoolAttempt],
+        excluded: &HashSet<u64>,
+    ) -> Option<envelope::GatewayRetryStop> {
+        if !route.local_attempts.is_empty()
+            || !attempts.is_empty()
+            || !excluded.is_empty()
+            || route.inference_attempt_budget.snapshot().consumed != 0
+            || route.inference_attempt_budget.auxiliary_snapshot().consumed != 0
+        {
+            return None;
+        }
+        let scope = match route.route_subtype {
+            // Only unrestricted direct mode rules out local service on other paths.
+            UsageRouteSubtype::ExternalDirectPolicy
+                if config.external_direct_policy_enabled
+                    && config.external_pool_route_mode == ExternalPoolRouteMode::AllowAll =>
+            {
+                envelope::GatewayRetryStop::Source
+            }
+            UsageRouteSubtype::ExternalDirectPolicy | UsageRouteSubtype::ExternalRoutePolicy => {
+                envelope::GatewayRetryStop::Route
+            }
+            UsageRouteSubtype::ExternalFallbackPreflight
+                if matches!(
+                    route.fallback_reason.as_deref(),
+                    Some(
+                        "local_no_credentials"
+                            | "local_all_disabled"
+                            | "local_no_model_compatible"
+                            | "unsupported_model"
+                    )
+                ) =>
+            {
+                envelope::GatewayRetryStop::Route
+            }
+            _ => return None,
+        };
+        let candidates = normalize_external_pool_support_candidates(
+            route.model_candidates_for_support().into_iter().flatten(),
+        );
+        let (stop, _) =
+            self.cached_external_retry_stop(&candidates, &route.endpoint, Some(route), None)?;
+        match stop {
+            envelope::GatewayRetryStop::Source => Some(scope),
+            envelope::GatewayRetryStop::Route => Some(envelope::GatewayRetryStop::Route),
+        }
     }
 
     fn external_attempt_rejection_outcome(
@@ -7793,7 +8556,7 @@ impl ExternalPoolManager {
     }
 
     #[cfg(test)]
-    fn set_dispatch_after_prepare_gate(&self, gate: Arc<TestDispatchAfterPrepareGate>) {
+    pub(crate) fn set_dispatch_after_prepare_gate(&self, gate: Arc<TestDispatchAfterPrepareGate>) {
         *self.dispatch_after_prepare_gate.lock() = Some(gate);
     }
 
@@ -7993,7 +8756,12 @@ impl ExternalPoolManager {
                 },
             );
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
-                observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                observe_external_policy_fee(
+                    &route.inference_attempt_budget,
+                    &value,
+                    pool.id,
+                    &pool.name,
+                );
             }
             return Err(ExternalForwardError::new(
                 classify_external_error(status, body, headers, config),
@@ -8063,7 +8831,12 @@ impl ExternalPoolManager {
                         if let Some(refusal) =
                             ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                         {
-                            observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                            observe_external_policy_fee(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
                             return Err(ExternalForwardError::new(
                                 refusal.upstream_error(
                                     status,
@@ -8078,6 +8851,32 @@ impl ExternalPoolManager {
                                 ),
                                 outbound_model.clone(),
                             ));
+                        }
+                        let signal = ExternalUpstreamSignal::from_error_json(&value);
+                        if signal.is_some()
+                            || external_stream_payload_is_error(false, &value)
+                            || external_review_reason(&value).is_some()
+                        {
+                            observe_external_review_only(
+                                &route.inference_attempt_budget,
+                                &value,
+                                pool.id,
+                                &pool.name,
+                            );
+                        }
+                        if status == StatusCode::OK
+                            && let Some(signal) = signal
+                        {
+                            let mut error = signal.into_pre_output_error(
+                                EXTERNAL_STREAM_PRE_OUTPUT_ERROR_EVENT,
+                                external_retry_after_duration(&response_headers),
+                                config,
+                            );
+                            error.retryable &=
+                                effective_external_pool_pre_output_stream_retry_enabled(
+                                    pool, config,
+                                );
+                            return Err(ExternalForwardError::new(error, outbound_model.clone()));
                         }
                         break;
                     }
@@ -8187,6 +8986,7 @@ impl ExternalPoolManager {
                     route,
                     pool,
                     config,
+                    &response_headers,
                     projection_context.as_ref(),
                     &usage_capture,
                     stream_plan,
@@ -8220,6 +9020,7 @@ impl ExternalPoolManager {
                     route,
                     pool,
                     config,
+                    &response_headers,
                     projection_context.as_ref(),
                     &usage_capture,
                     stream_plan,
@@ -8553,8 +9354,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing: None,
-                empty_delivery: false,
-                downstream_stop_reason: None,
+                delivery: ExternalDeliverySummary::default(),
                 stream_usage_capture: Some(stream_usage_capture),
                 stream_usage_projection,
             })
@@ -8587,6 +9387,14 @@ impl ExternalPoolManager {
             if response_headers_look_like_sse(&response_headers)
                 && serde_json::from_slice::<serde_json::Value>(&bytes).is_err()
             {
+                if bytes.iter().all(u8::is_ascii_whitespace) {
+                    route.inference_attempt_budget.record_empty_response(
+                        crate::anthropic::pool_screening::PoolSide::External,
+                        None,
+                        "empty_body",
+                        Some((pool.id, &pool.name)),
+                    );
+                }
                 return Err(ExternalForwardError::new(
                     success_protocol_error(
                         &response_headers,
@@ -8608,9 +9416,19 @@ impl ExternalPoolManager {
                     outbound_model.clone(),
                 ));
             }
-            if success_response_looks_like_error_body(&bytes) {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                    observe_external_policy_fee(&route.inference_attempt_budget, &value);
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                let signal = if status == StatusCode::OK && json_response {
+                    ExternalUpstreamSignal::from_error_json(&value)
+                } else {
+                    None
+                };
+                if signal.is_some() || success_response_looks_like_error_body(&value) {
+                    observe_external_policy_fee(
+                        &route.inference_attempt_budget,
+                        &value,
+                        pool.id,
+                        &pool.name,
+                    );
                     if let Some(refusal) =
                         ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
                     {
@@ -8629,11 +9447,16 @@ impl ExternalPoolManager {
                             outbound_model.clone(),
                         ));
                     }
+                    let error = match signal {
+                        Some(signal) => signal.into_pre_output_error(
+                            EXTERNAL_SUCCESS_ERROR_ENVELOPE,
+                            external_retry_after_duration(&response_headers),
+                            config,
+                        ),
+                        None => success_error_body_protocol_error(&bytes, config),
+                    };
+                    return Err(ExternalForwardError::new(error, outbound_model.clone()));
                 }
-                return Err(ExternalForwardError::new(
-                    success_error_body_protocol_error(&bytes, config),
-                    outbound_model.clone(),
-                ));
             }
             route.latency_trace.mark_upstream_header(route.started_at);
             drop(lease);
@@ -8698,8 +9521,7 @@ impl ExternalPoolManager {
                 ));
             }
             let projected = settle_external_non_stream_delivery(projected);
-            let empty_delivery = !projected.usage_capture.delivery.has_answer();
-            let downstream_stop_reason = projected.usage_capture.downstream_stop_reason.clone();
+            let delivery = ExternalDeliverySummary::from_capture(&projected.usage_capture);
             let billing = external_pool_billing_from_capture(route, pool, projected.usage_capture);
             let mut builder = Response::builder().status(status);
             apply_forwarded_response_headers(&mut builder, &response_headers, &route.request_id);
@@ -8747,8 +9569,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing,
-                empty_delivery,
-                downstream_stop_reason,
+                delivery,
                 stream_usage_capture: None,
                 stream_usage_projection: projection_context,
             })
@@ -9056,9 +9877,7 @@ impl ExternalPoolManager {
                 }
                 Some("pool_concurrency_full" | "global_concurrency_full") => {
                     availability.temporary_unavailable_pools += 1;
-                    if availability.wait_reason.is_none() {
-                        availability.wait_reason = Some(PoolCapacityWaitReason::Full);
-                    }
+                    availability.wait_reason = Some(PoolCapacityWaitReason::Full);
                 }
                 Some("cooldown") => {
                     availability.temporary_unavailable_pools += 1;
@@ -9157,105 +9976,14 @@ impl ExternalPoolManager {
     ) -> ExternalCapacityDecision {
         let reason = context.reason;
         let wait_for = context.wait_for;
-        if reason == PoolCapacityWaitReason::CoordinatorUnavailable {
-            if config.external_pool_capacity_mode != ExternalPoolCapacityMode::Wait {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-
-            let started = *wait_started_at.get_or_insert_with(Instant::now);
-            let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-            let max_wait = dispatch_deadline
-                .map(|deadline| {
-                    configured_wait.min(deadline.saturating_duration_since(Instant::now()))
-                })
-                .unwrap_or(configured_wait);
-            if max_wait.is_zero() || started.elapsed() >= max_wait {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-
-            // Redis itself is the external-pool capacity coordinator, so do not
-            // try to enter the Redis-backed queue while the coordinator is
-            // unavailable. Sleep briefly within the dispatch deadline, then let
-            // the caller re-read the coordinator and select a pool if it has
-            // recovered.
-            let mut wakeup = wait_for
-                .unwrap_or_else(|| Duration::from_millis(100))
-                .min(Duration::from_secs(1));
-            let remaining = max_wait.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                let (error_type, message) = external_capacity_error(reason);
-                self.record_external_failure(
-                    route,
-                    None,
-                    attempts,
-                    error_type,
-                    message,
-                    synthetic_external_capacity_error_diagnostics(
-                        route,
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "external_dispatch",
-                        config,
-                        Some(&context),
-                    ),
-                );
-                return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    error_type,
-                    message,
-                    &route.error_id,
-                ));
-            }
-            wakeup = wakeup.min(remaining);
-            if !wakeup.is_zero() {
-                let _ = timeout(wakeup, capacity_waiter.wait_for_change()).await;
-            }
-            return ExternalCapacityDecision::Retry;
-        }
-
-        if context.is_model_unavailable()
+        if reason == PoolCapacityWaitReason::ModelUnavailable
             || config.external_pool_capacity_mode != ExternalPoolCapacityMode::Wait
         {
             let (error_type, message) = external_capacity_error(reason);
+            let route_cooldown = context.all_in_model_cooldown
+                && attempts.is_empty()
+                && route.inference_attempt_budget.snapshot().consumed == 0
+                && route.inference_attempt_budget.auxiliary_snapshot().consumed == 0;
             self.record_external_failure(
                 route,
                 None,
@@ -9270,52 +9998,49 @@ impl ExternalPoolManager {
                     Some(&context),
                 ),
             );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
+            let mut error = external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 error_type,
                 message,
                 &route.error_id,
-            ));
+            );
+            if route_cooldown {
+                error.gateway_retry_stop = Some(envelope::GatewayRetryStop::Route);
+                error.retry_after_secs = context.cooldown_remaining_secs;
+            }
+            return ExternalCapacityDecision::FinalError(error);
         }
 
+        // Measure the shared deadline from the first wait, so rechecks deduct elapsed time once.
         let started = *wait_started_at.get_or_insert_with(Instant::now);
         let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-        let max_wait = dispatch_deadline
-            .map(|deadline| configured_wait.min(deadline.saturating_duration_since(Instant::now())))
-            .unwrap_or(configured_wait);
-        if max_wait.is_zero() {
-            let message = "Request dispatch deadline exceeded";
+        let dispatch_limit =
+            dispatch_deadline.map(|deadline| deadline.saturating_duration_since(started));
+        let max_wait = dispatch_limit.map_or(configured_wait, |limit| configured_wait.min(limit));
+        let timeout_error = |attempts| {
+            let (error_type, message) = if reason == PoolCapacityWaitReason::CoordinatorUnavailable
+            {
+                let (code, message) = external_capacity_error(reason);
+                (code, message.to_string())
+            } else if dispatch_limit == Some(max_wait) {
+                (
+                    "external_pool_deadline_exceeded",
+                    "Request dispatch deadline exceeded".to_string(),
+                )
+            } else {
+                (
+                    "external_pool_wait_timeout",
+                    format!(
+                        "Request capacity wait timed out after {} seconds",
+                        max_wait.as_secs()
+                    ),
+                )
+            };
             self.record_external_failure(
                 route,
                 None,
                 attempts,
-                "external_pool_deadline_exceeded",
-                message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "external_pool_deadline_exceeded",
-                message,
-                &route.error_id,
-            ));
-        }
-        if started.elapsed() >= max_wait {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "external_pool_wait_timeout",
+                error_type,
                 &message,
                 synthetic_external_capacity_error_diagnostics(
                     route,
@@ -9325,17 +10050,32 @@ impl ExternalPoolManager {
                     Some(&context),
                 ),
             );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
+            ExternalCapacityDecision::FinalError(external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "external_pool_wait_timeout",
+                error_type,
                 message,
                 &route.error_id,
-            ));
+            ))
+        };
+        let remaining = max_wait.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return timeout_error(attempts);
+        }
+        // Redis coordinates the queue itself. Wait for recovery without trying to enter it.
+        if reason == PoolCapacityWaitReason::CoordinatorUnavailable {
+            let wakeup = wait_for
+                .unwrap_or_else(|| Duration::from_millis(100))
+                .min(Duration::from_secs(1))
+                .min(remaining);
+            if !wakeup.is_zero() {
+                let _ = timeout(wakeup, capacity_waiter.wait_for_change()).await;
+            }
+            return ExternalCapacityDecision::Retry;
         }
 
         if queue_guard.is_none() {
             match self
-                .enter_external_pool_queue(config.external_pool_max_queued_requests, max_wait)
+                .enter_external_pool_queue(config.external_pool_max_queued_requests, remaining)
                 .await
             {
                 Ok(Some(guard)) => *queue_guard = Some(guard),
@@ -9423,30 +10163,7 @@ impl ExternalPoolManager {
             .min(Duration::from_secs(1));
         let remaining = max_wait.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "external_pool_wait_timeout",
-                &message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "external_pool_wait_timeout",
-                message,
-                &route.error_id,
-            ));
+            return timeout_error(attempts);
         }
         wakeup = wakeup.min(remaining);
         if !wakeup.is_zero() {
@@ -10081,6 +10798,7 @@ impl ExternalPoolManager {
             .redis
             .del_pattern(format!("external_pool:{pool_id}:transient_failures:*"))
             .await?;
+        self.automatic_failover.lock().clear_pool(pool_id);
         self.invalidate_external_pool_runtime_capacity_state();
         self.capacity_signal.notify_state_changed();
         Ok(pool_deleted
@@ -10299,7 +11017,17 @@ impl ExternalPoolManager {
     }
 
     #[cfg(test)]
-    async fn pool_runtime_snapshot(
+    #[allow(dead_code)]
+    pub(crate) async fn pool_soft_failure_snapshot(
+        &self,
+        pool_id: u64,
+    ) -> anyhow::Result<(u32, Option<ExternalPoolQualityState>)> {
+        let snapshot = self.load_pool_runtime_snapshot(pool_id, &[]).await?;
+        Ok((snapshot.transient_failure_streak, snapshot.quality))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn pool_runtime_snapshot(
         &self,
         pool_id: u64,
     ) -> anyhow::Result<(u32, u32, u64, Option<String>)> {
@@ -10651,8 +11379,29 @@ impl ExternalPoolManager {
         pool: &ExternalPool,
         attempts: Vec<ExternalPoolAttempt>,
         billing: Option<ExternalPoolBilling>,
-        (downstream_stop_reason, empty_delivery): (Option<String>, bool),
+        delivery: ExternalDeliverySummary,
     ) {
+        let empty_delivery = delivery.empty;
+        let downstream_stop_reason = delivery.stop_reason;
+        if let Some(reason) = delivery.review_reason.or_else(|| {
+            downstream_stop_reason
+                .as_deref()
+                .and_then(crate::anthropic::session_protection::review_stop_reason)
+        }) {
+            record_external_review_reason(
+                &route.inference_attempt_budget,
+                pool.id,
+                &pool.name,
+                reason,
+            );
+        } else if empty_delivery {
+            route.inference_attempt_budget.record_empty_response(
+                crate::anthropic::pool_screening::PoolSide::External,
+                None,
+                "empty_delivery",
+                Some((pool.id, &pool.name)),
+            );
+        }
         self.reset_pool_auto_disable_failure_counts(pool.id);
         // 成功回灌：此前外部池只有失败信号靠 TTL 过期，成功请求对调度零反馈，
         // 导致质量曲线只降不升。这里补上延迟 EWMA 与失败率衰减。
@@ -10813,6 +11562,8 @@ impl ExternalPoolManager {
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
+                            guard_ref.publish_terminal_refusal_usage();
+                            guard_ref.persist_content_policy_incident().await;
                             guard_ref.record_downstream_chunk(&chunk);
                             if !chunk.is_empty() {
                                 guard_ref
@@ -10832,6 +11583,7 @@ impl ExternalPoolManager {
                             .unwrap_or_else(|| format!("external stream response failed: {err}"));
                         let mut terminal = None;
                         if let Some(mut guard) = guard.take() {
+                            guard.persist_content_policy_incident().await;
                             let terminal_already_forwarded = guard.terminal_event_forwarded
                                 || guard.usage_capture.as_ref().is_some_and(|capture| {
                                     capture.lock().stream_error_message.is_some()
@@ -10863,6 +11615,7 @@ impl ExternalPoolManager {
                     }
                     None => {
                         if let Some(mut guard) = guard.take() {
+                            guard.persist_content_policy_incident().await;
                             guard.record_success();
                         }
                         None
@@ -10895,6 +11648,33 @@ impl ExternalPoolManager {
         downstream_stop_reason: Option<String>,
         upstream_response_model: Option<String>,
     ) {
+        if status != UsageRecordStatus::ClientDropped
+            && let Some(policy) = route.inference_attempt_budget.pool_screening()
+            && policy
+                .suppress_intermediate_usage(crate::anthropic::pool_screening::PoolSide::External)
+        {
+            policy.record_source_evidence(crate::anthropic::pool_screening::PoolSide::External,json!({
+                "status":status,"poolId":pool.map(|p|p.id),"attempts":attempts,"billing":billing,
+                "errorType":error_type,"errorDetail":error_detail,
+            }));
+            return;
+        }
+        // A technical external failure may be followed by local rescue and a
+        // later risk handoff back to External. Keep that earlier real failure
+        // as bounded evidence even before a risk decision exists.
+        if status != UsageRecordStatus::Success
+            && let Some(policy) = route.inference_attempt_budget.pool_screening()
+            && policy.target().is_none()
+        {
+            policy.record_source_evidence(
+                crate::anthropic::pool_screening::PoolSide::External,
+                json!({
+                    "phase":"technical_before_risk", "status":status, "poolId":pool.map(|p|p.id),
+                    "attempts":attempts, "billing":billing, "errorType":error_type,
+                    "errorDetail":error_detail,
+                }),
+            );
+        }
         // 失败或断开的流没有计费明细，上游模型由调用方从采集状态直接给出。
         let upstream_response_model = upstream_response_model.or_else(|| {
             billing
@@ -10911,16 +11691,63 @@ impl ExternalPoolManager {
                 .unwrap_or_else(|| estimated_external_request_input_tokens(route, None))
         };
         let usage = billing.as_ref().map(|billing| billing.reported_usage);
+        let mut raw_usage = billing.as_ref().map(|billing| billing.raw_usage);
+        let final_content_refusal = downstream_stop_reason.as_deref() == Some("refusal");
+        // A recorded upstream marker is only a candidate. A stream that later
+        // fails with a transport/protocol error is a technical failure, so it
+        // must not turn that earlier candidate into a billable refusal. The
+        // structured content-filter refusal remains eligible because the
+        // upstream error adapter validated its exact error envelope.
+        let final_http_refusal = status == UsageRecordStatus::Error
+            && error_type.as_deref() == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR)
+            && error_diagnostics
+                .status_code
+                .is_some_and(|status| matches!(status, 200 | 400 | 403))
+            && error_diagnostics.metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .pointer("/upstreamRequestRefusal/type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("content_filtered")
+                    && metadata.get("streamTransportError") != Some(&serde_json::Value::Bool(true))
+                    && metadata.get("terminalAlreadyForwarded")
+                        != Some(&serde_json::Value::Bool(true))
+            });
+        let current_refusal_usage = route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| {
+                fee.terminal_public_refusal().is_some()
+                    && (fee.finalized_charge().is_some()
+                        || (status == UsageRecordStatus::Success && final_content_refusal)
+                        || final_http_refusal)
+            })
+            .and_then(|fee| {
+                raw_usage
+                    .map(|raw| {
+                        let mut raw = external_usage_cache_snapshot(raw);
+                        // A start-only upstream snapshot has no final output
+                        // count. Keep the delivered estimate in that case.
+                        raw.output_tokens = raw
+                            .output_tokens
+                            .max(usage.map(|usage| usage.output_tokens).unwrap_or_default());
+                        raw
+                    })
+                    .or_else(|| fee.observed_upstream_usage())
+            });
         let input_tokens = request_input_tokens;
-        let standard_usage = external_standard_usage_for_status(
-            if billing.is_some() {
-                UsageRecordStatus::Success
-            } else {
-                status
-            },
-            request_input_tokens,
-            usage,
-        );
+        let standard_usage = current_refusal_usage
+            .map(external_usage_snapshot)
+            .unwrap_or_else(|| {
+                external_standard_usage_for_status(
+                    if billing.is_some() {
+                        UsageRecordStatus::Success
+                    } else {
+                        status
+                    },
+                    request_input_tokens,
+                    usage,
+                )
+            });
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
         let mut output_tokens = standard_usage.output_tokens;
@@ -10936,10 +11763,30 @@ impl ExternalPoolManager {
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
+        let mut original_cost_usd = billing
+            .as_ref()
+            .map(|billing| billing.raw_cost_usd)
+            .unwrap_or(0.0);
         let mut pricing_model = billing
             .as_ref()
             .and_then(|billing| billing.pricing_model.clone());
-        let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        let mut usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        if let Some(refusal_usage) = current_refusal_usage {
+            let model = billing
+                .as_ref()
+                .and_then(|billing| billing.pricing_model.clone())
+                .or_else(|| route.upstream_model.clone())
+                .unwrap_or_else(|| route.requested_model());
+            let estimate = route.pricing_catalog.estimate(&model, refusal_usage);
+            estimated_cost_usd = estimate.cost_usd;
+            pricing_available = estimate.available;
+            pricing_model = Some(estimate.model);
+            if billing.is_none() {
+                raw_usage = Some(external_usage_snapshot(refusal_usage));
+                original_cost_usd = estimated_cost_usd;
+                usage_source = UsageSource::UpstreamMetadata;
+            }
+        }
         let duration_ms = route.started_at.elapsed().as_millis() as u64;
         let external_outbound_model = attempts
             .iter()
@@ -10947,30 +11794,64 @@ impl ExternalPoolManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         let mut error_metadata = error_diagnostics.metadata;
+        let mut handling_fee_cost_applied = false;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
-            match fee.charge(
-                &route.pricing_catalog,
-                &route.requested_model(),
-                output_tokens,
-            ) {
-                Ok(Some(charge)) => {
-                    output_tokens = charge.billable_output_tokens;
-                    if let Some(price) = charge.output_cost_per_token {
-                        estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
-                        pricing_available = true;
-                        pricing_model = Some(charge.pricing_model.clone());
-                    }
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        charge.audit_json();
+            if fee.matched()
+                && (status == UsageRecordStatus::Success
+                    || final_http_refusal
+                    || fee.observed_upstream_usage().is_none())
+            {
+                fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
+            }
+            if fee.chargeable()
+                && ((status == UsageRecordStatus::Success && final_content_refusal)
+                    || final_http_refusal)
+                && (crate::anthropic::handling_fee::chargeable_http_status(
+                    error_diagnostics.status_code,
+                ) || final_http_refusal)
+                && let Ok(Some(charge)) = fee.charge(
+                    &route.pricing_catalog,
+                    &route.requested_model(),
+                    output_tokens,
+                )
+            {
+                output_tokens = charge.billable_output_tokens;
+                if let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
+                    handling_fee_cost_applied = true;
                 }
-                Err(error) => {
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        json!({"applied":false,"reason":error.to_string()});
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
+            }
+            if let Some(charge) = fee.finalized_charge() {
+                // The public response adapter may have finalized before this
+                // recorder runs. Consume its exact output decision and include
+                // the additive cost once even when this code did not finalize it.
+                output_tokens = charge.billable_output_tokens;
+                if !handling_fee_cost_applied && let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
                 }
-                Ok(None) => {}
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
             }
         }
-        route.recorder.record(UsageRecord {
+        let defer_intermediate = status != UsageRecordStatus::Success
+            && status != UsageRecordStatus::ClientDropped
+            && route
+                .inference_attempt_budget
+                .pool_screening()
+                .is_some_and(|policy| {
+                    policy.target().is_none() && !policy.public_committed.load(Ordering::Acquire)
+                })
+            && !route
+                .inference_attempt_budget
+                .snapshot()
+                .downstream_committed;
+        let mut record = UsageRecord {
             id: route.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
             endpoint: route.endpoint.to_string(),
@@ -10989,7 +11870,7 @@ impl ExternalPoolManager {
             credential_label: None,
             status,
             usage_source,
-            raw_usage: billing.as_ref().map(|billing| billing.raw_usage),
+            raw_usage,
             total_input_tokens: input_tokens,
             compat_input_tokens,
             billable_input_tokens,
@@ -11005,10 +11886,7 @@ impl ExternalPoolManager {
             // unavailable raw price with the shaped/billable estimate: that
             // would make the generic "original cost" field silently change
             // meaning.
-            original_cost_usd: billing
-                .as_ref()
-                .map(|billing| billing.raw_cost_usd)
-                .unwrap_or(0.0),
+            original_cost_usd,
             kiro_metering_usage: 0.0,
             pricing_available,
             pricing_model,
@@ -11031,7 +11909,9 @@ impl ExternalPoolManager {
             local_preflight: route.local_preflight.clone(),
             external_pool_id: pool.map(|pool| pool.id),
             external_pool_name: pool.map(|pool| pool.name.clone()),
-            external_attempts: attempts,
+            external_attempts: route
+                .inference_attempt_budget
+                .merge_deferred_external_attempts(attempts),
             usage_projection_applied: billing
                 .as_ref()
                 .map(|billing| billing.usage_projection_applied),
@@ -11063,7 +11943,34 @@ impl ExternalPoolManager {
                 .payload_guard_report
                 .as_ref()
                 .and_then(|report| serde_json::to_value(report).ok()),
-        });
+        };
+        if defer_intermediate {
+            route
+                .inference_attempt_budget
+                .defer_usage(route.recorder.clone(), record);
+        } else if route.inference_attempt_budget.claim_final_usage() {
+            if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+                route
+                    .inference_attempt_budget
+                    .settle_screening_charge(&mut record, &route.pricing_catalog);
+                fee.finalize_without_charge(
+                    if route.inference_attempt_budget.policy_interrupted()
+                        && status != UsageRecordStatus::Success
+                    {
+                        "policy_abort_unconfirmed_terminal"
+                    } else if status == UsageRecordStatus::Success {
+                        "success_without_billable_refusal"
+                    } else {
+                        "technical_or_non_billable_terminal"
+                    },
+                );
+                if let Some(assessment) = fee.assessment() {
+                    record.error_metadata.get_or_insert_with(|| json!({}))["handlingFeeAssessment"] =
+                        assessment;
+                }
+            }
+            route.recorder.record(record);
+        }
     }
 }
 
@@ -11094,6 +12001,20 @@ fn external_standard_usage_for_status(
         cache_read_input_tokens: 0,
         cache_creation_5m_input_tokens: 0,
         cache_creation_1h_input_tokens: 0,
+    }
+}
+
+fn external_usage_cache_snapshot(
+    usage: ExternalPoolUsageSnapshot,
+) -> crate::anthropic::cache::CacheUsage {
+    crate::anthropic::cache::CacheUsage {
+        total_input_tokens: usage.total_input_tokens,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_5m_input_tokens: usage.cache_creation_5m_input_tokens,
+        cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
     }
 }
 
@@ -11177,6 +12098,66 @@ fn record_external_stream_end(
 }
 
 impl ExternalStreamUsageGuard {
+    fn publish_terminal_refusal_usage(&self) {
+        let Some(fee) = self
+            .route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| fee.terminal_public_refusal().is_some())
+        else {
+            return;
+        };
+        // The outer fee adapter may finish and drop this stream as soon as it
+        // sees the refusal. Publish this attempt's usage before yielding that
+        // frame, rather than waiting for the guard's final usage record. Reuse
+        // the recorder's snapshot so pool raw-source selection, cache TTLs and
+        // the start-only delivered-output fallback use the same charge base.
+        let Some(billing) = self.partial_billing() else {
+            return;
+        };
+        let mut usage = external_usage_cache_snapshot(billing.raw_usage);
+        usage.output_tokens = usage
+            .output_tokens
+            .max(billing.reported_usage.output_tokens);
+        fee.set_observed_upstream_usage(usage);
+    }
+
+    async fn persist_content_policy_incident(&self) {
+        let budget = &self.route.inference_attempt_budget;
+        let Some(control) = budget.pool_control().filter(|control| {
+            control.from == crate::anthropic::pool_screening::PoolSide::External
+                && control.cause == "authoritative_upstream"
+        }) else {
+            return;
+        };
+        let Some(protection) = budget.protection() else {
+            return;
+        };
+        let raw = self
+            .usage_capture
+            .as_ref()
+            .and_then(|capture| capture.lock().raw_upstream_error.clone());
+        if let Err(error) = protection
+            .record(
+                &self.route.request_id,
+                None,
+                "external_upstream_refusal",
+                budget.external_policy_incident(
+                    self.pool.id,
+                    &self.pool.name,
+                    &control.risk,
+                    raw.as_ref(),
+                ),
+                budget
+                    .pool_screening()
+                    .is_some_and(|p| p.upstream_hold_requested()),
+            )
+            .await
+        {
+            tracing::error!(%error,request_id=%self.route.request_id,"external stream content incident persistence failed");
+        }
+    }
+
     fn partial_billing(&self) -> Option<ExternalPoolBilling> {
         let capture = self.usage_capture.as_ref()?;
         let mut snapshot = capture.lock().clone();
@@ -11385,10 +12366,11 @@ impl ExternalStreamUsageGuard {
             self.completed = true;
             return;
         }
-        let downstream_stop_reason = self
+        let delivery = self
             .usage_capture
             .as_ref()
-            .and_then(|capture| capture.lock().downstream_stop_reason.clone());
+            .map(|capture| ExternalDeliverySummary::from_capture(&capture.lock()))
+            .unwrap_or_default();
         let billing = self
             .usage_capture
             .as_ref()
@@ -11452,12 +12434,7 @@ impl ExternalStreamUsageGuard {
             &self.pool,
             self.attempts.clone(),
             billing,
-            (
-                downstream_stop_reason,
-                self.usage_capture
-                    .as_ref()
-                    .is_some_and(|capture| !capture.lock().delivery.has_answer()),
-            ),
+            delivery,
         );
         self.completed = true;
     }
@@ -11887,6 +12864,45 @@ fn openai_stream_data_has_semantic_output(value: &serde_json::Value) -> bool {
 
 impl Drop for ExternalStreamUsageGuard {
     fn drop(&mut self) {
+        // Cancellation may drop the awaited persistence future. Keep only the
+        // small evidence/context snapshot alive; no scheduler lease is retained.
+        if let Some(control) = self
+            .route
+            .inference_attempt_budget
+            .pool_control()
+            .filter(|c| {
+                c.from == crate::anthropic::pool_screening::PoolSide::External
+                    && c.cause == "authoritative_upstream"
+            })
+            && let Some(protection) = self.route.inference_attempt_budget.protection().cloned()
+        {
+            let request = self.route.request_id.clone();
+            let pool_id = self.pool.id;
+            let pool_name = self.pool.name.clone();
+            let hold = self
+                .route
+                .inference_attempt_budget
+                .pool_screening()
+                .is_some_and(|p| p.upstream_hold_requested());
+            let raw = self
+                .usage_capture
+                .as_ref()
+                .and_then(|capture| capture.lock().raw_upstream_error.clone());
+            let evidence = self
+                .route
+                .inference_attempt_budget
+                .external_policy_incident(pool_id, &pool_name, &control.risk, raw.as_ref());
+            crate::kiro::token_manager::storage_task::spawn_best_effort_storage_task(
+                "external stream content incident cancellation",
+                async move {
+                    protection
+                        .record(&request, None, "external_upstream_refusal", evidence, hold)
+                        .await?;
+                    Ok(())
+                },
+            );
+        }
+
         // A caller may close as soon as it receives an explicit upstream error
         // (including the billable-refusal adapter). Keep that known failure and
         // its original evidence rather than relabelling it as a client drop.
@@ -12924,6 +13940,7 @@ async fn pre_read_external_stream_before_commit<S>(
     route: &ExternalRouteRequest,
     pool: &ExternalPool,
     config: &ExternalPoolsConfig,
+    response_headers: &HeaderMap,
     projection_context: Option<&ExternalUsageProjectionContext>,
     usage_capture: &Arc<SyncMutex<ExternalUsageCapture>>,
     stream_plan: ExternalStreamProcessingPlan,
@@ -12954,24 +13971,12 @@ where
             let end = idx + delimiter_len;
             let event = buffer.drain(..end).collect::<Vec<u8>>();
             if external_sse_event_is_error_event(&event) {
-                if let Some(error) = external_authoritative_refusal_before_output(
+                return Err(external_error_event_before_output(
                     &event,
                     route,
-                    outbound_model.clone(),
-                ) {
-                    return Err(error);
-                }
-                tracing::warn!(
-                    request_id = %route.request_id,
-                    error_id = %route.error_id,
-                    pool_id = pool.id,
-                    pool_name = %pool.name,
-                    "external pool stream emitted error event before downstream semantic output; retrying within external pool budget"
-                );
-                return Err(external_pre_output_stream_protocol_error(
-                    SAFE_EXTERNAL_STREAM_ERROR_EVENT,
-                    "stream_pre_output_error_event",
+                    pool,
                     config,
+                    external_retry_after_duration(response_headers),
                     outbound_model.clone(),
                 ));
             }
@@ -13067,6 +14072,12 @@ where
                         ));
                     }
                     None => {
+                        route.inference_attempt_budget.record_empty_response(
+                            crate::anthropic::pool_screening::PoolSide::External,
+                            None,
+                            "stream_pre_output_eof",
+                            Some((pool.id, &pool.name)),
+                        );
                         tracing::warn!(
                             request_id = %route.request_id,
                             error_id = %route.error_id,
@@ -13668,6 +14679,9 @@ fn external_pool_model_filter_allows(
 }
 
 fn external_pool_resolved_model_allowed(pool: &ExternalPool, route: &ExternalRouteRequest) -> bool {
+    if model_pipeline::required_mapping_misses(route, pool) {
+        return false;
+    }
     if pool.model_filter_mode != crate::model::model_support::ModelFilterMode::Denylist {
         return true;
     }
@@ -13719,10 +14733,45 @@ fn external_pool_eligibility_route_allowed(
     external_pool_route_policy_allows(pool.route_mode, &pool.route_rules, endpoint)
 }
 
+fn preflight_mapping_matches(
+    mode: ExternalPoolModelMappingMode,
+    rules: &[ModelMappingRule],
+    candidates: Option<&[String]>,
+    processed: Option<&str>,
+) -> bool {
+    // Before parsing, the processed model may still change. Only rule out
+    // the pool if no active rule could match. Dispatch checks the actual model.
+    let source = if mode == ExternalPoolModelMappingMode::ProcessedMapping {
+        let Some(processed) = processed.map(str::trim).filter(|model| !model.is_empty()) else {
+            return rules.iter().any(|rule| {
+                rule.enabled && !rule.source.trim().is_empty() && !rule.target.trim().is_empty()
+            });
+        };
+        processed
+    } else {
+        let Some(original) = candidates.and_then(|values| values.first()) else {
+            return true;
+        };
+        original
+    };
+    crate::model::model_processing::model_mapping_target(rules, source).is_some()
+}
+
 fn external_pool_eligibility_matches_supported_models(
     pool: &ExternalPoolEligibility,
     model_candidates: Option<&[String]>,
+    processed: Option<&str>,
 ) -> bool {
+    if pool.requires_mapping
+        && !preflight_mapping_matches(
+            pool.model_mapping_mode,
+            &pool.model_mapping_rules,
+            model_candidates,
+            processed,
+        )
+    {
+        return false;
+    }
     external_pool_model_filter_allows(
         pool.model_filter_mode,
         &pool.supported_models,
@@ -14045,6 +15094,8 @@ fn external_pool_header_override_blocked(lower: &str) -> bool {
             | "sec-websocket-accept"
             | "session_id"
             | "conversation_id"
+            | "x-kiro-user-id"
+            | "x-kiro-session-id"
             | "x-codex-turn-state"
             | "x-codex-turn-metadata"
             | "chatgpt-account-id"
@@ -14070,6 +15121,8 @@ fn should_forward_header(name: &HeaderName) -> bool {
             | "upgrade"
             | "authorization"
             | "x-api-key"
+            | "x-kiro-user-id"
+            | "x-kiro-session-id"
             | "x-goog-api-key"
             | "cookie"
             | "accept-encoding"
@@ -14244,10 +15297,7 @@ fn success_response_looks_like_html(headers: &HeaderMap, body: &[u8]) -> bool {
     prefix.starts_with("<!doctype html") || prefix.starts_with("<html")
 }
 
-fn success_response_looks_like_error_body(body: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return false;
-    };
+fn success_response_looks_like_error_body(value: &serde_json::Value) -> bool {
     value
         .get("type")
         .and_then(|value| value.as_str())
@@ -14292,7 +15342,7 @@ fn success_error_body_protocol_error(
             Duration::from_secs(config.external_pool_server_error_cooldown_secs.max(1)),
             "server_error".to_string(),
         )),
-        protocol_error: Some("success_error_envelope"),
+        protocol_error: Some(EXTERNAL_SUCCESS_ERROR_ENVELOPE),
         raw_upstream_error: None,
     }
 }
@@ -14377,6 +15427,17 @@ fn external_final_error_from_error(
     error_id: &str,
 ) -> ExternalPoolFinalError {
     ExternalPoolFinalError {
+        gateway_retry_stop: (err.status == Some(StatusCode::SERVICE_UNAVAILABLE)
+            && err.protocol_error == Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON))
+        .then_some(envelope::GatewayRetryStop::Route),
+        retry_after_secs: err.cooldown.as_ref().and_then(|(duration, reason)| {
+            (*reason == "rate_limit" || err.status == Some(StatusCode::TOO_MANY_REQUESTS))
+                .then_some(
+                    duration
+                        .as_secs()
+                        .clamp(1, EXTERNAL_POOL_RETRY_AFTER_MAX_SECS),
+                )
+        }),
         status: err.status.unwrap_or(StatusCode::BAD_GATEWAY),
         response_error_type: anthropic_error_type_for_external_error(err).to_string(),
         route_error_type: error_type_for_external_error(err),
@@ -14397,6 +15458,8 @@ fn external_public_error_from_parts(
     error_id: &str,
 ) -> UsagePublicError {
     let final_error = ExternalPoolFinalError {
+        gateway_retry_stop: None,
+        retry_after_secs: None,
         status,
         response_error_type: "api_error".to_string(),
         route_error_type: route_error_type.to_string(),
@@ -14449,6 +15512,8 @@ fn external_capacity_final_error(
 ) -> ExternalPoolFinalError {
     let retryable = code != "external_pool_deadline_exceeded";
     ExternalPoolFinalError {
+        gateway_retry_stop: None,
+        retry_after_secs: None,
         status,
         response_error_type: code.to_string(),
         route_error_type: code.to_string(),
@@ -14571,13 +15636,25 @@ fn external_error_diagnostics(
     }
 
     let route_error_type = error_type_for_external_error(err);
-    let public_error = Some(external_public_error_from_parts(
-        err.status.unwrap_or(StatusCode::BAD_GATEWAY),
-        &route_error_type,
-        err.retryable,
-        &err.message,
-        &route.error_id,
-    ));
+    let public_error = if route_error_type == "rate_limit"
+        && route
+            .early_commit
+            .as_ref()
+            .is_some_and(|downstream| downstream.response_committed())
+    {
+        Some(external_stream_public_error(
+            "rate_limit_error",
+            &route.error_id,
+        ))
+    } else {
+        Some(external_public_error_from_parts(
+            err.status.unwrap_or(StatusCode::BAD_GATEWAY),
+            &route_error_type,
+            err.retryable,
+            &err.message,
+            &route.error_id,
+        ))
+    };
 
     UsageErrorDiagnostics {
         status_code: if err.protocol_error == Some("stream_pre_output_read_error") {
@@ -14724,9 +15801,13 @@ fn external_error_body_indicates_anthropic_model_not_found(body: &[u8]) -> bool 
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
         return false;
     };
-    let Some(error) = value.get("error") else {
-        return false;
-    };
+    value
+        .get("error")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(anthropic_model_not_found)
+}
+
+fn anthropic_model_not_found(error: &serde_json::Map<String, serde_json::Value>) -> bool {
     error.get("type").and_then(serde_json::Value::as_str) == Some("not_found_error")
         && error
             .get("message")
@@ -14847,6 +15928,46 @@ fn classify_external_error(
     headers: HeaderMap,
     config: &ExternalPoolsConfig,
 ) -> ExternalPoolError {
+    // The marker is a gateway-level terminal signal emitted for a 503 account
+    // exhaustion response. Do not let unrelated 401/403/429/502 headers alter
+    // account failover inside K1, and reject ambiguous duplicate values.
+    let retry_was_explicitly_disabled = if status == StatusCode::SERVICE_UNAVAILABLE {
+        let mut values = headers.get_all("x-should-retry").iter();
+        match (values.next(), values.next()) {
+            (Some(value), None) => value
+                .to_str()
+                .ok()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("false")),
+            _ => false,
+        }
+    } else {
+        false
+    };
+    let mut error = classify_external_error_without_retry_override(status, body, headers, config);
+    if retry_was_explicitly_disabled {
+        error.retryable = false;
+        if error.protocol_error.is_none() {
+            // A gateway's explicit 503 must not turn into a replayable 429 via a body keyword.
+            if error
+                .cooldown
+                .as_ref()
+                .is_some_and(|(_, reason)| reason == "rate_limit")
+            {
+                error.message = "external upstream is unavailable".into();
+                error.cooldown = None;
+            }
+            error.protocol_error = Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON);
+        }
+    }
+    error
+}
+
+fn classify_external_error_without_retry_override(
+    status: StatusCode,
+    body: Bytes,
+    headers: HeaderMap,
+    config: &ExternalPoolsConfig,
+) -> ExternalPoolError {
     let retry_after = external_retry_after_duration(&headers);
     let raw_upstream_error = RawUpstreamError::from_bytes(
         "external_pool",
@@ -14869,20 +15990,9 @@ fn classify_external_error(
         || lower.contains("rate limit")
         || lower.contains("ratelimit")
     {
-        return classified_external_error(
-            status,
-            "external upstream rate limited the request",
-            true,
-            None,
-            Some((
-                external_pool_cooldown_duration(
-                    retry_after,
-                    config.external_pool_rate_limit_cooldown_secs,
-                ),
-                "rate_limit",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
+        return ExternalUpstreamSignal::RateLimit
+            .into_error(status, retry_after, config)
+            .with_raw_upstream_error(Some(raw_upstream_error));
     }
     if lower.contains("database is locked") || lower.contains("sqlite_busy") {
         return classified_external_error(
@@ -14937,24 +16047,9 @@ fn classify_external_error(
             && (external_error_message_indicates_invalid_model(&lower)
                 || external_error_body_indicates_anthropic_model_not_found(&body)))
     {
-        return classified_external_error(
-            status,
-            "external upstream model is unavailable",
-            true,
-            None,
-            (config.external_pool_model_unavailable_cooldown_mode
-                != ExternalPoolModelUnavailableCooldownMode::Disabled)
-                .then(|| {
-                    (
-                        external_pool_cooldown_duration(
-                            retry_after,
-                            config.external_pool_model_unavailable_cooldown_secs,
-                        ),
-                        "model_unavailable",
-                    )
-                }),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
+        return ExternalUpstreamSignal::ModelUnavailable
+            .into_error(status, retry_after, config)
+            .with_raw_upstream_error(Some(raw_upstream_error));
     }
     if status == StatusCode::BAD_REQUEST {
         let message = if external_error_message_indicates_image_too_large(&lower) {
@@ -14970,20 +16065,9 @@ fn classify_external_error(
             .with_raw_upstream_error(Some(raw_upstream_error));
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return classified_external_error(
-            status,
-            "external upstream rate limited the request",
-            true,
-            None,
-            Some((
-                external_pool_cooldown_duration(
-                    retry_after,
-                    config.external_pool_rate_limit_cooldown_secs,
-                ),
-                "rate_limit",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
+        return ExternalUpstreamSignal::RateLimit
+            .into_error(status, retry_after, config)
+            .with_raw_upstream_error(Some(raw_upstream_error));
     }
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         let reason = if lower.contains("suspended")
@@ -15280,6 +16364,7 @@ fn process_non_stream_response_usage_inner(
     };
     usage_capture.upstream_usage.observe_response(&value);
     usage_capture.downstream_stop_reason = external_stop_reason_from_value(&value);
+    usage_capture.review_reason = external_review_reason(&value);
     usage_capture.upstream_response_model = response_model::body_declared_model(&value);
     let sanitization = sanitize_response_content(&mut value, known_tool_names);
     let sanitized = sanitization.blocks > 0;
@@ -17230,7 +18315,7 @@ fn maybe_mask_external_stream_error_event(
         };
         if external_stream_payload_is_error(explicit_error_event, &value) {
             if let Some(budget) = mask.inference_budget.as_ref() {
-                observe_external_policy_fee(budget, &value);
+                observe_external_policy_fee(budget, &value, mask.pool_id, &mask.pool_name);
             }
             authoritative_refusal = ExternalAuthoritativeRefusal::from_upstream_error_json(&value);
             has_error_payload = true;
@@ -17274,6 +18359,13 @@ fn maybe_mask_external_stream_error_event(
         error_class = "external_stream_error_event",
         "external pool stream error event masked"
     );
+    if let Some(control) = mask
+        .inference_budget
+        .as_ref()
+        .and_then(|budget| budget.pool_control())
+    {
+        return Some(format!("event: error\ndata: {}\n\n",json!({"type":"error","request_id":mask.request_id,"error":control.public_risk().public_error()})).into_bytes());
+    }
     if let Some(refusal) = authoritative_refusal {
         return Some(refusal.sse(&mask.request_id, &mask.error_id));
     }
@@ -17304,6 +18396,7 @@ fn external_stream_payload_is_error(explicit_error_event: bool, value: &serde_js
         .get("type")
         .and_then(|value| value.as_str())
         .is_some_and(|value| value == "error")
+        || (value.get("type").is_none() && ExternalUpstreamSignal::from_error_json(value).is_some())
         || (explicit_error_event
             && value.get("error").is_some_and(|error| {
                 error.is_object() || error.as_str().is_some_and(|value| !value.is_empty())

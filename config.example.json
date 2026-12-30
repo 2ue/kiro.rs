@@ -20,6 +20,15 @@
     "maxQueuedRequests": 64,
     "queueTimeoutMs": 1000
   },
+  "requestScreening": {
+    "schemaVersion": 2,
+    "globalPolicy": {
+      "enabled": false,
+      "localPoolEnabled": false,
+      "externalPoolEnabled": false,
+      "riskFallbackEnabled": false
+    }
+  },
   "kiroUpstreamResponseTimeoutSecs": 180,
   "credentialRetryMaxAttempts": 0,
   "inferenceUpstreamMaxAttempts": 4,

@@ -5,9 +5,14 @@
 //! - content type: `application/x-amz-json-1.0`
 //! - target header: `AmazonCodeWhispererStreamingService.GenerateAssistantResponse`
 //! - request body origin: `KIRO_CLI`
+//!
+//! The model catalog and the feature-configuration handshake speak the official
+//! 3.14.x control-plane/runtime shapes captured in
+//! `docs/protocol-upgrade-analysis.md` (capture idx 2 / idx 38).
 
 use reqwest::{Method, RequestBuilder};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -22,6 +27,25 @@ use crate::kiro::protocol::{
 };
 
 pub const CLI_ENDPOINT_NAME: &str = "cli";
+
+/// SDK identity observed in the 2026-12 kiro-cli 3.14.0 captures
+/// (`docs/protocol-upgrade-analysis.md` §B1; raw idx 4 / idx 2).
+const AWS_SDK_RUST_VERSION: &str = "1.6.0";
+/// `api/codewhispererstreaming` model version carried by the legacy runtime UA.
+const CODEWHISPERER_STREAMING_API_VERSION: &str = "0.1.19636";
+/// `api/kirocontrolplanebearer` model version carried by the management UA.
+const KIRO_CONTROL_PLANE_BEARER_API_VERSION: &str = "0.1.0";
+/// rustc version carried by the captured rust SDK identity.
+const AWS_SDK_RUST_LANG_VERSION: &str = "1.94.1";
+
+/// salt 前缀，与 cli2api `constants.go` 一致；旗标键 = sha256(salt + flag 名)。
+pub const FEATURE_CONFIG_SALT: &str = "kiro-feature-config-key-salt-3e9b1d7a";
+/// `create_response` 能力旗标的原始名称。
+pub const FEATURE_CONFIG_CREATE_RESPONSE_API_FLAG: &str = "create_response_api";
+/// 旗标值为该字符串表示账号已迁移到 `/v1/responses`。
+pub const FEATURE_CONFIG_CREATE_RESPONSE_VALUE: &str = "create_response";
+/// 特性旗标握手的 x-amz-target（runtime 根路径）。
+pub const FEATURE_CONFIG_TARGET: &str = "KiroRuntimeService.GetFeatureConfiguration";
 
 pub struct CliEndpoint;
 
@@ -57,31 +81,87 @@ impl CliEndpoint {
 
     fn user_agent(&self, ctx: &RequestContext<'_>) -> String {
         format!(
-            "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.16551 os/{} lang/rust/1.92.0 md/appVersion-{} app/AmazonQ-For-CLI",
-            ctx.config.system_version,
-            ctx.config.effective_kiro_version(),
+            "aws-sdk-rust/{AWS_SDK_RUST_VERSION} ua/2.1 api/codewhispererstreaming/{CODEWHISPERER_STREAMING_API_VERSION} os/{} lang/rust/{AWS_SDK_RUST_LANG_VERSION} md/appVersion-{} app/AmazonQ-For-CLI",
+            ctx.credentials.effective_system_version(ctx.config),
+            ctx.credentials.effective_kiro_version(ctx.config),
         )
     }
 
     fn x_amz_user_agent(&self, ctx: &RequestContext<'_>) -> String {
         format!(
-            "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.16551 os/{} lang/rust/1.92.0 m/F app/AmazonQ-For-CLI",
-            ctx.config.system_version,
+            "aws-sdk-rust/{AWS_SDK_RUST_VERSION} ua/2.1 api/codewhispererstreaming/{CODEWHISPERER_STREAMING_API_VERSION} os/{} lang/rust/{AWS_SDK_RUST_LANG_VERSION} m/F app/AmazonQ-For-CLI",
+            ctx.credentials.effective_system_version(ctx.config),
         )
     }
 
     fn management_user_agent(&self, ctx: &RequestContext<'_>) -> String {
         format!(
-            "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererruntime/0.1.16551 os/{} lang/rust/1.92.0 md/appVersion-{} app/AmazonQ-For-CLI",
-            ctx.config.system_version,
-            ctx.config.effective_kiro_version(),
+            "aws-sdk-rust/{AWS_SDK_RUST_VERSION} ua/2.1 api/kirocontrolplanebearer/{KIRO_CONTROL_PLANE_BEARER_API_VERSION} os/{} lang/rust/{AWS_SDK_RUST_LANG_VERSION} md/appVersion-{} app/AmazonQ-For-CLI",
+            ctx.credentials.effective_system_version(ctx.config),
+            ctx.credentials.effective_kiro_version(ctx.config),
         )
     }
 
     fn management_x_amz_user_agent(&self, ctx: &RequestContext<'_>) -> String {
         format!(
-            "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererruntime/0.1.16551 os/{} lang/rust/1.92.0 m/F,C app/AmazonQ-For-CLI",
-            ctx.config.system_version,
+            "aws-sdk-rust/{AWS_SDK_RUST_VERSION} ua/2.1 api/kirocontrolplanebearer/{KIRO_CONTROL_PLANE_BEARER_API_VERSION} os/{} lang/rust/{AWS_SDK_RUST_LANG_VERSION} m/F,C app/AmazonQ-For-CLI",
+            ctx.credentials.effective_system_version(ctx.config),
+        )
+    }
+
+    /// `GetFeatureConfiguration` 探测请求的 URL：runtime 根路径（抓包 idx 38）。
+    /// 配置 `kiroUpstreamBaseUrl` 时与其它操作一致走本地 mock。
+    pub fn feature_config_url(&self, ctx: &RequestContext<'_>) -> String {
+        configured_upstream_url(ctx.config, "")
+            .unwrap_or_else(|| format!("https://{}/", self.runtime_host(ctx)))
+    }
+
+    /// 特性旗标握手体：`{"origin":"KIRO_CLI","version":"…","profileArn":…}`。
+    pub fn feature_config_body(&self, ctx: &RequestContext<'_>) -> Option<serde_json::Value> {
+        let mut body = serde_json::Map::new();
+        body.insert("origin".to_string(), json!("KIRO_CLI"));
+        body.insert(
+            "version".to_string(),
+            json!(ctx.credentials.effective_kiro_version(ctx.config)),
+        );
+        if let Some(profile_arn) = resolve_streaming_profile_arn(ctx.credentials, ctx.config) {
+            body.insert("profileArn".to_string(), json!(profile_arn));
+        }
+        Some(serde_json::Value::Object(body))
+    }
+
+    /// 特性旗标握手头。`amz-sdk-request` 与抓包一致为 `attempt=1; max=1`（一次性握手）。
+    pub fn decorate_feature_config(
+        &self,
+        req: RequestBuilder,
+        ctx: &RequestContext<'_>,
+    ) -> RequestBuilder {
+        req.header("x-amz-target", FEATURE_CONFIG_TARGET)
+            .header(
+                "x-amz-user-agent",
+                self.feature_config_x_amz_user_agent(ctx),
+            )
+            .header("user-agent", self.feature_config_user_agent(ctx))
+            .header("host", self.runtime_host(ctx))
+            .header("amz-sdk-invocation-id", Uuid::new_v4().to_string())
+            .header("amz-sdk-request", "attempt=1; max=1")
+            .header("Authorization", format!("Bearer {}", ctx.token))
+    }
+
+    /// 特性旗标握手头（抓包 idx 38：aws-sdk-js 身份，UA 为 kiro-cli 的 JS 拼装形态）。
+    fn feature_config_user_agent(&self, ctx: &RequestContext<'_>) -> String {
+        format!(
+            "aws-sdk-js/1.0.0 ua/2.1 os/win32#10.0.19044 lang/js md/nodejs#22.23.4 api/kiroruntime#1.0.0 m/N,E KiroCLI/{}-KAS/0.66.182-os/windows-md/appVersion-{}-app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive",
+            ctx.credentials.effective_kiro_version(ctx.config),
+            ctx.credentials.effective_kiro_version(ctx.config),
+        )
+    }
+
+    fn feature_config_x_amz_user_agent(&self, ctx: &RequestContext<'_>) -> String {
+        format!(
+            "aws-sdk-js/1.0.0 KiroCLI/{}-KAS/0.66.182-os/windows-md/appVersion-{}-app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive",
+            ctx.credentials.effective_kiro_version(ctx.config),
+            ctx.credentials.effective_kiro_version(ctx.config),
         )
     }
 }
@@ -159,6 +239,9 @@ impl KiroEndpoint for CliEndpoint {
                 "AmazonCodeWhispererStreamingService.GenerateAssistantResponse",
             )
             .header("x-amzn-codewhisperer-optout", "false")
+            // 真实 CLI 旧 wire 带 attempt/fallback 条件头（raw idx 4）。
+            .header("x-amzn-kiro-attempt", "1;max=3")
+            .header("x-amzn-kiro-fallback", "0;max=0")
             .header("x-amz-user-agent", self.x_amz_user_agent(ctx))
             .header("user-agent", self.user_agent(ctx))
             .header("host", self.runtime_host(ctx))
@@ -196,13 +279,16 @@ impl KiroEndpoint for CliEndpoint {
         req
     }
 
+    /// 模型目录切到控制面 CB service（raw idx 2）：真实 CLI 3.14 的
+    /// `ListAvailableModels` 只走 `KiroControlPlaneBearerService`，不再带
+    /// `x-amzn-kiro-profile-arn` 头（profileArn 只在 body 与 query 里）。
     fn decorate_models(&self, req: RequestBuilder, ctx: &RequestContext<'_>) -> RequestBuilder {
         let mut req = req
             .header("accept", "*/*")
             .header("content-type", "application/x-amz-json-1.0")
             .header(
                 "x-amz-target",
-                "AmazonCodeWhispererService.ListAvailableModels",
+                "KiroControlPlaneBearerService.ListAvailableModels",
             )
             .header("x-amzn-codewhisperer-optout", "false")
             .header("x-amz-user-agent", self.management_x_amz_user_agent(ctx))
@@ -212,9 +298,6 @@ impl KiroEndpoint for CliEndpoint {
             .header("amz-sdk-request", "attempt=1; max=3")
             .header("Authorization", format!("Bearer {}", ctx.token));
 
-        if let Some(arn) = resolve_models_profile_arn(ctx.credentials, ctx.config) {
-            req = req.header("x-amzn-kiro-profile-arn", arn);
-        }
         if ctx.credentials.is_api_key_credential() {
             req = req.header("tokentype", "API_KEY");
         }
@@ -286,6 +369,51 @@ fn set_profile_arn(json: &mut serde_json::Value, profile_arn: &Option<String>) -
         serde_json::Value::String(profile_arn.clone()),
     );
     true
+}
+
+/// 计算特性旗标在上游响应里的哈希键：`sha256(salt + flag 名)`。
+///
+/// 抓包交叉验证（`docs/protocol-upgrade-analysis.md` §1.2）：
+/// `sha256("kiro-feature-config-key-salt-3e9b1d7a" + "create_response_api")`
+/// = `8242f5d7e306898a…`，与响应中值为 `"create_response"` 的键一致。
+pub fn feature_config_flag_key(flag: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(FEATURE_CONFIG_SALT.as_bytes());
+    hasher.update(flag.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// 解析 `{"configuration": {<sha256 键>: "create_response"|true|false, …}}`。
+///
+/// 返回 `Some(true)` 表示账号已迁移（该键值为 `"create_response"`），`Some(false)`
+/// 表示键存在但未启用，`None` 表示键缺失或响应无法解析（按未知处理，保持 legacy）。
+pub fn parse_feature_config_create_response(body: &str) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let configuration = value.get("configuration")?.as_object()?;
+    let key = feature_config_flag_key(FEATURE_CONFIG_CREATE_RESPONSE_API_FLAG);
+    match configuration.get(&key) {
+        Some(serde_json::Value::String(value)) => {
+            Some(value == FEATURE_CONFIG_CREATE_RESPONSE_VALUE)
+        }
+        Some(_) => Some(false),
+        None => None,
+    }
+}
+
+/// 旧 wire 429 是否携带 `USER_REQUEST_RATE_EXCEEDED`（账号已迁移的标志信号）。
+///
+/// 与 [`crate::kiro::endpoint::default_is_quota_exhausted`] 一样只认结构化的
+/// `reason`/`error.reason` 字段，避免正文回显误判。
+pub fn is_user_request_rate_exceeded(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    ["/reason", "/error/reason"].into_iter().any(|pointer| {
+        value
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|reason| reason.eq_ignore_ascii_case("USER_REQUEST_RATE_EXCEEDED"))
+    })
 }
 
 fn set_user_input_for_cli(uim: &mut serde_json::Value) -> bool {
@@ -524,7 +652,7 @@ mod tests {
         assert_eq!(headers.get_all("content-type").iter().count(), 1);
         assert_eq!(
             headers.get("x-amz-target").and_then(|v| v.to_str().ok()),
-            Some("AmazonCodeWhispererService.ListAvailableModels")
+            Some("KiroControlPlaneBearerService.ListAvailableModels")
         );
         assert_eq!(
             headers.get("content-type").and_then(|v| v.to_str().ok()),
@@ -534,12 +662,14 @@ mod tests {
             headers.get("host").and_then(|v| v.to_str().ok()),
             Some("management.us-east-1.kiro.dev")
         );
+        // 抓包 idx 2：控制面请求不带 x-amzn-kiro-profile-arn 头，profileArn 只在 body。
+        assert!(headers.get("x-amzn-kiro-profile-arn").is_none());
         assert!(
             headers
                 .get("x-amz-user-agent")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|value| {
-                    value.contains("api/codewhispererruntime/")
+                    value.contains("api/kirocontrolplanebearer/0.1.0")
                         && value.contains("m/F,C app/AmazonQ-For-CLI")
                 })
         );
@@ -872,6 +1002,240 @@ mod tests {
             headers.get("host").and_then(|v| v.to_str().ok()),
             Some("runtime.us-east-1.kiro.dev")
         );
+    }
+
+    /// P2b：旧 wire UA 版本串对齐 2026-12 抓包（raw idx 4：1.6.0 / 0.1.19636 / rust 1.94.1）。
+    #[test]
+    fn cli_legacy_user_agent_matches_captured_3_14_identity() {
+        let endpoint = CliEndpoint::new();
+        let mut config = Config::default();
+        config.kiro_version = "3.14.0".to_string();
+        config.system_version = "windows".to_string();
+        let credentials = KiroCredentials::default();
+        let rctx = ctx(&credentials, &config, "token");
+
+        let api = endpoint
+            .decorate_api(reqwest::Client::new().post(endpoint.api_url(&rctx)), &rctx)
+            .build()
+            .unwrap();
+        let headers = api.headers();
+        assert_eq!(
+            headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-rust/1.6.0 ua/2.1 api/codewhispererstreaming/0.1.19636 os/windows lang/rust/1.94.1 md/appVersion-3.14.0 app/AmazonQ-For-CLI"
+        );
+        assert_eq!(
+            headers
+                .get("x-amz-user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-rust/1.6.0 ua/2.1 api/codewhispererstreaming/0.1.19636 os/windows lang/rust/1.94.1 m/F app/AmazonQ-For-CLI"
+        );
+        assert_eq!(
+            headers
+                .get("x-amzn-kiro-attempt")
+                .and_then(|v| v.to_str().ok()),
+            Some("1;max=3")
+        );
+        assert_eq!(
+            headers
+                .get("x-amzn-kiro-fallback")
+                .and_then(|v| v.to_str().ok()),
+            Some("0;max=0")
+        );
+    }
+
+    /// P2a：模型目录控制面 UA 对齐抓包（raw idx 2：api/kirocontrolplanebearer/0.1.0，m/F,C）。
+    #[test]
+    fn cli_management_user_agent_matches_captured_control_plane_identity() {
+        let endpoint = CliEndpoint::new();
+        let mut config = Config::default();
+        config.kiro_version = "3.14.0".to_string();
+        config.system_version = "windows".to_string();
+        let credentials = KiroCredentials::default();
+        let rctx = ctx(&credentials, &config, "token");
+
+        let models = endpoint
+            .decorate_models(
+                reqwest::Client::new().post(endpoint.models_url(&rctx, None)),
+                &rctx,
+            )
+            .build()
+            .unwrap();
+        let headers = models.headers();
+        assert_eq!(
+            headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-rust/1.6.0 ua/2.1 api/kirocontrolplanebearer/0.1.0 os/windows lang/rust/1.94.1 md/appVersion-3.14.0 app/AmazonQ-For-CLI"
+        );
+        assert_eq!(
+            headers
+                .get("x-amz-user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-rust/1.6.0 ua/2.1 api/kirocontrolplanebearer/0.1.0 os/windows lang/rust/1.94.1 m/F,C app/AmazonQ-For-CLI"
+        );
+        assert_eq!(
+            headers
+                .get("x-amzn-codewhisperer-optout")
+                .and_then(|v| v.to_str().ok()),
+            Some("false")
+        );
+    }
+
+    /// P1：旗标键哈希与 cli2api 盐值交叉验证（分析文档 §1.2）。
+    #[test]
+    fn feature_config_flag_key_matches_captured_hash() {
+        assert_eq!(
+            feature_config_flag_key("create_response_api"),
+            "8242f5d7e306898aef7ec21ccbe97fd8e9150efbe8f093b12c8dc8b7d46fb604"
+        );
+        assert_eq!(
+            feature_config_flag_key("create_response_api"),
+            feature_config_flag_key("create_response_api"),
+            "计算必须稳定"
+        );
+        assert_ne!(
+            feature_config_flag_key("other_flag"),
+            feature_config_flag_key("create_response_api")
+        );
+    }
+
+    /// P1：响应解析——命中哈希键且值为 "create_response" 才算启用（raw idx 80 全文）。
+    #[test]
+    fn parse_feature_config_create_response_reads_hashed_key() {
+        let captured = r#"{"configuration":{
+            "78c7d579e89236ca6c016d890379686264c8af802516761b925acef19bbf9136":true,
+            "8242f5d7e306898aef7ec21ccbe97fd8e9150efbe8f093b12c8dc8b7d46fb604":"create_response",
+            "d569f7177d4ed245e41336ec6eb9bdd58d6fb56e4c4701f71ea809c9b8ffaa8e":"create_response"
+        }}"#;
+        assert_eq!(parse_feature_config_create_response(captured), Some(true));
+
+        // 键存在但值为布尔（未迁移到字符串旗标）：按未启用处理。
+        assert_eq!(
+            parse_feature_config_create_response(
+                r#"{"configuration":{
+                "8242f5d7e306898aef7ec21ccbe97fd8e9150efbe8f093b12c8dc8b7d46fb604":true
+            }}"#
+            ),
+            Some(false)
+        );
+        // 键缺失：未知，交由调用方保持 legacy。
+        assert_eq!(
+            parse_feature_config_create_response(r#"{"configuration":{"other":true}}"#),
+            None
+        );
+        assert_eq!(parse_feature_config_create_response("not json"), None);
+        assert_eq!(
+            parse_feature_config_create_response(r#"{"error":{"message":"denied"}}"#),
+            None
+        );
+    }
+
+    /// P1：旧 wire 429 的迁移信号识别——只认结构化 reason 字段。
+    #[test]
+    fn is_user_request_rate_exceeded_reads_structured_reason() {
+        assert!(is_user_request_rate_exceeded(
+            r#"{"message":"Too many requests","reason":"USER_REQUEST_RATE_EXCEEDED"}"#
+        ));
+        assert!(is_user_request_rate_exceeded(
+            r#"{"error":{"reason":"USER_REQUEST_RATE_EXCEEDED"}}"#
+        ));
+        assert!(!is_user_request_rate_exceeded(
+            r#"{"message":"USER_REQUEST_RATE_EXCEEDED","reason":"INSUFFICIENT_MODEL_CAPACITY"}"#
+        ));
+        assert!(!is_user_request_rate_exceeded(
+            r#"{"message":"rate limited"}"#
+        ));
+        assert!(!is_user_request_rate_exceeded("plain text"));
+    }
+
+    /// P1：探测请求构造对齐抓包 idx 38（runtime 根路径 + aws-sdk-js 身份 + origin/version/profileArn）。
+    #[test]
+    fn cli_feature_config_probe_matches_captured_shape() {
+        let endpoint = CliEndpoint::new();
+        let mut config = Config::default();
+        config.kiro_version = "3.14.0".to_string();
+        let credentials = KiroCredentials {
+            auth_method: Some("social".to_string()),
+            profile_arn: Some(
+                "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK".to_string(),
+            ),
+            ..Default::default()
+        };
+        let rctx = ctx(&credentials, &config, "token");
+
+        assert_eq!(
+            endpoint.feature_config_url(&rctx),
+            "https://runtime.us-east-1.kiro.dev/"
+        );
+        let body = endpoint.feature_config_body(&rctx).unwrap();
+        assert_eq!(body["origin"], "KIRO_CLI");
+        assert_eq!(body["version"], "3.14.0");
+        assert_eq!(
+            body["profileArn"],
+            "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK"
+        );
+
+        let request = endpoint
+            .decorate_feature_config(
+                reqwest::Client::new()
+                    .post(endpoint.feature_config_url(&rctx))
+                    .header("content-type", endpoint.content_type())
+                    .body(serde_json::to_vec(&body).unwrap()),
+                &rctx,
+            )
+            .build()
+            .unwrap();
+        let headers = request.headers();
+        assert_eq!(
+            headers.get("x-amz-target").and_then(|v| v.to_str().ok()),
+            Some("KiroRuntimeService.GetFeatureConfiguration")
+        );
+        assert_eq!(
+            headers.get("host").and_then(|v| v.to_str().ok()),
+            Some("runtime.us-east-1.kiro.dev")
+        );
+        assert_eq!(
+            headers.get("amz-sdk-request").and_then(|v| v.to_str().ok()),
+            Some("attempt=1; max=1")
+        );
+        assert_eq!(
+            headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-js/1.0.0 ua/2.1 os/win32#10.0.19044 lang/js md/nodejs#22.23.4 api/kiroruntime#1.0.0 m/N,E KiroCLI/3.14.0-KAS/0.66.182-os/windows-md/appVersion-3.14.0-app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
+        );
+        assert_eq!(
+            headers
+                .get("x-amz-user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+            "aws-sdk-js/1.0.0 KiroCLI/3.14.0-KAS/0.66.182-os/windows-md/appVersion-3.14.0-app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
+        );
+
+        // API-key 凭据没有 profile 概念，探测体不带 profileArn。
+        let api_key = KiroCredentials {
+            auth_method: Some("api_key".to_string()),
+            kiro_api_key: Some("ksk_test".to_string()),
+            ..Default::default()
+        };
+        let api_key_body = endpoint
+            .feature_config_body(&ctx(&api_key, &config, "ksk_test"))
+            .unwrap();
+        assert_eq!(api_key_body["origin"], "KIRO_CLI");
+        assert!(api_key_body.get("profileArn").is_none());
+
+        // 本地 mock 上游把探测也指过去，与其它操作保持一致。
+        let mut mock_config = Config::default();
+        mock_config.kiro_upstream_base_url = Some("http://127.0.0.1:39091/mock".to_string());
+        let probe_url = endpoint.feature_config_url(&ctx(&credentials, &mock_config, "token"));
+        assert_eq!(probe_url, "http://127.0.0.1:39091/mock/");
     }
 
     #[test]

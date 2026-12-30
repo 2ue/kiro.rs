@@ -75,7 +75,8 @@ use super::capacity::{
     credential_catalog_lists_model, credential_is_dispatch_candidate, credential_is_dispatchable,
     credential_is_temporarily_available, credential_is_usable_for_model,
     credential_proxy_availability, credential_proxy_is_dispatchable,
-    effective_max_concurrent_requests, effective_weight_for_limit, entry_has_concurrency_capacity,
+    effective_max_concurrent_requests, effective_weight_for_limit,
+    eligible_credential_has_capacity, entry_has_concurrency_capacity,
     global_has_concurrency_capacity, normalize_capacity_weight_units, proxy_unavailable_error,
 };
 #[cfg(test)]
@@ -153,6 +154,7 @@ use chrono::Duration;
 
 #[path = "refusal_health.rs"]
 mod refusal_health;
+pub(crate) use refusal_health::ModelAccessReview;
 pub use refusal_health::RefusalProtectionConfig;
 
 macro_rules! local_scheduler_bail {
@@ -176,7 +178,6 @@ fn parse_load_balancing_mode(config: &Config) -> anyhow::Result<LoadBalancingMod
 }
 
 fn validate_token_refresh_admission_config(config: &Config) -> anyhow::Result<()> {
-    parse_load_balancing_mode(config)?;
     if !(MIN_TOKEN_REFRESH_MAX_RPM..=MAX_TOKEN_REFRESH_MAX_RPM)
         .contains(&config.token_refresh_max_rpm)
     {
@@ -336,6 +337,15 @@ fn apply_credential_auth_update(credential: &mut KiroCredentials, update: Creden
             .map(|_| "stored_credential".to_string());
         credential.fingerprint_version =
             Some(machine_id::MACHINE_ID_DERIVATION_VERSION.to_string());
+    }
+    if update.kiro_version.is_some() {
+        apply_optional_string(&mut credential.kiro_version, update.kiro_version);
+    }
+    if update.system_version.is_some() {
+        apply_optional_string(&mut credential.system_version, update.system_version);
+    }
+    if update.node_version.is_some() {
+        apply_optional_string(&mut credential.node_version, update.node_version);
     }
     apply_optional_string(&mut credential.email, update.email);
     apply_optional_string(&mut credential.endpoint, update.endpoint);
@@ -656,7 +666,8 @@ impl RefreshAttemptIdentity {
     ) -> Self {
         let base = Self::from_credentials(credentials);
         // 与刷新请求头里实际发出的版本一致（自动同步打开后会变）。
-        let kiro_version = config.effective_kiro_version();
+        // 凭据级版本覆盖时同样跟实际 UA 走，保证不同客户端画像的凭据不共享连接池。
+        let kiro_version = credentials.effective_kiro_version(config);
         let mut hasher = Sha256::new();
         hasher.update(base.0);
         hasher.update([match config.tls_backend {
@@ -667,8 +678,8 @@ impl RefreshAttemptIdentity {
             Some(credentials.effective_auth_region(config)),
             Some(kiro_version.as_str()),
             config.machine_id.as_deref(),
-            Some(config.system_version.as_str()),
-            Some(config.node_version.as_str()),
+            Some(credentials.effective_system_version(config).as_str()),
+            Some(credentials.effective_node_version(config).as_str()),
             effective_proxy.map(|proxy| proxy.url.as_str()),
             effective_proxy.and_then(|proxy| proxy.username.as_deref()),
             effective_proxy.and_then(|proxy| proxy.password.as_deref()),
@@ -988,6 +999,17 @@ enum DistributedRefreshDecision {
     },
 }
 
+#[derive(Debug)]
+pub(crate) struct RuntimeConfigConflict;
+
+impl fmt::Display for RuntimeConfigConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("运行配置已在其他实例更新，请刷新后重试")
+    }
+}
+
+impl StdError for RuntimeConfigConflict {}
+
 /// 多凭据 Token 管理器
 ///
 /// 支持多个凭据的管理，实现固定优先级 + 故障转移策略
@@ -998,6 +1020,10 @@ pub struct MultiTokenManager {
     /// it carries the cache policy and other maps (tens of KB in production) and, behind one
     /// lock, every request used to copy it several times.
     config: RwLock<Arc<Config>>,
+    runtime_config_write: Mutex<()>,
+    runtime_reload_observer: std::sync::OnceLock<RuntimeReloadObserver>,
+    #[cfg(test)]
+    selected_dispatch_barrier: Mutex<Option<Arc<TestSelectedDispatchBarrier>>>,
     /// Changes on every config swap, so per-request views derived from the config can be cached
     /// and rebuilt only when it changes. Drawn from a process-wide counter: two managers (tests,
     /// or a provider rebuilt at the same address) never share a generation, so a cache keyed by
@@ -1082,8 +1108,8 @@ pub struct MultiTokenManager {
     session_concurrency: SessionConcurrency,
     /// 凭据容量 credit 与广播 generation；多槽释放不会折叠成一个通知。
     capacity_signal: Arc<CapacitySignal>,
-    /// Models for which the last full scan found no free slot, see
-    /// [`MultiTokenManager::dispatch_queue_full_retry_after`].
+    /// Routes and models for which the last full scan found no free slot, see
+    /// [`MultiTokenManager::dispatch_queue_full_retry_after_for_route`].
     no_free_slot_cache: Mutex<NoFreeSlotCache>,
     /// See [`DispatchWaitCache`].
     dispatch_wait_cache: Mutex<DispatchWaitCache>,
@@ -1190,8 +1216,8 @@ const NO_FREE_SLOT_CACHE_TTL: StdDuration = StdDuration::from_millis(200);
 struct NoFreeSlotCache {
     epoch: u64,
     computed_at: Option<Instant>,
-    /// Requested models (`None` = any model) found without a free slot at `epoch`.
-    models: Vec<Option<String>>,
+    /// A full queue for one route says nothing about candidates on another.
+    targets: Vec<(Option<String>, Option<String>)>,
 }
 
 impl NoFreeSlotCache {
@@ -1202,28 +1228,44 @@ impl NoFreeSlotCache {
                 .is_some_and(|at| now.saturating_duration_since(at) < NO_FREE_SLOT_CACHE_TTL)
     }
 
-    fn covers(&self, epoch: u64, now: Instant, model: Option<&str>) -> bool {
-        self.is_current(epoch, now) && self.models.iter().any(|known| known.as_deref() == model)
+    fn covers(&self, epoch: u64, now: Instant, model: Option<&str>, route: Option<&str>) -> bool {
+        self.is_current(epoch, now)
+            && self
+                .targets
+                .iter()
+                .any(|(m, r)| m.as_deref() == model && r.as_deref() == route)
     }
 
-    fn record(&mut self, epoch: u64, now: Instant, model: Option<&str>) {
+    fn record(&mut self, epoch: u64, now: Instant, model: Option<&str>, route: Option<&str>) {
         if !self.is_current(epoch, now) {
             self.epoch = epoch;
             self.computed_at = Some(now);
-            self.models.clear();
+            self.targets.clear();
         }
-        if self.models.len() < 64 && !self.models.iter().any(|known| known.as_deref() == model) {
-            self.models.push(model.map(str::to_string));
+        if self.targets.len() < 64 && !self.covers(epoch, now, model, route) {
+            self.targets
+                .push((model.map(str::to_owned), route.map(str::to_owned)));
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DispatchWaitReason {
+    CoolingDown,
     TemporarilyUnavailable,
     CapacityFull,
     RpmLimited,
 }
+
+/// Request-local retry hint from the atomic fence; never a new account TTL.
+#[derive(Debug)]
+struct CooldownFenceRejected(Instant);
+impl std::fmt::Display for CooldownFenceRejected {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("新增冷却等待的原子准入发现远端保护仍有效")
+    }
+}
+impl std::error::Error for CooldownFenceRejected {}
 
 /// The last "nothing can be dispatched now" answer of a full scan, reused by other waiters until
 /// capacity may have changed.
@@ -2456,6 +2498,7 @@ where
 
 /// Observer of subscription changes, see [`MultiTokenManager::set_subscription_tier_observer`].
 pub(crate) type SubscriptionTierObserver = Box<dyn Fn(u64, &'static str) + Send + Sync>;
+pub(crate) type RuntimeReloadObserver = Box<dyn Fn(&Config, &Config) + Send + Sync>;
 
 /// Minimum time between two account-info refreshes of one credential after model rejections.
 const MODEL_REJECTION_REFRESH_INTERVAL: StdDuration = StdDuration::from_secs(10 * 60);
@@ -2808,6 +2851,10 @@ impl MultiTokenManager {
         auxiliary_runtime.set_token_refresh_redis_store(redis_store.clone());
         let manager = Self {
             config: RwLock::new(Arc::new(config)),
+            runtime_config_write: Mutex::new(()),
+            runtime_reload_observer: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            selected_dispatch_barrier: Mutex::new(None),
             config_generation: AtomicU64::new(next_config_generation()),
             proxy,
             entries: Arc::new(Mutex::new(entries)),
@@ -3027,6 +3074,12 @@ impl MultiTokenManager {
         self.config
             .read()
             .credential_upstream_failure_cooldown_enabled
+    }
+
+    /// 会话粘住账号是否生效（账号防封总开关 + 会话粘性开关同时为 true）。
+    pub fn account_protection_sticky_enabled(&self) -> bool {
+        let config = self.config.read();
+        config.account_protection_enabled && config.account_protection_session_sticky_enabled
     }
 
     /// 记一次「值得怀疑账号、但不值得冷却」的失败（空轮次、流截断等）。
@@ -3442,23 +3495,91 @@ impl MultiTokenManager {
 
     /// 更新当前运行时配置并写入 PgSQL。
     pub fn update_runtime_config(&self, update: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
+        self.try_update_runtime_config(|config| {
+            update(config);
+            Ok(())
+        })
+    }
+
+    /// 调用方在写锁外根据旧快照计算了更新，入锁后先确认它仍是当前版本。
+    pub(crate) fn try_update_runtime_config_at_version(
+        &self,
+        expected: Option<i64>,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.try_update_runtime_config(|config| {
+            if config.runtime_config_db_version != expected {
+                return Err(RuntimeConfigConflict.into());
+            }
+            update(config)
+        })
+    }
+
+    pub(crate) fn try_update_runtime_config(
+        &self,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let result = {
+            let _write = self.runtime_config_write.lock();
+            self.try_update_runtime_config_locked(update)
+        };
+        if let Err(error) = &result {
+            self.reload_after_runtime_config_conflict(error);
+        }
+        result
+    }
+
+    fn reload_after_runtime_config_conflict(&self, error: &anyhow::Error) {
+        if error.downcast_ref::<RuntimeConfigConflict>().is_none() {
+            return;
+        }
+        if let Err(error) = self.reload_runtime_config_from_postgres() {
+            tracing::warn!(%error, "运行配置版本冲突后重新加载最新配置失败");
+        }
+    }
+
+    fn try_update_runtime_config_locked(
+        &self,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let previous_config = self.runtime_config();
         let mut updated = previous_config.clone();
-        update(&mut updated);
+        update(&mut updated)?;
         updated.set_config_path_for_runtime(None);
+        updated
+            .request_screening
+            .validate()
+            .map_err(anyhow::Error::msg)?;
         validate_token_refresh_admission_config(&updated)?;
+        let mode = parse_load_balancing_mode(&updated)?;
+        updated.screening_change_id = if updated.request_screening
+            != previous_config.request_screening
+            || updated.reasoning_extraction_guard != previous_config.reasoning_extraction_guard
+        {
+            Some(uuid::Uuid::new_v4().to_string())
+        } else {
+            previous_config.screening_change_id.clone()
+        };
 
-        let mut saved_version: Option<i64> = None;
+        let mut saved_version = None;
         if let Some(store) = &self.postgres_store {
+            let expected_version = previous_config.runtime_config_db_version;
             let store = store.clone();
             let to_save = updated.clone();
-            saved_version = Some(block_on_credential_pgsql(
-                "持久化运行时配置到 PgSQL",
-                async move { store.save_runtime_config_returning_version(&to_save).await },
-            )?);
+            let result = block_on_credential_pgsql("持久化运行时配置到 PgSQL", async move {
+                store
+                    .save_runtime_config_if_version(&to_save, expected_version)
+                    .await
+            })?;
+            let Some(version) = result else {
+                return Err(anyhow::Error::new(RuntimeConfigConflict));
+            };
+            updated.runtime_config_db_version = Some(version);
+            saved_version = Some(version);
         }
 
         self.install_runtime_config(updated);
+        *self.load_balancing_mode.lock() = mode;
         let config = self.runtime_config_snapshot();
         self.reset_active_warmup_after_runtime_capacity_change(
             &previous_config,
@@ -3477,8 +3598,14 @@ impl MultiTokenManager {
         Ok(())
     }
 
-    /// 从 PgSQL 重新加载运行配置。用于 Redis pub/sub 通知或定时兜底检查。
+    /// 重载完成后同步其他实例状态，回调不得重新写入配置。
+    pub(crate) fn set_runtime_reload_observer(&self, observer: RuntimeReloadObserver) {
+        let _ = self.runtime_reload_observer.set(observer);
+    }
+
+    /// Redis 通知、定时检查及并发写入冲突统一从 PgSQL 重载。
     pub fn reload_runtime_config_from_postgres(&self) -> anyhow::Result<bool> {
+        let _write = self.runtime_config_write.lock();
         let Some(store) = &self.postgres_store else {
             return Ok(false);
         };
@@ -3492,6 +3619,7 @@ impl MultiTokenManager {
         };
         config.set_config_path_for_runtime(None);
         validate_token_refresh_admission_config(&config)?;
+        let mode = parse_load_balancing_mode(&config)?;
         let previous_config = self.runtime_config();
         self.install_runtime_config(config.clone());
         self.reset_active_warmup_after_runtime_capacity_change(
@@ -3503,21 +3631,14 @@ impl MultiTokenManager {
             .update_limit(config.auxiliary_upstream_max_concurrent_requests);
         self.auxiliary_runtime
             .update_token_refresh_limits(config.token_refresh_max_rpm, config.token_refresh_burst);
-        *self.load_balancing_mode.lock() = parse_load_balancing_mode(&config)?;
+        *self.load_balancing_mode.lock() = mode;
         self.update_credential_rpm_from_config();
         self.invalidate_model_capability_cohorts();
         self.notify_dispatch_state_changed();
+        if let Some(observer) = self.runtime_reload_observer.get() {
+            observer(&previous_config, &config);
+        }
         Ok(true)
-    }
-
-    pub fn update_load_balancing_mode_in_config(&self, mode: &str) {
-        // Copy, edit and swap under the write lock so a concurrent config update is not lost.
-        let mut current = self.config.write();
-        let mut updated = Config::clone(&current);
-        updated.load_balancing_mode = mode.to_string();
-        *current = Arc::new(updated);
-        self.config_generation
-            .store(next_config_generation(), Ordering::Release);
     }
 
     /// 获取凭据总数
@@ -3567,6 +3688,67 @@ impl MultiTokenManager {
 
     /// Credential ids whose route rules reject `route`; a request on that route must not be
     /// dispatched to them.
+    /// Recheck a selected credential immediately before a physical send. This
+    /// deliberately ignores capacity/RPM: the request already owns its lease.
+    #[cfg(test)]
+    pub(crate) fn install_test_selected_dispatch_barrier(
+        &self,
+    ) -> Arc<TestSelectedDispatchBarrier> {
+        let barrier = Arc::new(TestSelectedDispatchBarrier::default());
+        *self.selected_dispatch_barrier.lock() = Some(barrier.clone());
+        barrier
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_test_selected_dispatch_barrier(&self) {
+        let barrier = self.selected_dispatch_barrier.lock().take();
+        if let Some(barrier) = barrier {
+            barrier.entered.notify_one();
+            barrier.resume.notified().await;
+        }
+    }
+
+    pub(crate) fn validate_selected_dispatch(
+        &self,
+        id: u64,
+        model: Option<&str>,
+        route: Option<&str>,
+    ) -> Result<(), LocalSchedulerError> {
+        let config = self.runtime_config_snapshot();
+        let entries = self.entries.lock();
+        let Some(entry) = entries.iter().find(|entry| entry.id == id) else {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::AllDisabled,
+                "selected credential was removed before dispatch",
+            ));
+        };
+        if entry.disabled || entry.removal_in_progress || entry.account_quota_blocked {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::AllDisabled,
+                "selected credential is no longer eligible before dispatch",
+            ));
+        }
+        if !credential_is_usable_for_model(entry, model, &config.subscription_model_lists) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::NoModelCompatible,
+                "selected credential model access changed before dispatch",
+            ));
+        }
+        if route.is_some_and(|route| !entry.credentials.allows_route(route)) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::RequestExcludedAll,
+                "selected credential route permission changed before dispatch",
+            ));
+        }
+        if !credential_proxy_is_dispatchable(&entry.credentials, &self.proxy_resources.lock()) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::ProxyBlocked,
+                "selected credential proxy changed before dispatch",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn credential_ids_rejecting_route(&self, route: &str) -> Vec<u64> {
         self.entries
             .lock()
@@ -3600,6 +3782,7 @@ impl MultiTokenManager {
         state
     }
 
+    #[cfg(test)]
     pub fn selection_failure_summary(
         &self,
         request_id: impl Into<String>,
@@ -3607,7 +3790,18 @@ impl MultiTokenManager {
         model: Option<&str>,
         error_message: &str,
     ) -> SelectionFailureSummary {
-        let state = self.compute_local_pool_route_state(model, None, true);
+        self.selection_failure_summary_for_route(request_id, route, model, error_message, None)
+    }
+
+    pub fn selection_failure_summary_for_route(
+        &self,
+        request_id: impl Into<String>,
+        route: impl Into<String>,
+        model: Option<&str>,
+        error_message: &str,
+        endpoint: Option<&str>,
+    ) -> SelectionFailureSummary {
+        let state = self.compute_local_pool_route_state(model, endpoint, true);
         let (stage, primary_reason) =
             Self::selection_failure_stage_and_reason(&state, error_message);
         let config = self.runtime_config_snapshot();
@@ -3617,7 +3811,7 @@ impl MultiTokenManager {
             0
         };
         let (reason_counts, sampled_accounts, rejected_account_count, waitable_account_count) =
-            self.selection_failure_account_breakdown(model, sample_limit);
+            self.selection_failure_account_breakdown(model, sample_limit, endpoint);
         let retry_after_ms = state.retry_after_secs.map(|secs| secs.saturating_mul(1000));
 
         SelectionFailureSummary {
@@ -3748,6 +3942,7 @@ impl MultiTokenManager {
         &self,
         model: Option<&str>,
         sample_limit: usize,
+        endpoint: Option<&str>,
     ) -> (
         BTreeMap<AccountRejectReason, usize>,
         Vec<RejectedAccountSample>,
@@ -3780,6 +3975,9 @@ impl MultiTokenManager {
         let mut waitable_account_count = 0usize;
 
         for entry in entries.iter() {
+            if endpoint.is_some_and(|route| !entry.credentials.allows_route(route)) {
+                continue;
+            }
             let (reason, cooldown_remaining) = if entry.disabled {
                 (AccountRejectReason::Disabled, None)
             } else if !entry
@@ -4508,12 +4706,21 @@ impl MultiTokenManager {
         self.config.read().dispatch_global_max_concurrent_requests
     }
 
+    #[cfg(test)]
+    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
+        self.dispatch_queue_full_retry_after_for_route(model, None)
+    }
+
     /// Fast path for the request entry: `Some(retry_after_secs)` when the dispatch queue is
     /// full and no credential has a free slot for `model`, so the request would be turned away by
     /// the scheduler anyway. Reads only local counters (no Redis, no PgSQL) so it stays cheap
     /// when thousands of requests per minute are arriving during an overload. The model matters:
     /// checking without it treated every credential with a model catalog as having no free slot.
-    pub fn dispatch_queue_full_retry_after(&self, model: Option<&str>) -> Option<u64> {
+    pub fn dispatch_queue_full_retry_after_for_route(
+        &self,
+        model: Option<&str>,
+        route: Option<&str>,
+    ) -> Option<u64> {
         let max_queued = self.max_queued_requests();
         let queued = self.queued_requests.load(Ordering::Acquire);
         if max_queued == 0 || queued < max_queued {
@@ -4526,13 +4733,17 @@ impl MultiTokenManager {
         // cooldowns free capacity without a signal).
         let epoch = self.capacity_signal.capacity_epoch();
         let now = Instant::now();
-        if self.no_free_slot_cache.lock().covers(epoch, now, model) {
+        if self
+            .no_free_slot_cache
+            .lock()
+            .covers(epoch, now, model, route)
+        {
             return Some(
                 self.dispatch_progress
                     .queue_full_retry_after_secs(queued, now),
             );
         }
-        let has_free_slot = {
+        {
             let entries = self.entries.lock();
             let proxy_resources = self.proxy_resources.lock();
             let config = self.config.read();
@@ -4541,27 +4752,43 @@ impl MultiTokenManager {
                 .iter()
                 .map(|entry| entry.in_flight_requests)
                 .sum::<u32>();
-            global_has_concurrency_capacity(
+            let global_has_capacity = global_has_concurrency_capacity(
                 global_in_flight,
                 config.dispatch_global_max_concurrent_requests,
                 1,
-            ) && entries.iter().any(|entry| {
-                credential_is_dispatchable(
-                    &proxy_resources,
-                    entry,
-                    model,
-                    now,
-                    config.credential_max_concurrent_requests,
-                    config.credential_rpm.unwrap_or(0),
-                    1,
-                    &config.subscription_model_lists,
-                )
-            })
-        };
-        if has_free_slot {
-            return None;
+            );
+            let mut eligible = entries
+                .iter()
+                .filter(|entry| {
+                    route.is_none_or(|route| entry.credentials.allows_route(route))
+                        && credential_is_usable_for_model(
+                            entry,
+                            model,
+                            &config.subscription_model_lists,
+                        )
+                        && credential_proxy_is_dispatchable(&entry.credentials, &proxy_resources)
+                })
+                .peekable();
+            // No match needs the typed fallback decision, even when unrelated work filled the queue.
+            eligible.peek()?;
+            if global_has_capacity
+                && eligible.any(|entry| {
+                    eligible_credential_has_capacity(
+                        entry,
+                        model,
+                        now,
+                        config.credential_max_concurrent_requests,
+                        config.credential_rpm.unwrap_or(0),
+                        1,
+                    )
+                })
+            {
+                return None;
+            }
         }
-        self.no_free_slot_cache.lock().record(epoch, now, model);
+        self.no_free_slot_cache
+            .lock()
+            .record(epoch, now, model, route);
         Some(
             self.dispatch_progress
                 .queue_full_retry_after_secs(queued, Instant::now()),
@@ -5848,9 +6075,19 @@ impl MultiTokenManager {
         }
     }
 
+    #[cfg(test)]
     async fn confirm_prepared_in_flight_slot(
         &self,
         prepared: PreparedInFlightSlot,
+    ) -> anyhow::Result<Option<InFlightLeaseGuard>> {
+        self.confirm_prepared_in_flight_slot_with_cooldown_fence(prepared, None)
+            .await
+    }
+
+    async fn confirm_prepared_in_flight_slot_with_cooldown_fence(
+        &self,
+        prepared: PreparedInFlightSlot,
+        cooldown_model: Option<Option<&str>>,
     ) -> anyhow::Result<Option<InFlightLeaseGuard>> {
         let (
             mut guard,
@@ -5882,13 +6119,15 @@ impl MultiTokenManager {
         let credential_id = guard.credential_id();
         let lease_id = guard.id();
         let owner_instance_id = self.scheduler_instance_id.clone();
+        let fence_model = cooldown_model.map(|model| model.map(str::to_string));
+        let fence_observed_at = Instant::now();
         let redis_acquire = self
             .await_scheduler_redis_hot_outcome(
                 "占用 Redis 凭据并发槽",
                 || guard.arm_redis_commit_unknown(),
                 async move {
                     redis
-                        .acquire_dispatch_lease_owned_outcome(
+                        .acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
                             credential_id,
                             lease_id,
                             effective_max_concurrent_requests,
@@ -5897,6 +6136,7 @@ impl MultiTokenManager {
                             max_age,
                             InFlightKind::Api.as_str(),
                             Some(&owner_instance_id),
+                            fence_model.as_ref().map(|model| model.as_deref()),
                         )
                         .await
                 },
@@ -5907,6 +6147,23 @@ impl MultiTokenManager {
                 guard.configure_redis_touch_interval(max_age);
                 guard.confirm_redis_acquired();
                 Ok(Some(guard))
+            }
+            SchedulerRedisHotOutcome::Completed(DispatchLeaseOutcome::CoolingDown {
+                global_remaining_ms,
+                model_remaining_ms,
+            }) => {
+                guard.confirm_redis_not_acquired();
+                drop(guard);
+                // A fence is request-local evidence, not an authority for changing
+                // shared cooldown snapshots. Starting at the operation's lower
+                // time bound may cause an early recheck; the atomic fence still
+                // prevents dispatch while Redis protection is active.
+                let recheck_at = fence_observed_at
+                    + StdDuration::from_millis(
+                        global_remaining_ms.max(model_remaining_ms).clamp(1, 1000),
+                    );
+                let recheck_at = recheck_at.max(Instant::now() + StdDuration::from_millis(5));
+                Err(CooldownFenceRejected(recheck_at).into())
             }
             SchedulerRedisHotOutcome::Completed(DispatchLeaseOutcome::CredentialFull) => {
                 guard.confirm_redis_not_acquired();
@@ -5930,7 +6187,7 @@ impl MultiTokenManager {
                 // other instance on this Redis that is the whole truth: dispatch on it. A
                 // commit-unknown lease keeps its tombstone release, so if the Redis write did
                 // land it is removed when the request ends.
-                if self.redis_coordination_is_single_instance() {
+                if cooldown_model.is_none() && self.redis_coordination_is_single_instance() {
                     self.note_local_dispatch_without_redis("占用 Redis 凭据并发槽");
                     return Ok(Some(guard));
                 }
@@ -5944,7 +6201,7 @@ impl MultiTokenManager {
             }
             SchedulerRedisHotOutcome::Skipped => {
                 guard.confirm_redis_not_acquired();
-                if self.redis_coordination_is_single_instance() {
+                if cooldown_model.is_none() && self.redis_coordination_is_single_instance() {
                     self.note_local_dispatch_without_redis("占用 Redis 凭据并发槽");
                     return Ok(Some(guard));
                 }
@@ -6336,6 +6593,14 @@ impl MultiTokenManager {
         let Some(guard) = queue_guard.as_mut() else {
             return Ok(());
         };
+        #[cfg(test)]
+        if self
+            .redis_store
+            .as_ref()
+            .is_some_and(|store| store.scheduler_queue_test_forces_renewal())
+        {
+            guard.make_queue_renewal_due_for_test();
+        }
         if self.redis_store.is_none() || !guard.redis_renewal_is_due() {
             return Ok(());
         }
@@ -7728,6 +7993,7 @@ impl MultiTokenManager {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn acquire_context_for_dispatch_with_version(
         &self,
@@ -7740,6 +8006,38 @@ impl MultiTokenManager {
         auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
         request_kiro_version: Option<&str>,
     ) -> anyhow::Result<CallContext> {
+        self.acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            model,
+            session_id,
+            excluded_ids,
+            acquire_mode,
+            admission,
+            request_weight_units,
+            auxiliary_attempt_budget,
+            request_kiro_version,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// MCP's request deadline bounds only newly introduced cooldown waiting;
+    /// existing non-cooldown capacity admission keeps the old wrapper semantics.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn acquire_context_for_dispatch_with_version_and_cooldown_budget(
+        &self,
+        model: Option<&str>,
+        session_id: Option<&str>,
+        excluded_ids: &HashSet<u64>,
+        acquire_mode: AcquireMode,
+        admission: DispatchAdmission,
+        request_weight_units: u32,
+        auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
+        request_kiro_version: Option<&str>,
+        cooldown_dispatch_deadline: Option<Instant>,
+        dispatch_route: Option<&str>,
+    ) -> anyhow::Result<CallContext> {
+        let cooldown_wait_started_at = Instant::now();
         let request_weight_units = normalize_capacity_weight_units(request_weight_units);
         enum AcquireDecision {
             Selected(u64, KiroCredentials, bool, bool),
@@ -7751,6 +8049,8 @@ impl MultiTokenManager {
                 total: usize,
                 global_credential_max_concurrent_requests: u32,
                 effective_credential_max_concurrent_requests: String,
+                next_wake_at: Option<Instant>,
+                cache_expires_at: Instant,
                 wait_for: Option<StdDuration>,
                 /// Earliest moment a cooldown or RPM window of a candidate ends.
                 next_change: Option<StdDuration>,
@@ -7762,14 +8062,37 @@ impl MultiTokenManager {
         let total = self.total_count();
         let max_attempts = (total * MAX_FAILURES_PER_CREDENTIAL as usize).max(1);
         let mut attempt_count = 0;
-        let dispatch_wait_started_at = Instant::now();
+        let mut dispatch_wait_started_at = Instant::now();
         // One request uses one stable queue deadline. Runtime config updates apply to later
         // requests instead of changing an already-admitted Redis lease lifetime mid-wait.
-        let dispatch_max_wait = self.dispatch_max_wait(acquire_mode);
-        let redis_degraded_max_wait = acquire_mode
+        let mut dispatch_max_wait = self.dispatch_max_wait(acquire_mode);
+        let mut redis_degraded_max_wait = acquire_mode
             .redis_degraded_max_wait_override()
             .or(dispatch_max_wait);
+        // Redis recovery grace does not bound a healthy first-dispatch cooldown.
+        let cooldown_max_wait = [
+            dispatch_max_wait,
+            acquire_mode.cooldown_remaining(),
+            cooldown_dispatch_deadline
+                .map(|deadline| deadline.saturating_duration_since(cooldown_wait_started_at)),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let mut queue_guard: Option<DispatchQueueGuard> = None;
+        // Applies only after this request actually takes the new cooldown wait.
+        // Runtime config changes and repeated notifications never reset this deadline.
+        let mut waited_for_cooldown = false;
+        let mut cooldown_candidate_fences: HashMap<u64, Instant> = HashMap::new();
+        let cooldown_wait_timeout = |now| {
+            self.dispatch_wait_exceeded(cooldown_max_wait, cooldown_wait_started_at, now)
+                .map(|(waited, max_wait)| LocalSchedulerError::new(
+                    LocalSchedulerErrorKind::QueueTimeout,
+                    format!("账号调度排队等待超时（上游临时冷却，waited_secs={}, max_wait_secs={}, waited_ms={}, max_wait_ms={}, retry_after_secs=1）",
+                        waited.as_secs(), max_wait.as_secs(), waited.as_millis(), max_wait.as_millis()),
+                ))
+        };
+
         let mut local_excluded_ids = excluded_ids.clone();
         let mut slot_race_excluded_count = 0usize;
         let mut sticky_bound_release_grace_waited = false;
@@ -7785,11 +8108,13 @@ impl MultiTokenManager {
         let mut auxiliary_refresh_error: Option<anyhow::Error> = None;
         let mut health_neutral_refresh_error: Option<anyhow::Error> = None;
         let request_bound_id = match session_id {
-            Some(session_id) => self.bound_credential_id_for_request(session_id).await,
-            None => None,
+            Some(session_id) if self.account_protection_sticky_enabled() => {
+                self.bound_credential_id_for_request(session_id).await
+            }
+            _ => None,
         };
 
-        loop {
+        'acquire: loop {
             let circuit_retry_after = if risk_circuit_admitted {
                 self.local_pool_risk_circuit_snapshot(Instant::now())
                     .retry_after
@@ -7907,10 +8232,23 @@ impl MultiTokenManager {
             }
 
             let selection_reservation_guard = self.selection_reservation_gate.lock().await;
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                return Err(error.into());
+            }
+            // Temporary atomic-fence rejections suppress only their own candidate.
+            // Hard/request exclusions survive fence expiry, and recovered alternatives
+            // remain immediately selectable even under noisy/stale observations.
+            let now = Instant::now();
+            cooldown_candidate_fences.retain(|_, not_before| *not_before > now);
+            let cooldown_fence_wake_at = cooldown_candidate_fences.values().copied().min();
+            let mut selection_excluded_ids = local_excluded_ids.clone();
+            selection_excluded_ids.extend(cooldown_candidate_fences.keys().copied());
+            let share_wait_cache =
+                local_excluded_ids.is_empty() && cooldown_candidate_fences.is_empty();
             let mut session_limited_bound: Option<u64> = None;
             // Read before the scan: a change while scanning makes the recorded answer stale.
             let wait_epoch = self.capacity_signal.capacity_epoch();
-            let cached_wait = if local_excluded_ids.is_empty() {
+            let cached_wait = if share_wait_cache && !waited_for_cooldown {
                 self.dispatch_wait_cache.lock().lookup(
                     wait_epoch,
                     Instant::now(),
@@ -7920,6 +8258,7 @@ impl MultiTokenManager {
             } else {
                 None
             };
+            let cached_observed_at = Instant::now();
             let decision = if let Some(cached) = cached_wait {
                 AcquireDecision::WaitForDispatch {
                     reason: cached.reason,
@@ -7929,16 +8268,18 @@ impl MultiTokenManager {
                         .global_max_concurrent_requests,
                     effective_credential_max_concurrent_requests: cached
                         .effective_max_concurrent_requests,
+                    next_wake_at: cached.wait_until,
+                    cache_expires_at: cached.valid_until,
                     wait_for: cached
                         .wait_until
-                        .map(|at| at.saturating_duration_since(Instant::now())),
+                        .map(|at| at.saturating_duration_since(cached_observed_at)),
                     next_change: None,
                     cached: true,
                 }
             } else {
                 let bound_hit = request_bound_id
                     .and_then(|bound_id| {
-                        self.get_bound_credential(bound_id, model, &local_excluded_ids)
+                        self.get_bound_credential(bound_id, model, &selection_excluded_ids)
                     })
                     .filter(|(bound_id, _)| {
                         // The session already has as many requests on its bound credential as
@@ -7964,7 +8305,7 @@ impl MultiTokenManager {
                         let migrate = self.should_migrate_sticky_to_better_tier(
                             bound_tier,
                             model,
-                            &local_excluded_ids,
+                            &selection_excluded_ids,
                             request_weight_units,
                         );
                         if migrate {
@@ -7983,14 +8324,14 @@ impl MultiTokenManager {
                     AcquireDecision::Selected(hit.0, hit.1, true, false)
                 } else {
                     let fallback_from_sticky = request_bound_id.is_some();
-                    {
+                    'selection: {
                         // 根据负载均衡策略选择；priority 模式也会在同优先级账号之间优先低并发。
                         // A session over its per-credential limit prefers any other credential;
                         // the limit only spreads load, so with nothing else free the bound
                         // credential is still used within its own concurrency limit.
                         let best = session_limited_bound
                             .and_then(|bound_id| {
-                                let mut excluded = local_excluded_ids.clone();
+                                let mut excluded = selection_excluded_ids.clone();
                                 excluded.insert(bound_id);
                                 self.select_next_credential_excluding(
                                     model,
@@ -8002,7 +8343,7 @@ impl MultiTokenManager {
                             .or_else(|| {
                                 self.select_next_credential_excluding(
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     request_weight_units,
                                     admission,
                                 )
@@ -8029,13 +8370,15 @@ impl MultiTokenManager {
                                 fallback_from_sticky,
                             )
                         } else {
+                            #[cfg(test)]
+                            if session_id == Some("isolated-clock-fence-scan-delay")
+                                && !cooldown_candidate_fences.is_empty()
+                            {
+                                std::thread::sleep(StdDuration::from_millis(120));
+                            }
                             let entries = self.entries.lock();
                             let proxy_resources = self.proxy_resources.lock();
                             let config = self.runtime_config_snapshot();
-                            // 注意：必须在 bail! 之前计算 available_count，
-                            // 因为 available_count() 会尝试获取 entries 锁，
-                            // 而此时我们已经持有该锁，会导致死锁
-                            let available = entries.iter().filter(|e| !e.disabled).count();
                             let now = Instant::now();
                             let max_concurrent_requests = config.credential_max_concurrent_requests;
                             let global_rpm = config.credential_rpm.unwrap_or(0);
@@ -8048,88 +8391,85 @@ impl MultiTokenManager {
                                 config.dispatch_global_max_concurrent_requests,
                                 request_weight_units,
                             );
-                            let model_usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
+                            // Route rules define the candidate pool. Only exclusions *within* this
+                            // pool are temporary (previous attempts, forced targets, slot races).
+                            let mut total = 0;
+                            let mut available = 0;
+                            let mut model_usable = 0;
+                            let mut usable = 0;
+                            let mut dispatchable = 0;
+                            let mut excluded_usable = 0;
+                            let mut hard_excluded_usable = 0;
+                            for entry in entries.iter() {
+                                if dispatch_route
+                                    .is_some_and(|route| !entry.credentials.allows_route(route))
+                                {
+                                    continue;
+                                }
+                                total += 1;
+                                available += usize::from(!entry.disabled);
+                                if !credential_is_usable_for_model(
+                                    entry,
+                                    model,
+                                    &config.subscription_model_lists,
+                                ) {
+                                    continue;
+                                }
+                                model_usable += 1;
+                                if !credential_proxy_is_dispatchable(
+                                    &entry.credentials,
+                                    &proxy_resources,
+                                ) {
+                                    continue;
+                                }
+                                usable += 1;
+                                if selection_excluded_ids.contains(&entry.id) {
+                                    excluded_usable += 1;
+                                    hard_excluded_usable +=
+                                        usize::from(local_excluded_ids.contains(&entry.id));
+                                } else if global_has_capacity
+                                    && eligible_credential_has_capacity(
+                                        entry,
                                         model,
-                                        &config.subscription_model_lists,
+                                        now,
+                                        max_concurrent_requests,
+                                        global_rpm,
+                                        request_weight_units,
                                     )
-                                })
-                                .count();
-                            let usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
-                                        model,
-                                        &config.subscription_model_lists,
-                                    ) && credential_proxy_is_dispatchable(
-                                        &e.credentials,
-                                        &proxy_resources,
-                                    )
-                                })
-                                .count();
-                            let proxy_blocked = entries
-                                .iter()
-                                .filter(|e| {
-                                    credential_is_usable_for_model(
-                                        e,
-                                        model,
-                                        &config.subscription_model_lists,
-                                    ) && !credential_proxy_is_dispatchable(
-                                        &e.credentials,
-                                        &proxy_resources,
-                                    )
-                                })
-                                .count();
-                            let dispatchable = if global_has_capacity {
-                                entries
-                                    .iter()
-                                    .filter(|e| {
-                                        !local_excluded_ids.contains(&e.id)
-                                            && credential_is_dispatchable(
-                                                &proxy_resources,
-                                                e,
-                                                model,
-                                                now,
-                                                max_concurrent_requests,
-                                                global_rpm,
-                                                request_weight_units,
-                                                &config.subscription_model_lists,
-                                            )
-                                    })
-                                    .count()
-                            } else {
-                                0
-                            };
+                                {
+                                    dispatchable += 1;
+                                }
+                            }
+                            let proxy_blocked = model_usable - usable;
                             let effective_concurrency_range = format_effective_concurrency_range(
                                 effective_concurrency_range_for_candidates(
                                     &entries,
                                     &proxy_resources,
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     max_concurrent_requests,
                                     &config.subscription_model_lists,
                                 ),
                             );
-                            let excluded_usable = entries
-                                .iter()
-                                .filter(|e| {
-                                    local_excluded_ids.contains(&e.id)
-                                        && credential_is_usable_for_model(
-                                            e,
-                                            model,
-                                            &config.subscription_model_lists,
-                                        )
-                                        && credential_proxy_is_dispatchable(
-                                            &e.credentials,
-                                            &proxy_resources,
-                                        )
-                                })
-                                .count();
                             if usable > 0 && excluded_usable >= usable {
+                                if hard_excluded_usable < usable {
+                                    break 'selection AcquireDecision::WaitForDispatch {
+                                        reason: DispatchWaitReason::CoolingDown,
+                                        available,
+                                        total,
+                                        global_credential_max_concurrent_requests:
+                                            max_concurrent_requests,
+                                        effective_credential_max_concurrent_requests:
+                                            effective_concurrency_range,
+                                        next_wake_at: cooldown_fence_wake_at,
+                                        cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                        wait_for: cooldown_fence_wake_at
+                                            .map(|until| until.saturating_duration_since(now)),
+                                        next_change: cooldown_fence_wake_at
+                                            .map(|until| until.saturating_duration_since(now)),
+                                        cached: false,
+                                    };
+                                }
                                 if acquire_mode.is_fail_fast() && slot_race_excluded_count > 0 {
                                     local_scheduler_bail!(
                                         LocalSchedulerErrorKind::CapacityUnavailable,
@@ -8173,7 +8513,7 @@ impl MultiTokenManager {
                                     dispatchable,
                                     "调度候选在重检时恢复可用，重新选择凭据"
                                 );
-                                continue;
+                                continue 'acquire;
                             }
                             if usable > 0 && dispatchable == 0 {
                                 let dispatch_candidate_count = entries
@@ -8183,7 +8523,7 @@ impl MultiTokenManager {
                                             &proxy_resources,
                                             e,
                                             model,
-                                            &local_excluded_ids,
+                                            &selection_excluded_ids,
                                             &config.subscription_model_lists,
                                         )
                                     })
@@ -8195,7 +8535,7 @@ impl MultiTokenManager {
                                             &proxy_resources,
                                             e,
                                             model,
-                                            &local_excluded_ids,
+                                            &selection_excluded_ids,
                                             &config.subscription_model_lists,
                                         ) && entry_cooldown_remaining(e, model, now).is_some()
                                     })
@@ -8204,91 +8544,112 @@ impl MultiTokenManager {
                                     &entries,
                                     &proxy_resources,
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     now,
                                     global_rpm,
                                     &config.subscription_model_lists,
                                 );
+                                // Entry duration is computed with this same scan now;
+                                // private fences already are absolute and never rebase.
+                                let next_wake_at = wait_for
+                                    .map(|wait| now + wait)
+                                    .into_iter()
+                                    .chain(cooldown_fence_wake_at)
+                                    .min();
+                                let wait_for =
+                                    next_wake_at.map(|until| until.saturating_duration_since(now));
                                 if dispatch_candidate_count > 0
                                     && cooldown_blocked >= dispatch_candidate_count
                                 {
-                                    let retry_after_secs = wait_for
-                                        .map(|duration| duration.as_secs().saturating_add(1))
-                                        .unwrap_or(1)
-                                        .max(1);
-                                    local_scheduler_bail!(
-                                        LocalSchedulerErrorKind::AllCoolingDown,
-                                        "所有可用账号均处于上游临时冷却（可用: {}/{}, 临时可调度: 0, global_credential_max_concurrent_requests={}, effective_credential_max_concurrent_requests={}, retry_after_secs={}）",
-                                        available,
-                                        total,
-                                        max_concurrent_requests,
-                                        effective_concurrency_range,
-                                        retry_after_secs
-                                    );
-                                }
-                                let concurrency_blocked = concurrency_blocked_count(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &local_excluded_ids,
-                                    now,
-                                    max_concurrent_requests,
-                                    global_rpm,
-                                    global_has_capacity,
-                                    request_weight_units,
-                                    &config.subscription_model_lists,
-                                );
-                                let rate_limit_blocked = rate_limit_blocked_count(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &local_excluded_ids,
-                                    now,
-                                    global_rpm,
-                                    &config.subscription_model_lists,
-                                );
-                                if concurrency_blocked > 0
-                                    && concurrency_blocked >= dispatch_candidate_count
-                                {
+                                    // Preserve the protection TTL. Only the existing bounded
+                                    // waiting modes may queue until a candidate naturally
+                                    // recovers; fail-fast routing still returns below.
                                     AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::CapacityFull,
+                                        reason: DispatchWaitReason::CoolingDown,
                                         available,
                                         total,
                                         global_credential_max_concurrent_requests:
                                             max_concurrent_requests,
                                         effective_credential_max_concurrent_requests:
                                             effective_concurrency_range,
-                                        wait_for: None,
-                                        next_change: wait_for,
-                                        cached: false,
-                                    }
-                                } else if rate_limit_blocked > 0
-                                    && rate_limit_blocked >= dispatch_candidate_count
-                                {
-                                    AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::RpmLimited,
-                                        available,
-                                        total,
-                                        global_credential_max_concurrent_requests:
-                                            max_concurrent_requests,
-                                        effective_credential_max_concurrent_requests:
-                                            effective_concurrency_range,
+                                        next_wake_at,
+                                        cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
                                         wait_for,
                                         next_change: wait_for,
                                         cached: false,
                                     }
                                 } else {
-                                    AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::TemporarilyUnavailable,
-                                        available,
-                                        total,
-                                        global_credential_max_concurrent_requests:
-                                            max_concurrent_requests,
-                                        effective_credential_max_concurrent_requests:
-                                            effective_concurrency_range,
-                                        wait_for,
-                                        next_change: wait_for,
-                                        cached: false,
+                                    let concurrency_blocked = concurrency_blocked_count(
+                                        &entries,
+                                        &proxy_resources,
+                                        model,
+                                        &selection_excluded_ids,
+                                        now,
+                                        max_concurrent_requests,
+                                        global_rpm,
+                                        global_has_capacity,
+                                        request_weight_units,
+                                        &config.subscription_model_lists,
+                                    );
+                                    let rate_limit_blocked = rate_limit_blocked_count(
+                                        &entries,
+                                        &proxy_resources,
+                                        model,
+                                        &selection_excluded_ids,
+                                        now,
+                                        global_rpm,
+                                        &config.subscription_model_lists,
+                                    );
+                                    if concurrency_blocked > 0
+                                        && concurrency_blocked >= dispatch_candidate_count
+                                    {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::CapacityFull,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for: cooldown_fence_wake_at
+                                                .map(|until| until.saturating_duration_since(now)),
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
+                                    } else if rate_limit_blocked > 0
+                                        && rate_limit_blocked >= dispatch_candidate_count
+                                    {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::RpmLimited,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for,
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
+                                    } else {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::TemporarilyUnavailable,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for,
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
                                     }
                                 }
                             } else {
@@ -8309,20 +8670,33 @@ impl MultiTokenManager {
                 total,
                 global_credential_max_concurrent_requests,
                 effective_credential_max_concurrent_requests,
+                next_wake_at,
+                cache_expires_at,
                 wait_for,
                 next_change,
                 cached: false,
             } = &decision
-                && local_excluded_ids.is_empty()
+                && share_wait_cache
             {
+                #[cfg(test)]
+                if session_id == Some("isolated-clock-cache-publication-delay")
+                    || (session_id == Some("isolated-clock-cache-publication-delay-mixed")
+                        && *reason == DispatchWaitReason::TemporarilyUnavailable)
+                {
+                    std::thread::sleep(StdDuration::from_millis(120));
+                }
                 let now = Instant::now();
                 *self.dispatch_wait_cache.lock() = DispatchWaitCache {
                     entry: Some(CachedDispatchWait {
                         epoch: wait_epoch,
-                        valid_until: now
-                            + next_change.map_or(NO_FREE_SLOT_CACHE_TTL, |next| {
+                        valid_until: if *reason == DispatchWaitReason::CoolingDown {
+                            next_wake_at
+                                .map_or(*cache_expires_at, |until| until.min(*cache_expires_at))
+                        } else {
+                            now + next_change.map_or(NO_FREE_SLOT_CACHE_TTL, |next| {
                                 next.min(NO_FREE_SLOT_CACHE_TTL)
-                            }),
+                            })
+                        },
                         model: model.map(str::to_string),
                         weight_units: request_weight_units,
                         reason: *reason,
@@ -8331,9 +8705,18 @@ impl MultiTokenManager {
                         global_max_concurrent_requests: *global_credential_max_concurrent_requests,
                         effective_max_concurrent_requests:
                             effective_credential_max_concurrent_requests.clone(),
-                        wait_until: wait_for.map(|wait| now + wait),
+                        wait_until: if *reason == DispatchWaitReason::CoolingDown {
+                            *next_wake_at
+                        } else {
+                            wait_for.map(|wait| now + wait)
+                        },
                     }),
                 };
+            }
+            // A scan under contention may itself cross the deadline. Do not prepare
+            // a local or Redis in-flight reservation for an expired cooldown waiter.
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                return Err(error.into());
             }
             let prepared_slot = match &decision {
                 AcquireDecision::Selected(id, _, _, _) => {
@@ -8359,9 +8742,40 @@ impl MultiTokenManager {
                     total,
                     global_credential_max_concurrent_requests,
                     effective_credential_max_concurrent_requests,
+                    next_wake_at,
                     wait_for,
                     ..
                 } => {
+                    // Keep the scan's wake target absolute: admitting/renewing a
+                    // Redis queue lease can consume all the original cooldown.
+                    let cooldown_wake_at =
+                        if waited_for_cooldown || reason == DispatchWaitReason::CoolingDown {
+                            next_wake_at
+                        } else {
+                            None
+                        };
+                    // A wait result is shared across acquire modes. Never let a cached
+                    // cooldown make fail-fast external overflow queue, or introduce a
+                    // new unbounded cooldown wait when the configured limit is zero.
+                    if reason == DispatchWaitReason::CoolingDown
+                        && (acquire_mode.is_fail_fast()
+                            || admission == DispatchAdmission::Retry
+                            || cooldown_max_wait.is_none())
+                    {
+                        let retry_after_secs = wait_for
+                            .map(|duration| duration.as_secs().saturating_add(1))
+                            .unwrap_or(1)
+                            .max(1);
+                        local_scheduler_bail!(
+                            LocalSchedulerErrorKind::AllCoolingDown,
+                            "所有可用账号均处于上游临时冷却（可用: {}/{}, 临时可调度: 0, global_credential_max_concurrent_requests={}, effective_credential_max_concurrent_requests={}, retry_after_secs={}）",
+                            available,
+                            total,
+                            global_credential_max_concurrent_requests,
+                            effective_credential_max_concurrent_requests,
+                            retry_after_secs
+                        );
+                    }
                     if acquire_mode.is_fail_fast() {
                         let retry_after_secs = wait_for
                             .map(|duration| duration.as_secs().saturating_add(1))
@@ -8386,6 +8800,15 @@ impl MultiTokenManager {
                                 retry_after_secs
                             );
                         }
+                    }
+                    if reason == DispatchWaitReason::CoolingDown {
+                        waited_for_cooldown = true;
+                        dispatch_wait_started_at = cooldown_wait_started_at;
+                        dispatch_max_wait = cooldown_max_wait;
+                        redis_degraded_max_wait = redis_degraded_max_wait
+                            .into_iter()
+                            .chain(cooldown_max_wait)
+                            .min();
                     }
                     if queue_guard.is_none() {
                         queue_guard = self
@@ -8439,6 +8862,16 @@ impl MultiTokenManager {
                     );
                     self.renew_dispatch_queue_lease_if_needed(&mut queue_guard)
                         .await?;
+                    let now = if waited_for_cooldown {
+                        Instant::now()
+                    } else {
+                        now
+                    };
+                    let wait_for = if waited_for_cooldown {
+                        cooldown_wake_at.map(|until| until.saturating_duration_since(now))
+                    } else {
+                        wait_for
+                    };
                     self.wait_for_dispatch_capacity(
                         wait_for,
                         self.dispatch_wait_remaining(
@@ -8454,9 +8887,21 @@ impl MultiTokenManager {
             };
 
             let in_flight_lease = match prepared_slot {
-                Some(prepared) => match self.confirm_prepared_in_flight_slot(prepared).await {
+                Some(prepared) => match self
+                    .confirm_prepared_in_flight_slot_with_cooldown_fence(
+                        prepared,
+                        waited_for_cooldown.then_some(model),
+                    )
+                    .await
+                {
                     Ok(lease) => lease,
                     Err(err) => {
+                        if waited_for_cooldown
+                            && let Some(rejected) = err.downcast_ref::<CooldownFenceRejected>()
+                        {
+                            cooldown_candidate_fences.insert(id, rejected.0);
+                            continue;
+                        }
                         let scheduler_redis_wait = err
                             .downcast_ref::<SchedulerRedisUnavailableError>()
                             .map(|err| (err.retry_after_secs, err.local_overloaded));
@@ -8576,7 +9021,7 @@ impl MultiTokenManager {
                     }
                     if self.has_alternate_usable_credential_from_current_state(
                         model,
-                        &local_excluded_ids,
+                        &selection_excluded_ids,
                         id,
                     ) {
                         local_excluded_ids.insert(id);
@@ -8603,7 +9048,7 @@ impl MultiTokenManager {
                 }
                 if self.has_alternate_dispatchable_credential_for_slot_race(
                     model,
-                    &local_excluded_ids,
+                    &selection_excluded_ids,
                     id,
                     request_weight_units,
                 ) {
@@ -8639,7 +9084,7 @@ impl MultiTokenManager {
                                 &entries,
                                 &proxy_resources,
                                 model,
-                                &local_excluded_ids,
+                                &selection_excluded_ids,
                                 global_credential_max_concurrent_requests,
                                 &tiers,
                             ),
@@ -8662,14 +9107,25 @@ impl MultiTokenManager {
                 );
                 self.renew_dispatch_queue_lease_if_needed(&mut queue_guard)
                     .await?;
+                let now = if waited_for_cooldown {
+                    Instant::now()
+                } else {
+                    now
+                };
                 self.wait_for_dispatch_capacity(
-                    None,
+                    cooldown_fence_wake_at.map(|until| until.saturating_duration_since(now)),
                     self.dispatch_wait_remaining(dispatch_max_wait, dispatch_wait_started_at, now),
                     &mut capacity_waiter,
                 )
                 .await;
                 continue;
             };
+            // Redis permit confirmation can suspend after the pre-slot check.
+            // Drop rolls back the permit and signals capacity before returning.
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                drop(in_flight_lease);
+                return Err(error.into());
+            }
             capacity_waiter.finish_acquired();
             drop(queue_guard.take());
             self.dispatch_progress.record_dispatch(Instant::now());
@@ -8797,7 +9253,7 @@ impl MultiTokenManager {
                             // another one can take the request instead of queueing behind it.
                             if self.has_alternate_dispatchable_credential_for_slot_race(
                                 model,
-                                &local_excluded_ids,
+                                &selection_excluded_ids,
                                 id,
                                 request_weight_units,
                             ) {
@@ -8886,7 +9342,8 @@ impl MultiTokenManager {
                         // bound credential itself (bound_id == ctx.id) only refreshes its binding.
                         let should_bind = should_bind
                             && (request_bound_id == Some(ctx.id)
-                                || self.credential_accepts_session_binding(ctx.id, model));
+                                || self.credential_accepts_session_binding(ctx.id, model))
+                            && self.account_protection_sticky_enabled();
                         if should_bind {
                             self.bind_session_to_credential_for_request(sid, ctx.id)
                                 .await;
@@ -15835,20 +16292,23 @@ impl MultiTokenManager {
         Ok(resolved.effective_proxy(self.proxy.as_ref()))
     }
 
-    /// 添加新凭据（Admin API）
-    ///
-    /// # 流程
-    /// 1. 验证凭据基本字段（API Key: kiroApiKey 不为空; OAuth: refreshToken 不为空）
-    /// 2. 基于 kiroApiKey 或 refreshToken 的 SHA-256 哈希检测重复
-    /// 3. OAuth: 尝试刷新 Token 验证凭据有效性; API Key: 跳过
-    /// 4. 分配新 ID（PgSQL 模式由数据库序列生成；测试无 PgSQL 时回退内存 max + 1）
-    /// 5. 添加到 entries 列表
-    /// 6. 行级持久化到 PgSQL
-    ///
-    /// # 返回
-    /// - `Ok(u64)` - 新凭据 ID
-    /// - `Err(_)` - 验证失败或添加失败
+    #[cfg(test)]
     pub async fn add_credential(&self, new_cred: KiroCredentials) -> anyhow::Result<u64> {
+        self.add_credential_with_setup(new_cred, |_| async { None })
+            .await
+    }
+
+    /// Apply the importer's model policy after validating the token, before
+    /// publishing the account to either the database or the scheduler.
+    pub(crate) async fn add_credential_with_setup<F, Fut>(
+        &self,
+        new_cred: KiroCredentials,
+        setup: F,
+    ) -> anyhow::Result<u64>
+    where
+        F: FnOnce(KiroCredentials) -> Fut,
+        Fut: std::future::Future<Output = Option<Vec<String>>>,
+    {
         let mut new_cred = new_cred;
         new_cred.canonicalize_auth_method();
         new_cred.normalize_api_key_defaults();
@@ -15940,6 +16400,14 @@ impl MultiTokenManager {
         validated_cred.endpoint = new_cred.endpoint;
         validated_cred.normalize_api_key_defaults();
         validated_cred.normalize_external_idp_defaults();
+        validated_cred.model_filter_mode = new_cred.model_filter_mode;
+        validated_cred.supported_models = new_cred.supported_models;
+        if let Some(models) = setup(validated_cred.clone()).await {
+            validated_cred.supported_models = models;
+            validated_cred.normalize_supported_models();
+            validated_cred.model_filter_mode =
+                crate::model::model_support::ModelFilterMode::Allowlist;
+        }
         let initial_disabled = new_cred.disabled;
         let warmup_remaining = self.runtime_config().credential_warmup_requests;
         let initial_runtime_patch = CredentialRuntimeStatePatch {
@@ -17102,41 +17570,27 @@ impl MultiTokenManager {
         self.load_balancing_mode.lock().as_str().to_string()
     }
 
-    fn persist_load_balancing_mode(&self, mode: &str) -> anyhow::Result<()> {
-        let mut config = self.runtime_config();
-        config.load_balancing_mode = mode.to_string();
-        config.set_config_path_for_runtime(None);
-        let mut saved_version: Option<i64> = None;
-        if let Some(store) = &self.postgres_store {
-            let store = store.clone();
-            saved_version = Some(block_on_credential_pgsql(
-                "持久化负载均衡模式到 PgSQL",
-                async move { store.save_runtime_config_returning_version(&config).await },
-            )?);
-        }
-        self.publish_runtime_config_changed(saved_version, "load_balancing_mode_updated");
-        Ok(())
-    }
-
     /// 设置负载均衡模式（Admin API）
     pub fn set_load_balancing_mode(&self, mode: String) -> anyhow::Result<()> {
         let parsed = mode
             .parse::<LoadBalancingMode>()
             .map_err(anyhow::Error::msg)?;
 
+        let _write = self.runtime_config_write.lock();
         let previous_mode = *self.load_balancing_mode.lock();
         if previous_mode == parsed {
             return Ok(());
         }
 
-        *self.load_balancing_mode.lock() = parsed;
-
-        if let Err(err) = self.persist_load_balancing_mode(&mode) {
-            *self.load_balancing_mode.lock() = previous_mode;
-            return Err(err);
+        let config_mode = mode.clone();
+        if let Err(error) = self.try_update_runtime_config_locked(|config| {
+            config.load_balancing_mode = config_mode;
+            Ok(())
+        }) {
+            drop(_write);
+            self.reload_after_runtime_config_conflict(&error);
+            return Err(error);
         }
-        self.update_load_balancing_mode_in_config(&mode);
-        self.notify_dispatch_state_changed();
 
         tracing::info!("负载均衡模式已设置为: {}", mode);
         Ok(())
@@ -17154,3 +17608,12 @@ impl Drop for MultiTokenManager {
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
+
+/// Per-manager, one-shot test synchronization after a real selection and content
+/// gate. No table locks, sleeps, or production behavior are involved.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestSelectedDispatchBarrier {
+    pub(crate) entered: tokio::sync::Notify,
+    pub(crate) resume: tokio::sync::Notify,
+}

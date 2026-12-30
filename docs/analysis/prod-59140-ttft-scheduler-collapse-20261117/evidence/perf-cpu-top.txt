@@ -161,4 +161,3 @@
   3.8%  <alloc::string::String as core::clone::Clone>::clone
   3.8%  start
   3.8%  std::sys::thread::unix::Thread::new::thread_start
-

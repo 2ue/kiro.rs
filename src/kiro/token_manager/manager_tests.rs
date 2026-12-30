@@ -3,6 +3,7 @@ use crate::anthropic::usage::sampled_request_rejection_usage_record;
 use crate::kiro::token_manager::refresh::{is_token_expiring_soon, refresh_token};
 use crate::storage::postgres::CredentialAccountInfoRow;
 use std::sync::Arc;
+use std::sync::Barrier;
 
 const SONNET_MODEL: &str = "claude-sonnet-4.5";
 
@@ -6353,6 +6354,171 @@ fn test_update_runtime_config_updates_runtime_memory_without_store() {
 }
 
 #[test]
+fn screening_change_id_only_rotates_for_screening_changes_including_secret_rotation() {
+    let mut config = Config::default();
+    config.request_screening.third_party_moderation.api_key = "old-screening-secret".into();
+    let manager =
+        MultiTokenManager::new(config, vec![KiroCredentials::default()], None, None, false)
+            .unwrap();
+
+    assert!(manager.runtime_config().screening_change_id.is_none());
+
+    manager
+        .update_runtime_config(|config| {
+            config.request_screening.third_party_moderation.api_key = "new-screening-secret".into();
+        })
+        .unwrap();
+
+    let after = manager.runtime_config().screening_change_id.unwrap();
+    assert!(uuid::Uuid::parse_str(&after).is_ok());
+    manager.set_load_balancing_mode("balanced".into()).unwrap();
+    assert_eq!(manager.runtime_config().screening_change_id, Some(after));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_runtime_config_manager_rejects_cross_instance_write_and_reloads() {
+    run_isolated_postgres_fixture(|store| async move {
+        store.save_runtime_config(&Config::default()).await.unwrap();
+        let initial = store.load_runtime_config().await.unwrap().unwrap();
+        let manager_a = MultiTokenManager::new_with_stores(
+            initial.clone(),
+            vec![],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let manager_b = MultiTokenManager::new_with_stores(
+            initial,
+            vec![],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let manager_b_stale_revision = manager_b.runtime_config().runtime_config_db_version;
+        let observed = Arc::new(Mutex::new(None));
+        let reloaded = observed.clone();
+        manager_b.set_runtime_reload_observer(Box::new(move |previous, current| {
+            *reloaded.lock() = Some((previous.runtime_config_db_version, current.credential_rpm));
+        }));
+
+        manager_a
+            .update_runtime_config(|config| config.credential_rpm = Some(31))
+            .unwrap();
+        let error = manager_b
+            .try_update_runtime_config(|config| {
+                config.force_hide_thinking = true;
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(error.downcast_ref::<RuntimeConfigConflict>().is_some());
+        assert_eq!(*observed.lock(), Some((manager_b_stale_revision, Some(31))));
+        assert_eq!(manager_b.runtime_config().credential_rpm, Some(31));
+        assert!(!manager_b.runtime_config().force_hide_thinking);
+        assert_ne!(
+            manager_b.runtime_config().runtime_config_db_version,
+            manager_b_stale_revision
+        );
+        assert_eq!(
+            manager_b.runtime_config().runtime_config_db_version,
+            manager_a.runtime_config().runtime_config_db_version
+        );
+
+        let stale_edit = manager_b
+            .try_update_runtime_config_at_version(manager_b_stale_revision, |_| {
+                panic!("a stale draft must be rejected before applying its edits")
+            })
+            .unwrap_err();
+        assert!(stale_edit.downcast_ref::<RuntimeConfigConflict>().is_some());
+        manager_b
+            .update_runtime_config(|config| config.force_hide_thinking = true)
+            .unwrap();
+        let persisted = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(persisted.credential_rpm, Some(31));
+        assert!(persisted.force_hide_thinking);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runtime_reload_observer_finishes_before_a_newer_config_write() {
+    run_isolated_postgres_fixture(|store| async move {
+        store.save_runtime_config(&Config::default()).await.unwrap();
+        let initial = store.load_runtime_config().await.unwrap().unwrap();
+        let manager = Arc::new(
+            MultiTokenManager::new_with_stores(
+                initial,
+                vec![],
+                None,
+                None,
+                false,
+                Some(store.clone()),
+                None,
+            )
+            .unwrap(),
+        );
+
+        let mut external_update = store.load_runtime_config().await.unwrap().unwrap();
+        external_update.credential_rpm = Some(31);
+        store
+            .save_runtime_config_if_version(
+                &external_update,
+                external_update.runtime_config_db_version,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        let observer_entered = Arc::new(Barrier::new(2));
+        let observer_release = Arc::new(Barrier::new(2));
+        let entered = observer_entered.clone();
+        let release = observer_release.clone();
+        manager.set_runtime_reload_observer(Box::new(move |_, _| {
+            entered.wait();
+            release.wait();
+        }));
+
+        let reload_manager = manager.clone();
+        let reload = tokio::task::spawn_blocking(move || {
+            reload_manager.reload_runtime_config_from_postgres()
+        });
+        observer_entered.wait();
+
+        let writer_started = Arc::new(Barrier::new(2));
+        let writer_start = writer_started.clone();
+        let writer_manager = manager.clone();
+        let (writer_done, writer_result) = std::sync::mpsc::channel();
+        let writer = tokio::task::spawn_blocking(move || {
+            writer_start.wait();
+            let result =
+                writer_manager.update_runtime_config(|config| config.force_hide_thinking = true);
+            let _ = writer_done.send(result);
+        });
+        writer_started.wait();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(writer_result.try_recv().is_err());
+
+        observer_release.wait();
+        assert!(reload.await.unwrap().unwrap());
+        writer.await.unwrap();
+        writer_result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+
+        let persisted = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(persisted.credential_rpm, Some(31));
+        assert!(persisted.force_hide_thinking);
+    })
+    .await;
+}
+
+#[test]
 fn finite_dispatch_queue_lease_covers_actual_wait_and_unlimited_wait_renews() {
     for round in 1..=5 {
         let mut config = Config::default();
@@ -8420,7 +8586,16 @@ async fn test_transient_failure_cools_down_only_usable_credential() {
     assert!(active.cooled_down);
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("唯一可用凭据处于上游冷却时应快速失败")
@@ -8946,7 +9121,16 @@ async fn test_all_transient_cooldown_fails_fast() {
     );
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("所有可用凭据都处于上游冷却时应快速失败")
@@ -14693,6 +14877,51 @@ fn test_auth_and_api_region_independent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn postgres_import_model_discovery_precedes_scheduling_and_persists_allowlist() {
+    let Some(store) = test_postgres_store().await else {
+        return;
+    };
+    let manager = MultiTokenManager::new_with_stores(
+        Config::default(),
+        vec![],
+        None,
+        None,
+        false,
+        Some(store.clone()),
+        None,
+    )
+    .unwrap();
+    let id = manager
+        .add_credential_with_setup(api_key_credential("catalog-import"), |validated| {
+            assert!(validated.is_api_key_credential());
+            async {
+                assert_eq!(manager.total_count(), 0);
+                assert!(store.load_credentials().await.unwrap().is_empty());
+                Some(vec![
+                    " Claude-Sonnet-4-6 ".into(),
+                    "qwen3-coder-next".into(),
+                    "qwen3-coder-next".into(),
+                ])
+            }
+        })
+        .await
+        .unwrap();
+    let saved = store.load_credentials().await.unwrap().remove(0);
+    assert_eq!(saved.id, Some(id));
+    assert_eq!(
+        saved.supported_models,
+        ["claude-sonnet-4-6", "qwen3-coder-next"]
+    );
+    assert!(saved.supports_model(&[Some("claude-sonnet-4-6")]));
+    assert!(!saved.supports_model(&[Some("not-listed")]));
+    assert_eq!(
+        manager.entries.lock()[0].credentials.supported_models,
+        saved.supported_models
+    );
+    store.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn postgres_add_credential_is_atomic_with_initial_runtime_state() {
     let Some(store) = test_postgres_store().await else {
         eprintln!("跳过 PgSQL TokenManager 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
@@ -17899,6 +18128,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .credentials
                 .supports_model(&[Some("claude-opus-4.8")])
         );
+        assert!(manager.model_access_review_snapshot(id).is_none());
+        // Only an expired positive catalog can launch another review. Capture
+        // that generation before an explicit admin reset, then prove its
+        // completed result cannot disable the newly enabled account.
+        manager.entries.lock()[0]
+            .credentials
+            .verified_model_catalog_expires_at_ms = Some(Utc::now().timestamp_millis() - 1);
         let review = manager.model_access_review_snapshot(id).unwrap();
         manager.set_disabled(id, false).unwrap();
         assert!(
@@ -17924,7 +18160,10 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["unrecognized.provider/novel".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec!["unrecognized.provider/claude-novel".to_string()]
+                )
                 .await
                 .is_err()
         );
@@ -17932,7 +18171,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["qwen3-coder".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec![
+                        "unrecognized.provider/novel".to_string(),
+                        "qwen3-coder".to_string()
+                    ]
+                )
                 .await
                 .unwrap()
         );
@@ -17953,9 +18198,137 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .is_none()
         );
         assert!(!manager.entries.lock()[0].disabled);
+
+        // A successful explicit empty catalog is distinct from a missing,
+        // malformed, or incomplete transport result. It confirms no models
+        // and uses the same persisted reason as a nonempty no-Claude catalog.
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, Vec::new())
+                .await
+                .unwrap()
+        );
+        assert!(manager.entries.lock()[0].disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::NoClaudeModels)
+        );
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_access_review_does_not_overwrite_a_newer_admin_priority_or_disable() {
+    run_isolated_postgres_fixture(|store| async move {
+        let credential = store
+            .insert_credential(&api_key_credential("model-access-review-admin-race"))
+            .await
+            .unwrap();
+        let id = credential.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            Config::default(),
+            vec![credential],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_priority(id, 9).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["amazon-ergo".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert_eq!(persisted.priority, 9);
+        assert!(!persisted.disabled);
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_disabled(id, true).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["claude-sonnet-5.5".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert!(persisted.disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::Manual)
+        );
+    })
+    .await;
+}
+
+#[test]
+fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_transaction() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, RequestScreeningUpdate};
+    use serde_json::json;
+    let mut config = Config::default();
+    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+        enabled: true,
+        local_pool_enabled: true,
+        external_pool_enabled: false,
+        risk_fallback_enabled: true,
+        transfer_on_local_rule: true,
+        transfer_on_content_filtered: true,
+        transfer_on_model_access: true,
+        transfer_on_cyber: true,
+        transfer_on_session_hold: true,
+    });
+    let manager = Arc::new(
+        MultiTokenManager::new(config, vec![KiroCredentials::default()], None, None, false)
+            .unwrap(),
+    );
+    let barrier = Arc::new(std::sync::Barrier::new(3));
+    let threads = [
+        json!({"globalPolicy":{"enabled":false}}),
+        json!({"sessionProtection":{"enabled":true}}),
+    ]
+    .into_iter()
+    .map(|patch| {
+        let manager = manager.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            manager
+                .try_update_runtime_config(|config| {
+                    config.request_screening = RequestScreeningUpdate(patch)
+                        .merge_update(&config.request_screening)
+                        .map_err(anyhow::Error::msg)?;
+                    Ok(())
+                })
+                .unwrap();
+        })
+    })
+    .collect::<Vec<_>>();
+    barrier.wait();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let policy = &manager.runtime_config().request_screening;
+    assert_eq!(policy.global_mode(), "off");
+    assert!(!policy.global_policy.unwrap().risk_fallback_enabled);
+    assert!(policy.session_protection.enabled);
+    let before = manager.runtime_config();
+    assert!(manager.try_update_runtime_config(|config| {
+        config.request_screening=RequestScreeningUpdate(json!({"globalPolicy":{"enabled":true,"externalPoolEnabled":true,"riskFallbackEnabled":true}})).merge_update(&config.request_screening).map_err(anyhow::Error::msg)?;Ok(())
+    }).is_err());
+    assert_eq!(
+        manager.runtime_config().request_screening,
+        before.request_screening
+    );
+}
+
+#[path = "manager_cooldown_wait_tests.rs"]
+mod cooldown_wait_tests;
 
 #[test]
 fn forced_target_selection_respects_per_account_permissions_and_actual_model_cooldowns() {

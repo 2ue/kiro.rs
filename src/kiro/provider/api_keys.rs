@@ -172,6 +172,8 @@ impl KiroProvider {
             anyhow::bail!("该账号本身已经是 Kiro API Key");
         }
         let machine_id = machine_id::generate_from_credentials(&ctx.credentials, &config);
+        let ua_version = ctx.credentials.effective_kiro_version(&config);
+        let ua_os = ctx.credentials.effective_system_version(&config);
         self.ensure_profile_arn_for_context(&mut ctx, &config, &machine_id, None)
             .await;
         let inferred_region = if ctx
@@ -207,11 +209,11 @@ impl KiroProvider {
                     .header("x-amz-target", format!("KiroControlPlaneBearerService.{operation}"))
                     .header("user-agent", format!(
                         "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererruntime/0.1.16551 os/{} lang/rust/1.92.0 md/appVersion-{} app/AmazonQ-For-CLI",
-                        config.system_version, version,
+                        ua_os, ua_version,
                     ))
                     .header("x-amz-user-agent", format!(
                         "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererruntime/0.1.16551 os/{} lang/rust/1.92.0 m/F,C app/AmazonQ-For-CLI",
-                        config.system_version,
+                        ua_os,
                     ))
                     .header("amz-sdk-invocation-id", uuid::Uuid::new_v4().to_string())
                     .header("amz-sdk-request", "attempt=1; max=1")
@@ -285,6 +287,7 @@ impl KiroProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http_client::ProxyConfig;
     use axum::{
         Json, Router,
         extract::State,
@@ -451,8 +454,12 @@ mod tests {
             "ide".to_string(),
             Arc::new(crate::kiro::endpoint::IdeEndpoint),
         );
-        let provider =
-            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let provider = KiroProvider::with_proxy(
+            manager.clone(),
+            Some(ProxyConfig::new(ProxyConfig::DIRECT)),
+            endpoints,
+            "ide".to_string(),
+        );
         let before = manager.snapshot();
         let result = provider
             .create_kiro_api_key_for_credential(1, "created")

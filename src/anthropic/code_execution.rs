@@ -155,7 +155,21 @@ fn run_shell(
     cwd: &std::path::Path,
     config: &CodeExecutionConfig,
 ) -> ExecutionResult {
-    let mut command = Command::new("/bin/sh");
+    // Windows 没有 /bin/sh：优先用 PATH 里的 Git-Bash（bash.exe/sh.exe），
+    // 找不到时让 run_process 报出明确的启动失败。
+    let mut command = if cfg!(windows) {
+        match ["bash.exe", "sh.exe"].into_iter().find(|candidate| {
+            Command::new(candidate)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        }) {
+            Some(shell) => Command::new(shell),
+            None => Command::new("/bin/sh"),
+        }
+    } else {
+        Command::new("/bin/sh")
+    };
     run_process(&mut command, ["-c", command_line], cwd, config)
 }
 

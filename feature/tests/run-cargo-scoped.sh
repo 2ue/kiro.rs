@@ -19,6 +19,7 @@ Defaults:
   KIRO_VALIDATION_RESERVE_KIB=12582912   # 12 GiB per active batch
   KIRO_VALIDATION_MIN_FREE_KIB=20971520  # preserve a 20 GiB floor
   KIRO_VALIDATION_MAX_BUILD_KIB=12582912 # fail if one target exceeds 12 GiB
+  KIRO_VALIDATION_CHECK_INTERVAL_SECS=5 # inspect running command every 5 seconds
 EOF
 }
 
@@ -214,6 +215,11 @@ acquire_state_lock() {
 }
 
 available_kib_now() {
+  if [[ "${KIRO_VALIDATION_TEST_MODE:-0}" == "1" && \
+        -n "${KIRO_VALIDATION_TEST_AVAILABLE_KIB_FILE:-}" ]]; then
+    read_first_line "$KIRO_VALIDATION_TEST_AVAILABLE_KIB_FILE"
+    return 0
+  fi
   if [[ "${KIRO_VALIDATION_TEST_MODE:-0}" == "1" && \
         -n "${KIRO_VALIDATION_TEST_AVAILABLE_KIB:-}" ]]; then
     printf '%s\n' "$KIRO_VALIDATION_TEST_AVAILABLE_KIB"
@@ -469,6 +475,9 @@ fi
 min_free_kib="${KIRO_VALIDATION_MIN_FREE_KIB:-20971520}"
 reserve_kib="${KIRO_VALIDATION_RESERVE_KIB:-12582912}"
 max_build_kib="${KIRO_VALIDATION_MAX_BUILD_KIB:-12582912}"
+check_interval_secs="${KIRO_VALIDATION_CHECK_INTERVAL_SECS:-5}"
+[[ "$check_interval_secs" =~ ^[1-9][0-9]*$ ]] || \
+  die "KIRO_VALIDATION_CHECK_INTERVAL_SECS must be a positive integer" 64
 for threshold in "$min_free_kib" "$reserve_kib" "$max_build_kib"; do
   [[ "$threshold" =~ ^[0-9]+$ ]] || \
     die "validation disk thresholds must be non-negative KiB integers" 64
@@ -736,6 +745,32 @@ if [[ ! "$command_pgid" =~ ^[0-9]+$ || "$command_pgid" != "$command_pid" ]]; the
   exit 70
 fi
 
+disk_check_status=0
+while kill -0 "$command_pid" 2>/dev/null; do
+  running_available_kib="$(available_kib_now 2>/dev/null || true)"
+  running_build_kib="$(du -sk "$build_dir" 2>/dev/null | awk '{print $1}' || true)"
+  if [[ ! "$running_available_kib" =~ ^[0-9]+$ || \
+        ! "$running_build_kib" =~ ^[0-9]+$ ]]; then
+    printf 'validation-build-monitor scope=%s stopped=true reason=disk-inspection-failed\n' \
+      "$scope" >&2
+    disk_check_status=70
+  elif (( running_available_kib < min_free_kib || running_build_kib > max_build_kib )); then
+    printf 'validation-build-monitor scope=%s stopped=true available_kib=%s floor_kib=%s size_kib=%s max_kib=%s\n' \
+      "$scope" "$running_available_kib" "$min_free_kib" \
+      "$running_build_kib" "$max_build_kib" >&2
+    disk_check_status=74
+  fi
+  if (( disk_check_status > 0 )); then
+    stop_command_tree
+    break
+  fi
+  for ((tick = 0; tick < check_interval_secs * 10; tick += 1)); do
+    kill -0 "$command_pid" 2>/dev/null || break
+    (( received_signal_status == 0 )) || break
+    sleep 0.1
+  done
+  (( received_signal_status == 0 )) || break
+done
 set +e
 wait "$command_pid"
 command_status=$?
@@ -747,5 +782,8 @@ command_pid=0
 
 if (( received_signal_status > 0 )); then
   exit "$received_signal_status"
+fi
+if (( disk_check_status > 0 )); then
+  exit "$disk_check_status"
 fi
 exit "$command_status"

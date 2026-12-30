@@ -607,7 +607,7 @@ export function ImportCredentialsModal({ open, onClose, existingCredentials, onD
                   <div className="flex flex-col gap-2.5 text-sm sm:col-span-2">
                     <label className="flex items-center gap-2">
                       <Checkbox checked={autoDiscoverSupportedModels} onCheckedChange={(value) => setAutoDiscoverSupportedModels(value === true)} />
-                      自动发现模型限制
+                      自动发现模型限制（仅填充空白准入列表）
                     </label>
                     {!skipVerify && verifyMode === 'model_and_subscription' && (
                       <label className="flex items-center gap-2">

@@ -1,0 +1,189 @@
+{
+  "records": [
+    {
+      "service": "forced-5",
+      "requestId": "req_012aDoouPudqFQnGcmhAvWqQ",
+      "durationMs": 46191,
+      "actual": {
+        "consumed": 27,
+        "exhausted": true,
+        "maxAttempts": 27,
+        "mcpAttempts": 22,
+        "localAttempts": 5,
+        "externalAttempts": 0,
+        "downstreamCommitted": false
+      },
+      "lastCredentialId": 2614,
+      "lastCredentialName": "F5号池账号02614",
+      "logEvents": [
+        {
+          "atUTC": "2026-12-08T03:03:10.355992Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:18.220219Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:29.573855Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:38.022875Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:54.636330Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:54.868128Z",
+          "event": "mcp_failure_websearch_mcp_upstream_error"
+        },
+        {
+          "atUTC": "2026-12-08T03:03:54.869409Z",
+          "event": "local_inference_budget_rejected_next_call"
+        }
+      ]
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_01orEkoWPLXtXMLR3aCimQfW",
+      "durationMs": 37649,
+      "actual": {
+        "consumed": 27,
+        "exhausted": true,
+        "maxAttempts": 27,
+        "mcpAttempts": 23,
+        "localAttempts": 4,
+        "externalAttempts": 0,
+        "downstreamCommitted": false
+      },
+      "lastCredentialId": 2649,
+      "lastCredentialName": "F5号池账号02649",
+      "logEvents": [
+        {
+          "atUTC": "2026-12-08T03:05:58.129301Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:06:08.101194Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:06:20.309136Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:06:27.556331Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:06:32.096907Z",
+          "event": "mcp_failure_websearch_mcp_upstream_error"
+        },
+        {
+          "atUTC": "2026-12-08T03:06:32.097812Z",
+          "event": "local_inference_budget_rejected_next_call"
+        }
+      ]
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_01CerxFMsnqekXBdfxXg3dnN",
+      "durationMs": 35887,
+      "actual": {
+        "consumed": 27,
+        "exhausted": true,
+        "maxAttempts": 27,
+        "mcpAttempts": 22,
+        "localAttempts": 5,
+        "externalAttempts": 0,
+        "downstreamCommitted": false
+      },
+      "lastCredentialId": 2595,
+      "lastCredentialName": "F5号池账号02595",
+      "logEvents": [
+        {
+          "atUTC": "2026-12-08T03:13:13.829627Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:22.239372Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:27.818751Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:34.778685Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:43.329296Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:43.590245Z",
+          "event": "mcp_failure_websearch_mcp_upstream_error"
+        },
+        {
+          "atUTC": "2026-12-08T03:13:43.591827Z",
+          "event": "local_inference_budget_rejected_next_call"
+        }
+      ]
+    },
+    {
+      "service": "forced-5",
+      "requestId": "req_011i7K79enEuPyMBZGAw7FsA",
+      "durationMs": 38773,
+      "actual": {
+        "consumed": 27,
+        "exhausted": true,
+        "maxAttempts": 27,
+        "mcpAttempts": 22,
+        "localAttempts": 5,
+        "externalAttempts": 0,
+        "downstreamCommitted": false
+      },
+      "lastCredentialId": 2626,
+      "lastCredentialName": "F5号池账号02626",
+      "logEvents": [
+        {
+          "atUTC": "2026-12-08T03:14:35.719930Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:14:44.168302Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:14:54.807147Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:15:00.914946Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:15:11.487274Z",
+          "event": "model_response_headers_200"
+        },
+        {
+          "atUTC": "2026-12-08T03:15:12.190289Z",
+          "event": "mcp_failure_websearch_mcp_upstream_error"
+        },
+        {
+          "atUTC": "2026-12-08T03:15:12.192254Z",
+          "event": "local_inference_budget_rejected_next_call"
+        }
+      ]
+    }
+  ],
+  "totalModelSends": 19,
+  "totalMcpSends": 89,
+  "totalBudgetConsumption": 108,
+  "mcpRawResponseIncluded": false,
+  "underlyingMcpFailureCause": "unknown"
+}

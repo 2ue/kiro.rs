@@ -9,6 +9,352 @@ use crate::model::config::Config;
 use crate::model::config::StableSegmentCachePolicy;
 use crate::model::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
 
+fn no_source_candidate(manager: &ExternalPoolManager, model: &str) -> bool {
+    let candidates = normalize_external_pool_support_candidates([model]);
+    manager.cached_external_retry_stop(&candidates, "/v1/messages", None, None)
+        == Some((envelope::GatewayRetryStop::Source, None))
+}
+
+#[tokio::test]
+async fn no_enabled_external_pools_returns_terminal_503_without_sending_upstream() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_direct_policy_enabled: true,
+        ..Default::default()
+    };
+    postgres
+        .create_external_pool(create_pool_request("external-disabled-only", 1, false))
+        .await
+        .unwrap();
+
+    let outcome = manager
+        .forward_with_failover_result(config.clone(), test_route("claude-sonnet-4"))
+        .await;
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("no enabled external pools must return a terminal error");
+    };
+
+    assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error.route_error_type, "external_pool_unavailable");
+    assert!(!error.retryable);
+    assert!(error.attempts.is_empty());
+    assert_eq!(error.pool_id, None);
+
+    let response = error.into_response("req_empty_external_pool");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response
+            .headers()
+            .get(envelope::SHOULD_RETRY_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        Some("false")
+    );
+
+    let mut restricted = config.clone();
+    restricted.external_pool_route_mode = ExternalPoolRouteMode::DenyList;
+    restricted.external_pool_route_rules = vec!["/ha".into()];
+    for (subtype, reason, stop_route) in [
+        (UsageRouteSubtype::ExternalDirectPolicy, None, true),
+        (
+            UsageRouteSubtype::ExternalRoutePolicy,
+            Some("local_route_blocked"),
+            true,
+        ),
+        (
+            UsageRouteSubtype::ExternalFallbackPreflight,
+            Some("local_no_model_compatible"),
+            true,
+        ),
+        (
+            UsageRouteSubtype::ExternalFallbackPreflight,
+            Some("local_capacity_full"),
+            false,
+        ),
+    ] {
+        let mut route = test_route("claude-sonnet-4");
+        route.route_subtype = subtype;
+        route.local_attempted = reason == Some("local_no_model_compatible");
+        route.fallback_reason = reason.map(str::to_string);
+        let response = manager
+            .forward_with_failover(restricted.clone(), route)
+            .await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            !response
+                .headers()
+                .contains_key(envelope::SHOULD_RETRY_HEADER)
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(envelope::NO_RETRY_SCOPE_HEADER)
+                .map(|h| h.as_bytes()),
+            stop_route.then_some("route".as_bytes()),
+            "{subtype:?} {reason:?}"
+        );
+    }
+
+    let mut fallback = test_route("claude-sonnet-4");
+    fallback.route_subtype = UsageRouteSubtype::ExternalFallbackAfterLocalAttempts;
+    fallback.local_attempted = true;
+    let response = manager.forward_with_failover(config, fallback).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+
+    assert!(no_source_candidate(&manager, "claude-sonnet-4"));
+    assert!(
+        !manager
+            .has_eligible_pool(&ExternalPoolsConfig {
+                external_pools_enabled: true,
+                ..Default::default()
+            })
+            .await
+    );
+    assert!(no_source_candidate(&manager, "claude-sonnet-4"));
+    manager.invalidate_static_pool_snapshot();
+    manager
+        .publish_static_pool_snapshot_failure(manager.static_pool_snapshot_generation_for_test());
+    assert!(!no_source_candidate(&manager, "claude-sonnet-4"));
+
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_empty_authoritative_snapshot_does_not_veto_gateway_retry() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut pool_request = create_pool_request("stale-empty-snapshot-candidate", 1, true);
+    pool_request.supported_models = vec!["claude-sonnet-4".to_string()];
+    postgres.create_external_pool(pool_request).await.unwrap();
+    manager.load_static_pool_snapshot().await;
+
+    let generation = manager.static_pool_snapshot_generation_for_test();
+    let now = Instant::now();
+    let expired = now
+        .checked_sub(Duration::from_secs(1))
+        .expect("monotonic clock has at least one second of history");
+    *manager.authoritative_pool_snapshot.lock() = Some(CachedAuthoritativePoolSnapshot {
+        generation,
+        result: Ok(Arc::new(Vec::new())),
+        fresh_until: expired,
+        stale_until: now + Duration::from_secs(30),
+        load_succeeded: true,
+    });
+    let _refresh_guard = manager
+        .authoritative_pool_snapshot_refresh_lock
+        .clone()
+        .lock_owned()
+        .await;
+
+    let outcome = manager
+        .forward_with_failover_result(
+            ExternalPoolsConfig {
+                external_pools_enabled: true,
+                ..Default::default()
+            },
+            test_route("claude-sonnet-4"),
+        )
+        .await;
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("stale empty dispatch snapshot must not produce a response");
+    };
+    let response = error.into_response("req_stale_empty_external_snapshot");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER),
+        "a stale empty snapshot must not prevent retry through another gateway instance"
+    );
+
+    drop(_refresh_guard);
+    // Editing one pool must not turn an old incomplete view into a fresh
+    // assertion that every other pool is absent.
+    let disabled = postgres
+        .create_external_pool(create_pool_request("unrelated-disabled-pool", 2, false))
+        .await
+        .unwrap();
+    *manager.authoritative_pool_snapshot.lock() = Some(CachedAuthoritativePoolSnapshot {
+        generation,
+        result: Ok(Arc::new(vec![disabled.clone()])),
+        fresh_until: expired,
+        stale_until: now + Duration::from_secs(30),
+        load_succeeded: true,
+    });
+    manager.apply_local_external_pool_snapshot_mutation(Some(&disabled), None);
+    assert!(!no_source_candidate(&manager, "claude-sonnet-4"));
+    assert!(
+        manager
+            .confirm_external_retry_stop("claude-sonnet-4", "/v1/messages", Some(1))
+            .await
+            .is_none()
+    );
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_authoritative_refresh_does_not_confirm_retained_no_candidate_snapshot() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let disabled_pool = postgres
+        .create_external_pool(create_pool_request(
+            "disabled-after-refresh-failure",
+            1,
+            false,
+        ))
+        .await
+        .unwrap();
+    manager.load_static_pool_snapshot().await;
+
+    let generation = manager.static_pool_snapshot_generation_for_test();
+    assert!(manager.publish_authoritative_pool_snapshot(
+        generation,
+        Ok(Arc::new(vec![disabled_pool.clone()])),
+    ));
+    assert!(no_source_candidate(&manager, "claude-sonnet-4"));
+
+    assert!(manager.publish_authoritative_pool_snapshot(
+        generation,
+        Err(ExternalPoolSelectionUnavailable {
+            kind: ExternalPoolSelectionFailureKind::PostgresError,
+            retry_after: Duration::from_secs(1),
+        }),
+    ));
+    assert!(!no_source_candidate(&manager, "claude-sonnet-4"));
+
+    let outcome = manager
+        .forward_with_failover_result(
+            ExternalPoolsConfig {
+                external_pools_enabled: true,
+                ..Default::default()
+            },
+            test_route("claude-sonnet-4"),
+        )
+        .await;
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("failed authoritative refresh must not authorize an external dispatch");
+    };
+    let response = error.into_response("req_failed_empty_snapshot_refresh");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER),
+        "a retained snapshot after query failure must not stop another gateway retry"
+    );
+
+    let mut newly_added_pool = create_pool_request("not-in-retained-snapshot", 2, true);
+    newly_added_pool.supported_models = vec!["claude-sonnet-4".to_string()];
+    postgres
+        .create_external_pool(newly_added_pool)
+        .await
+        .unwrap();
+    manager.notify_external_pool_data_changed_with_local_pool(
+        "test_local_snapshot_update",
+        &disabled_pool,
+    );
+    assert!(
+        !no_source_candidate(&manager, "claude-sonnet-4"),
+        "a local mutation cannot promote a retained snapshot from a failed refresh"
+    );
+
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn auto_disabled_retry_stop_requires_all_matching_pools_outside_dispatch_wait() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut pool = postgres
+        .create_external_pool(create_pool_request("timed", 1, true))
+        .await
+        .unwrap();
+    let generation = manager.static_pool_snapshot_generation_for_test();
+    let candidates = normalize_external_pool_support_candidates(["claude-sonnet-4"]);
+    let decision = |pools, wait| {
+        assert!(manager.publish_authoritative_pool_snapshot(generation, Ok(Arc::new(pools))));
+        manager.cached_external_retry_stop(&candidates, "/v1/messages", None, wait)
+    };
+    pool.auto_disabled = true;
+    pool.auto_disabled_until = Some(Utc::now() + chrono::Duration::seconds(120));
+    let mut other = pool.clone();
+    other.id += 1;
+    other.auto_disabled_until = Some(Utc::now() + chrono::Duration::seconds(60));
+    for pools in [
+        vec![pool.clone(), other.clone()],
+        vec![other.clone(), pool.clone()],
+    ] {
+        let (scope, after) = decision(pools.clone(), Some(1)).unwrap();
+        assert_eq!(scope, envelope::GatewayRetryStop::Source);
+        assert!((2..=60).contains(&after.unwrap()));
+        assert!(decision(pools.clone(), Some(61)).is_none());
+        assert!(decision(pools, None).is_none());
+    }
+    other.auto_disabled_until = None;
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.auto_disabled_until = Some(Utc::now() - chrono::Duration::seconds(1));
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.auto_disabled = false;
+    assert!(decision(vec![pool.clone(), other.clone()], Some(1)).is_none());
+    other.route_mode = ExternalPoolRouteMode::AllowList;
+    other.route_rules = vec!["/ha".into()];
+    assert!(decision(vec![pool, other], Some(1)).is_none());
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn auto_disabled_candidate_on_alternate_route_does_not_stop_gateway_retry() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let model = "claude-sonnet-4";
+    let mut request = create_pool_request("quota-auto-disabled-alternate-route", 1, true);
+    request.supported_models = vec![model.to_string()];
+    request.route_mode = ExternalPoolRouteMode::AllowList;
+    request.route_rules = vec!["/ha".to_string()];
+    let mut pool = postgres.create_external_pool(request).await.unwrap();
+    pool.auto_disabled = true;
+    pool.auto_disabled_reason = Some("quota_exhausted".to_string());
+    pool.auto_disabled_at = Some(Utc::now());
+    pool.auto_disabled_until = Some(Utc::now() + chrono::Duration::hours(1));
+
+    manager.load_static_pool_snapshot().await;
+    let generation = manager.static_pool_snapshot_generation_for_test();
+    assert!(manager.publish_authoritative_pool_snapshot(generation, Ok(Arc::new(vec![pool])),));
+
+    assert!(
+        !no_source_candidate(&manager, model),
+        "a currently auto-disabled candidate still allows another route to recover"
+    );
+    let response = manager
+        .forward_with_failover(
+            ExternalPoolsConfig {
+                external_pools_enabled: true,
+                ..Default::default()
+            },
+            test_route(model),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+
+    postgres.drop_test_schema().await.unwrap();
+}
+
 #[test]
 fn external_usage_debug_candidates_collect_raw_usage_from_unusual_paths() {
     let value = json!({
@@ -793,6 +1139,7 @@ impl Drop for ExternalMessagesFakeServer {
 enum ExternalStreamFakeStep {
     Chunk(Vec<u8>),
     Delay(Duration),
+    Wait(Arc<tokio::sync::Semaphore>),
     Error(String),
 }
 
@@ -848,6 +1195,9 @@ impl ExternalStreamFakeServer {
                             }
                             ExternalStreamFakeStep::Delay(duration) => {
                                 tokio::time::sleep(duration).await;
+                            }
+                            ExternalStreamFakeStep::Wait(gate) => {
+                                gate.acquire().await.unwrap().forget();
                             }
                             ExternalStreamFakeStep::Error(message) => {
                                 return Some((Err(std::io::Error::other(message)), (steps, index)));
@@ -1322,6 +1672,22 @@ fn external_sse_error(message: &str) -> String {
         serde_json::json!({
             "type": "error",
             "error": {"type": "api_error", "message": message}
+        }),
+    )
+}
+
+fn external_sse_content_filtered_error() -> String {
+    external_sse_event(
+        "error",
+        serde_json::json!({
+            "type":"error",
+            "error":{
+                "type":"content_filtered",
+                "code":"session_cannot_continue",
+                "message":"The upstream refused this content-filtered request.",
+                "stopReason":"CONTENT_FILTERED",
+                "stopDetails":{"refusal":{"category":"CYBER"}}
+            }
         }),
     )
 }
@@ -1867,6 +2233,9 @@ async fn external_pool_stream_pre_output_error_event_fails_over_and_keeps_succes
     .expect("pre-output error event failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("pre-output error should fail over to healthy pool: {error:?}")
         }
@@ -1908,6 +2277,289 @@ async fn external_pool_stream_pre_output_error_event_fails_over_and_keeps_succes
     postgres.drop_test_schema().await.unwrap();
 }
 
+#[test]
+fn json_success_signal_requires_unambiguous_upstream_error_fields() {
+    for value in [
+        json!({"error": {"message": "model_not_found rate_limit_exceeded"}}),
+        json!({"error": {"type": "not_found_error", "message": "Not Found"}}),
+        json!({"error": {"type": "not_found_error", "message": "path: /model: test"}}),
+        json!({"error": {"type": "not_found_error", "message": "model: test", "code": "rate_limit"}}),
+        json!({"error": {"type": "not_found_error", "message": "model: test", "source": "local"}}),
+        json!({"error": {"code": "model_not_found", "type": "rate_limit_error"}}),
+        json!({"error": {"code": "model_not_found", "category": "content_filtered"}}),
+        json!({"error": {"code": "rate_limit", "source": "local"}}),
+        json!({"source": "local", "error": {"code": "model_unavailable"}}),
+        json!({"choices": [{"message": "ok"}], "error": {"code": "model_not_found"}}),
+        json!({"content": [{"text": "ok"}], "error": {"type": "rate_limit_error"}}),
+        json!({"type": "message", "error": {"type": "rate_limit_error"}}),
+    ] {
+        assert!(
+            ExternalUpstreamSignal::from_error_json(&value).is_none(),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        ExternalUpstreamSignal::from_error_json(&json!({"error": {"code": "model_unavailable"}})),
+        Some(ExternalUpstreamSignal::ModelUnavailable)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_anthropic_missing_model_enters_model_cooldown() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"type":"error","error":{"type":"not_found_error","message":" Model: claude-sonnet-4-6"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "missing-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_model_unavailable_cooldown_secs: 30,
+        ..external_stream_config_for_test()
+    };
+    let model = "claude-sonnet-4-6";
+    let outcome = manager
+        .forward_with_failover_result(config.clone(), test_route(model))
+        .await;
+    let next = manager
+        .select_pool_for_route(&HashSet::new(), &config, &test_route(model))
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected an upstream error envelope");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(
+        next.availability.cooldown_scope,
+        Some(PoolCooldownScope::Model)
+    );
+    assert_eq!(
+        next.availability.wait_reason,
+        Some(PoolCapacityWaitReason::ModelUnavailable)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_stream_model_unavailable_honors_protocol_retry_switch() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"error": {"type": "invalid_request_error", "code": "model_not_found"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "json-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_retry_on_protocol_error: false,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_json_model", "err_json_model");
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a JSON model error before streaming");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_disabled_stream_retry_returns_safe_error_without_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        json!({"error": {"type": "rate_limit_error", "message": "private detail"}}),
+    )
+    .await;
+    let mut pool = create_pool_request("json-disabled", 1, true);
+    pool.base_url = upstream.base_url.clone();
+    pool.supported_models = vec!["claude-sonnet-4-6".to_owned()];
+    pool.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+    postgres.create_external_pool(pool).await.unwrap();
+    create_messages_pool(&postgres, "json-backup", 1000, &upstream.base_url).await;
+    let (route, _) = external_stream_route("req_json_disabled", "err_json_disabled");
+    let outcome = manager
+        .forward_with_failover_result(external_stream_config_for_test(), route)
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected an explicit JSON error instead of a successful stream");
+    };
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_json_disabled");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn json_success_signal_non_stream_rate_limit_honors_retry_after_and_skips_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::RETRY_AFTER, HeaderValue::from_static("13"));
+    let upstream = ExternalMessagesFakeServer::start_with_headers(
+        StatusCode::OK,
+        headers,
+        json!({"error": {"code": "SERVICE_REQUEST_RATE_EXCEEDED", "message": "private detail"}}),
+    )
+    .await;
+    create_messages_pool(&postgres, "json-limit", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_status_codes: vec![200],
+        external_pool_rate_limit_cooldown_secs: 7,
+        ..external_stream_config_for_test()
+    };
+    let (mut route, _) = external_stream_route("req_json_limit", "err_json_limit");
+    payload_mut(&mut route).stream = false;
+    refresh_test_route_derived_state(&mut route);
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a non-streaming JSON rate limit");
+    };
+    assert_eq!(error.route_error_type, "rate_limit");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "retry_next");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_json_limit");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "13");
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("private detail"));
+}
+
+fn stream_error_step(error: serde_json::Value) -> ExternalStreamFakeStep {
+    ExternalStreamFakeStep::chunk(external_sse_event(
+        "error",
+        json!({"type": "error", "error": error}),
+    ))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_model_cools_only_the_route_and_honors_retry_switch() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalStreamFakeServer::start(vec![stream_error_step(json!({
+        "type": "api_error", "code": "model_not_found", "message": "private detail"
+    }))])
+    .await;
+    create_messages_pool(&postgres, "sse-model", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_retry_on_protocol_error: false,
+        external_pool_model_unavailable_cooldown_secs: 30,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_sse_model", "err_sse_model");
+    let outcome = manager
+        .forward_with_failover_result(config.clone(), route)
+        .await;
+    let next = manager
+        .select_pool_for_route(&HashSet::new(), &config, &test_route("claude-sonnet-4-6"))
+        .await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a pre-output error");
+    };
+    assert_eq!(error.route_error_type, "model_unavailable");
+    assert_eq!(error.status, StatusCode::OK);
+    assert_eq!(error.attempts[0].action, "fail");
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(
+        next.availability.cooldown_scope,
+        Some(PoolCooldownScope::Model)
+    );
+    assert_eq!(
+        next.availability.wait_reason,
+        Some(PoolCapacityWaitReason::ModelUnavailable)
+    );
+    assert!(!error.message.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_rate_limit_keeps_wire_status_and_avoids_same_pool_replay() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalStreamFakeServer::start(vec![ExternalStreamFakeStep::chunk(
+        "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"private detail\"}}\n\ndata: [DONE]\n\n",
+    )])
+    .await;
+    create_messages_pool(&postgres, "sse-rate", 1, &upstream.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_status_codes: vec![200],
+        external_pool_rate_limit_cooldown_secs: 7,
+        ..external_stream_config_for_test()
+    };
+    let (route, _) = external_stream_route("req_sse_rate", "err_sse_rate");
+    let outcome = manager.forward_with_failover_result(config, route).await;
+    postgres.drop_test_schema().await.unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("expected a pre-output error");
+    };
+    assert_eq!(error.route_error_type, "rate_limit");
+    assert_eq!(error.attempts[0].status, Some(200));
+    assert_eq!(error.attempts[0].action, "retry_next");
+    assert_eq!(upstream.snapshot(), 1);
+    let response = error.into_response("req_sse_rate");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "7");
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(body.contains("rate_limit_error"));
+    assert!(!body.contains("private detail"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_pre_output_signal_early_commit_preserves_generic_errors_and_classifies_limits() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let first = ExternalStreamFakeServer::start(vec![
+        ExternalStreamFakeStep::chunk(external_sse_message_start("msg_sse", 111)),
+        stream_error_step(json!({"type": "rate_limit_error", "code": "model_not_found"})),
+    ])
+    .await;
+    let second = ExternalStreamFakeServer::start(vec![stream_error_step(json!({
+        "code": "rate_limit_exceeded", "message": "private detail"
+    }))])
+    .await;
+    create_early_commit_pool(&postgres, "sse-conflict", 1, &first.base_url).await;
+    create_early_commit_pool(&postgres, "sse-limit", 10, &second.base_url).await;
+    let (route, recorder) = external_stream_route("req_sse_early", "err_sse_early");
+    let response = forward_early_commit(&manager, early_commit_config_for_test(), route).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    let record = wait_for_usage_record(&recorder, "req_sse_early").await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(first.snapshot(), 1);
+    assert_eq!(second.snapshot(), 1);
+    let attempts = &record.external_attempts;
+    assert_eq!(attempts[0].error_type.as_deref(), Some("protocol_error"));
+    assert_eq!(attempts[1].error_type.as_deref(), Some("rate_limit"));
+    assert_eq!(attempts[1].status, Some(200));
+    let events = parse_downstream_sse(&body);
+    assert_single_zeroed_message_start(&events, "msg_sse");
+    assert_eq!(
+        downstream_events_named(&events, "error")[0]["error"]["type"],
+        "rate_limit_error"
+    );
+    assert!(!body.contains("private detail"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_pool_stream_keepalive_emits_ping_during_silent_gap_after_output() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
@@ -1939,6 +2591,9 @@ async fn external_pool_stream_keepalive_emits_ping_during_silent_gap_after_outpu
     .expect("keepalive stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("keepalive stream should not fail over: {error:?}")
         }
@@ -2012,6 +2667,9 @@ async fn external_pool_stream_pre_output_hold_commits_message_start_and_pings_be
     .expect("held stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("held stream should not fail over: {error:?}")
         }
@@ -2083,6 +2741,9 @@ async fn external_pool_first_output_timeout_fails_over_a_pool_that_stalls_after_
     .expect("first-output timeout must end the stalled attempt")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("a pool with no first output must fail over: {error:?}")
         }
@@ -2239,6 +2900,9 @@ async fn external_pool_non_stream_response_after_dispatch_deadline_is_not_cut_of
     .expect("slow non-stream response should finish within the request timeout")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("the dispatch deadline must not cut off a request already sent: {error:?}")
         }
@@ -2287,6 +2951,9 @@ async fn external_pool_pre_output_failure_fails_over_past_the_shared_dispatch_de
     .expect("failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "a pre-output failure after the dispatch deadline must still fail over: {error:?}"
@@ -2342,6 +3009,9 @@ async fn external_pool_stream_error_inside_pre_output_hold_still_fails_over_with
     .expect("failover stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("an error inside the hold window must fail over: {error:?}")
         }
@@ -2402,6 +3072,9 @@ async fn external_pool_stream_protocol_only_then_error_event_fails_over_without_
     .expect("protocol-only pre-output error failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("protocol-only pre-output error should fail over: {error:?}")
         }
@@ -2487,6 +3160,9 @@ async fn external_pool_stream_pre_output_eof_read_error_and_idle_fail_over_to_ne
         .unwrap_or_else(|_| panic!("{case}: failover should finish"))
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("{case}: pre-output stream failure should fail over: {error:?}")
             }
@@ -2560,6 +3236,9 @@ async fn external_pool_stream_pre_output_retry_disabled_returns_original_stream_
     .expect("disabled retry stream should return response")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "disabled retry keeps current stream behavior, not final dispatch error: {error:?}"
@@ -2619,6 +3298,9 @@ async fn external_pool_stream_error_after_content_start_does_not_replay_request(
     .expect("post-commit stream should return original response")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("post-commit stream error must not become pre-response failover: {error:?}")
         }
@@ -3998,6 +4680,14 @@ async fn external_pool_manager_respects_disabled_switch_and_disabled_pools() {
     assert_eq!(disabled_error.route_error_type, "external_pool_unavailable");
     assert!(!disabled_error.retryable);
     assert!(disabled_error.attempts.is_empty());
+    let disabled_response = disabled_error.into_response("req_external_pool_switch_off");
+    assert!(
+        disabled_response
+            .headers()
+            .get(envelope::SHOULD_RETRY_HEADER)
+            .is_none(),
+        "the global external-pool switch keeps its existing retry behavior"
+    );
 
     config.external_pools_enabled = true;
     let selected = manager
@@ -5625,6 +6315,9 @@ async fn external_pool_local_mutation_seed_survives_pg_lock_for_scheduler_degrad
     .expect("scheduler degraded fallback should finish with local mutation seed under PG lock");
     let response = match response {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("scheduler degraded fallback must use seeded external pool: {error:?}")
         }
@@ -5847,6 +6540,88 @@ async fn external_pool_request_scoped_snapshot_is_reused_across_reselection() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_lease_race_allows_recovered_primary_after_backup_failure() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let healthy =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("recovered"))
+            .await;
+    let failing = ExternalMessagesFakeServer::start(
+        StatusCode::BAD_GATEWAY,
+        fake_external_error_body("temporary upstream failure"),
+    )
+    .await;
+    let primary =
+        create_messages_pool_with_concurrency(&postgres, "lease-primary", 1, &healthy.base_url, 1)
+            .await;
+    let backup = create_messages_pool(&postgres, "lease-backup", 100, &failing.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_global_max_concurrent_requests: 0,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 0,
+        external_pool_retry_status_codes: vec![StatusCode::BAD_GATEWAY.as_u16()],
+        ..ExternalPoolsConfig::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    let budget = route.inference_attempt_budget.clone();
+    let recorder = route.recorder.clone();
+    let request_id = route.request_id.clone();
+    let selection = manager
+        .select_pool_for_route(&HashSet::new(), &config, &route)
+        .await;
+    assert_eq!(selection.selected_pool.unwrap().id, primary.id);
+
+    // Model another worker taking the last slot after selection, independent of cache TTL.
+    let mut stale = manager.selection_runtime_snapshot.lock().take().unwrap();
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&primary, &config).await else {
+        panic!("occupy the only primary slot");
+    };
+    stale.expires_at = Instant::now() + Duration::from_secs(30);
+    *manager.selection_runtime_snapshot.lock() = Some(stale);
+    manager.redis.reset_external_pool_hot_path_round_trips();
+    let gate = TestDispatchAfterPrepareGate::new();
+    manager.set_dispatch_after_prepare_gate(gate.clone());
+    let release_primary = async {
+        gate.prepared.wait().await;
+        assert!(
+            manager.redis.external_pool_hot_path_round_trips() >= 3,
+            "expected a failed primary lease, backup selection and backup lease"
+        );
+        assert_eq!(budget.snapshot().consumed, 0);
+        drop(held);
+        assert!(
+            manager
+                .drain_release_intents(Duration::from_secs(2))
+                .await
+                .drained
+        );
+        gate.resume.wait().await;
+    };
+    let (response, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            manager.forward_with_failover(config, route),
+            release_primary
+        )
+    })
+    .await
+    .expect("dispatch must finish after the primary slot is released");
+    postgres.drop_test_schema().await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(failing.snapshot(), 1);
+    assert_eq!(healthy.snapshot(), 1);
+    assert_eq!(budget.snapshot().consumed, 2);
+    let record = usage_record_for_request(&recorder, &request_id);
+    assert_eq!(record.external_attempts.len(), 2);
+    assert_eq!(record.external_attempts[0].pool_id, backup.id);
+    assert_eq!(record.external_attempts[0].status, Some(502));
+    assert_eq!(record.external_attempts[1].pool_id, primary.id);
+    assert_eq!(record.external_attempts[1].action, "success");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_pool_post_lease_revision_fence_rejects_disable_and_update_toctou() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -5993,6 +6768,87 @@ async fn external_pool_dispatch_prepares_then_fences_before_attempt_and_http_sen
     }
 
     postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_pool_screening_local_refusal_stops_prepared_external_dispatch() {
+    use crate::anthropic::pool_screening::{PoolSide, RequestPoolScreening};
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, RequestScreeningConfig, SessionProtectionConfig,
+    };
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let fake = AuxiliaryFallbackFakeServer::start().await;
+    let mut pool = create_pool_request("shared-screening", 1, true);
+    pool.base_url = fake.base_url.clone();
+    postgres.create_external_pool(pool).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 1,
+        ..Default::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    let policy = RequestPoolScreening::new(
+        RequestScreeningConfig {
+            global_policy: Some(GlobalScreeningPolicy {
+                enabled: true,
+                local_pool_enabled: true,
+                external_pool_enabled: false,
+                risk_fallback_enabled: false,
+
+                ..GlobalScreeningPolicy::default()
+            }),
+            session_protection: SessionProtectionConfig {
+                enabled: true,
+                block_content_filtered_session: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        route.raw_body.clone(),
+        Default::default(),
+        route.endpoint.clone(),
+        None,
+        route.request_id.clone(),
+        true,
+        true,
+    );
+    let main = route.inference_attempt_budget.clone();
+    let summary = InferenceAttemptBudget::new(2);
+    main.set_pool_screening(policy.clone());
+    summary.set_pool_screening(policy);
+    let gate = TestDispatchAfterPrepareGate::new();
+    manager.set_dispatch_after_prepare_gate(gate.clone());
+    let task_manager = manager.clone();
+    let task = tokio::spawn(async move {
+        task_manager
+            .forward_with_failover_result(config, route)
+            .await
+    });
+    timeout(Duration::from_secs(15), gate.prepared.wait())
+        .await
+        .expect("external gate passed before the local refusal");
+    let metadata = serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED"})).unwrap();
+    assert!(summary.observe_upstream_refusal(PoolSide::Local, &metadata));
+    let refusal = main.pool_control().unwrap();
+    assert_eq!(refusal.to, None);
+    assert!(summary.policy_stopped());
+    assert!(!main.policy_stopped());
+    gate.resume.wait().await;
+    let outcome = timeout(Duration::from_secs(15), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let drained = manager.drain_release_intents(Duration::from_secs(5)).await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(fake.snapshot().3, 0, "external HTTP sends after refusal");
+    assert_eq!(main.snapshot().consumed, 0);
+    assert!(drained.drained);
+    assert!(
+        matches!(outcome, ExternalPoolForwardOutcome::Control(control)
+        if control.receipt_id == refusal.receipt_id)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6767,6 +7623,9 @@ async fn external_pool_dispatch_deadline_is_shared_with_capacity_wait() {
         "capacity wait must use the request's remaining deadline"
     );
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
         }
@@ -6826,6 +7685,9 @@ async fn external_pool_dispatch_uses_shared_request_deadline_before_pool_timeout
         "shared deadline should win over the configured 60 second pool timeout"
     );
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
         }
@@ -6862,6 +7724,7 @@ async fn external_pool_coordinator_failure_fails_closed_in_fail_fast_mode_withou
             Vec::new(),
             &config,
             PoolCapacityWaitContext {
+                all_in_model_cooldown: false,
                 reason: PoolCapacityWaitReason::CoordinatorUnavailable,
                 wait_for: None,
                 cooldown_reason: None,
@@ -6923,6 +7786,7 @@ async fn external_pool_coordinator_failure_wait_mode_retries_without_queue_admis
             Vec::new(),
             &config,
             PoolCapacityWaitContext {
+                all_in_model_cooldown: false,
                 reason: PoolCapacityWaitReason::CoordinatorUnavailable,
                 wait_for: Some(Duration::from_millis(1)),
                 cooldown_reason: None,
@@ -6966,6 +7830,7 @@ async fn external_pool_coordinator_failure_wait_mode_retries_without_queue_admis
             Vec::new(),
             &config,
             PoolCapacityWaitContext {
+                all_in_model_cooldown: false,
                 reason: PoolCapacityWaitReason::CoordinatorUnavailable,
                 wait_for: None,
                 cooldown_reason: None,
@@ -6995,6 +7860,86 @@ async fn external_pool_coordinator_failure_wait_mode_retries_without_queue_admis
 }
 
 #[tokio::test]
+async fn external_pool_capacity_recheck_counts_elapsed_time_once() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        external_pool_max_queued_requests: 1,
+        external_pool_dispatch_max_wait_secs: 10,
+        ..Default::default()
+    };
+    let route = test_route("claude-sonnet-4-6");
+    for reason in [
+        PoolCapacityWaitReason::CoordinatorUnavailable,
+        PoolCapacityWaitReason::Full,
+    ] {
+        let snapshot = PoolAvailabilitySnapshot {
+            eligible_pools: 1,
+            temporary_unavailable_pools: 1,
+            wait_reason: Some(reason),
+            ..Default::default()
+        };
+        let mut queue_guard = None;
+        let now = Instant::now();
+        let mut started = Some(now - Duration::from_secs(6));
+        let deadline = now + Duration::from_secs(3);
+        let mut waiter = manager.capacity_signal.register();
+        manager.capacity_signal.notify_state_changed();
+        let decision = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                snapshot.capacity_context(),
+                &mut queue_guard,
+                &mut started,
+                &mut waiter,
+                Some(deadline),
+            )
+            .await;
+        assert!(
+            matches!(decision, ExternalCapacityDecision::Retry),
+            "{reason:?}"
+        );
+        assert_eq!(
+            queue_guard.is_some(),
+            reason == PoolCapacityWaitReason::Full
+        );
+
+        let expired = manager
+            .handle_capacity_unavailable(
+                &route,
+                Vec::new(),
+                &config,
+                snapshot.capacity_context(),
+                &mut queue_guard,
+                &mut started,
+                &mut waiter,
+                Some(now),
+            )
+            .await;
+        let ExternalCapacityDecision::FinalError(error) = expired else {
+            panic!("expired deadline cannot wait again");
+        };
+        if reason == PoolCapacityWaitReason::Full {
+            assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
+            assert!(!error.retryable);
+        } else {
+            assert_eq!(
+                error.route_error_type,
+                "external_pool_coordinator_unavailable"
+            );
+            assert!(error.retryable);
+        }
+    }
+    assert_eq!(route.inference_attempt_budget.snapshot().consumed, 0);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
 async fn legacy_zero_external_wait_reaches_a_bounded_final_error() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -7018,6 +7963,7 @@ async fn legacy_zero_external_wait_reaches_a_bounded_final_error() {
             Vec::new(),
             &config,
             PoolCapacityWaitContext {
+                all_in_model_cooldown: false,
                 reason: PoolCapacityWaitReason::Full,
                 wait_for: None,
                 cooldown_reason: None,
@@ -7110,6 +8056,24 @@ async fn external_pool_model_unavailable_cooldown_is_model_scoped_and_does_not_q
         panic!("model_unavailable cooldown must fail fast instead of queueing");
     };
     assert_eq!(error.route_error_type, "model_unavailable");
+    let response = error.into_response("req_model_cooldown");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+    let delay = response.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=30).contains(&delay));
+    let mut mixed = unavailable_for_a.availability.clone();
+    mixed.eligible_pools += 1;
+    mixed.temporary_unavailable_pools += 1;
+    assert!(!mixed.capacity_context().all_in_model_cooldown);
     assert!(queue_guard.is_none());
     assert_eq!(
         manager
@@ -7127,6 +8091,115 @@ async fn external_pool_model_unavailable_cooldown_is_model_scoped_and_does_not_q
     assert_eq!(available_for_b.availability.available_pools, 1);
 
     postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_mixed_model_cooldown_waits_for_busy_pool() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        external_pool_max_queued_requests: 1,
+        external_pool_dispatch_max_wait_secs: 10,
+        external_pool_model_unavailable_cooldown_mode:
+            ExternalPoolModelUnavailableCooldownMode::Model,
+        ..Default::default()
+    };
+    let cooling =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("cooling"))
+            .await;
+    let busy =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("busy")).await;
+    let primary = create_messages_pool(&postgres, "mixed-cooling", 1, &cooling.base_url).await;
+    let secondary =
+        create_messages_pool_with_concurrency(&postgres, "mixed-busy", 2, &busy.base_url, 1).await;
+    let model = "claude-sonnet-4-6";
+    let route = test_route(model);
+    manager
+        .mark_pool_model_cooldowns(
+            primary.id,
+            Duration::from_secs(30),
+            "model_unavailable".to_string(),
+            &route.model_cooldown_candidates(),
+        )
+        .await;
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&secondary, &config).await else {
+        panic!("must occupy the only slot in the second pool");
+    };
+
+    let mut fail_fast = config.clone();
+    fail_fast.external_pool_capacity_mode = ExternalPoolCapacityMode::FailFast;
+    let response = timeout(
+        Duration::from_secs(2),
+        manager.forward_with_failover(fail_fast, test_route(model)),
+    )
+    .await
+    .expect("fail-fast mode must not queue");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::NO_RETRY_SCOPE_HEADER)
+    );
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+
+    let budget = route.inference_attempt_budget.clone();
+    let mut waiting = Box::pin(manager.forward_with_failover(config, route));
+    let queued = async {
+        while manager
+            .redis
+            .external_pool_dispatch_queue_size()
+            .await
+            .unwrap()
+            == 0
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        response = &mut waiting => {
+            drop(held);
+            postgres.drop_test_schema().await.unwrap();
+            panic!("mixed availability must enter the queue before replying: {}", response.status());
+        }
+        result = timeout(Duration::from_secs(2), queued) => result.expect("Redis queue admission"),
+    }
+    assert_eq!(budget.snapshot().consumed, 0);
+    drop(held);
+    let response = timeout(Duration::from_secs(3), waiting)
+        .await
+        .expect("released capacity must wake the waiter");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(budget.snapshot().consumed, 1);
+    assert_eq!(cooling.snapshot(), 0);
+    assert_eq!(busy.snapshot(), 1);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[test]
+fn external_pool_mixed_model_cooldown_preserves_regular_cooldown_in_both_orders() {
+    let model = (1, "model_unavailable", PoolCooldownScope::Model);
+    let ordinary = (5, "rate_limit", PoolCooldownScope::Pool);
+    for order in [[model, ordinary], [ordinary, model]] {
+        let mut snapshot = PoolAvailabilitySnapshot {
+            eligible_pools: 2,
+            temporary_unavailable_pools: 2,
+            ..Default::default()
+        };
+        for (remaining, reason, scope) in order {
+            snapshot.mark_cooldown(remaining, Some(reason.to_string()), scope);
+        }
+        let context = snapshot.capacity_context();
+        assert_eq!(context.reason, PoolCapacityWaitReason::Cooldown);
+        assert_eq!(context.wait_for, Some(Duration::from_secs(1)));
+        assert!(!context.all_in_model_cooldown);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -7171,7 +8244,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &cc_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &cc_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -7186,7 +8264,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &v1_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &v1_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -7201,7 +8284,12 @@ async fn external_pool_route_mode_is_applied_per_pool_for_selection_and_eligibil
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &ha_route.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                &config,
+                &ha_route.endpoint,
+                &model,
+                Some(&model)
+            )
             .await
     );
 
@@ -7777,6 +8865,9 @@ async fn external_pool_same_pool_retry_precedes_cross_pool_failover_for_configur
     .expect("same-pool retry failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("configured retryable status should reach secondary pool: {error:?}")
         }
@@ -7799,6 +8890,74 @@ async fn external_pool_same_pool_retry_precedes_cross_pool_failover_for_configur
         1,
         "secondary pool should be tried after same-pool retry is exhausted"
     );
+
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_honors_explicit_non_retryable_upstream_response() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static("false"),
+    );
+    let primary = ExternalMessagesFakeServer::start_with_headers(
+        StatusCode::SERVICE_UNAVAILABLE,
+        headers,
+        fake_external_error_body("no upstream accounts available"),
+    )
+    .await;
+    let secondary = ExternalMessagesFakeServer::start(
+        StatusCode::OK,
+        fake_external_success_body("failover-ok"),
+    )
+    .await;
+    create_messages_pool(&postgres, "non-retryable-primary", 1, &primary.base_url).await;
+    create_messages_pool(&postgres, "non-retryable-secondary", 2, &secondary.base_url).await;
+
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_global_max_concurrent_requests: 8,
+        external_pool_retry_max_attempts: 2,
+        external_pool_retry_status_codes: vec![StatusCode::SERVICE_UNAVAILABLE.as_u16()],
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_status_codes: vec![StatusCode::SERVICE_UNAVAILABLE.as_u16()],
+        external_pool_same_pool_retry_delay_ms: 1,
+        ..ExternalPoolsConfig::default()
+    };
+    let mut route = test_route("claude-sonnet-4-6");
+    route.request_id = "req_non_retryable_upstream".to_string();
+    route.error_id = "err_non_retryable_upstream".to_string();
+    route.inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(4));
+
+    let response = match timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover_result(config, route),
+    )
+    .await
+    .expect("non-retryable upstream response should finish")
+    {
+        ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
+        ExternalPoolForwardOutcome::FinalError(error) => {
+            panic!("an explicit veto should fail over to another pool: {error:?}")
+        }
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read failover success body");
+    assert!(
+        body.windows(b"failover-ok".len())
+            .any(|window| window == b"failover-ok")
+    );
+    assert_eq!(primary.snapshot(), 1, "the same pool must not be replayed");
+    assert_eq!(secondary.snapshot(), 1, "the next pool should be called");
 
     postgres.drop_test_schema().await.unwrap();
 }
@@ -7847,6 +9006,9 @@ async fn external_pool_same_pool_retry_is_capped_to_one_before_cross_pool_failov
     .expect("capped same-pool failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("capped same-pool retry should still fail over: {error:?}")
         }
@@ -7914,6 +9076,9 @@ async fn external_pool_same_pool_retry_skips_statuses_not_in_config() {
     .expect("status-filtered failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("unconfigured status should switch pools without same-pool retry: {error:?}")
         }
@@ -8034,6 +9199,9 @@ async fn external_pool_not_found_invalid_model_uses_default_cross_pool_retry_sta
     .expect("not found invalid-model failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("404 invalid-model should fail over to the next pool: {error:?}")
         }
@@ -8090,6 +9258,9 @@ async fn external_pool_bare_not_found_fails_over_to_the_next_pool() {
     .expect("bare 404 failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("bare 404 from a misconfigured pool must fail over: {error:?}")
         }
@@ -8160,6 +9331,9 @@ async fn external_pool_bad_request_model_unavailable_fails_over_without_same_poo
     .expect("400 model-unavailable failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("400 model-unavailable should fail over to the next pool: {error:?}")
         }
@@ -8225,6 +9399,9 @@ async fn external_pool_terminal_account_error_skips_same_pool_retry_and_fails_ov
     .expect("terminal account failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("terminal account error should fail over to the next pool: {error:?}")
         }
@@ -8374,6 +9551,179 @@ async fn external_pool_repeated_soft_failures_never_create_pool_cooldown() {
     postgres.drop_test_schema().await.unwrap();
 }
 
+#[test]
+fn automatic_failover_expiry_success_and_other_targets_restore_retries() {
+    let now = Instant::now();
+    let mut history = retry_pipeline::AutomaticFailover::default();
+    let route = test_route("claude-sonnet-4-6");
+    let mut other_stream = route.clone();
+    payload_mut(&mut other_stream).stream = !route.is_stream();
+    refresh_test_route_derived_state(&mut other_stream);
+    let other_model = test_route("claude-opus-4-6");
+    let primary = test_pool("https://primary.example.test", true);
+    let mut backup = test_pool("https://backup.example.test", true);
+    backup.id = 2;
+    let mut changed = backup.clone();
+    changed.revision += 1;
+    for kind in ["server_error", "protocol_error", "rate_limit"] {
+        for _ in 0..3 {
+            for target in [&primary, &backup] {
+                history.record_failure(&route, target, kind, now);
+            }
+        }
+        let skipped = |history: &retry_pipeline::AutomaticFailover,
+                       request: &ExternalRouteRequest,
+                       target: &ExternalPool,
+                       when| {
+            let tried = HashSet::from([primary.id]);
+            history
+                .retry_exclusions(
+                    request,
+                    &primary,
+                    kind,
+                    std::slice::from_ref(target),
+                    &tried,
+                    when,
+                )
+                .contains(&target.id)
+        };
+        assert!(skipped(&history, &route, &backup, now));
+        assert!(history.skip_replay(&route, &primary, kind, now));
+        assert!(!skipped(&history, &other_stream, &backup, now));
+        assert!(!skipped(&history, &other_model, &backup, now));
+        assert!(!skipped(&history, &route, &changed, now));
+        assert!(!skipped(
+            &history,
+            &route,
+            &backup,
+            now + Duration::from_secs(2)
+        ));
+        for different in ["auth_error", "model_unavailable"] {
+            assert!(
+                !history
+                    .retry_exclusions(
+                        &route,
+                        &primary,
+                        different,
+                        std::slice::from_ref(&backup),
+                        &HashSet::from([primary.id]),
+                        now,
+                    )
+                    .contains(&backup.id)
+            );
+            history.record_failure(&route, &primary, different, now);
+            history.record_failure(&route, &primary, kind, now);
+            assert!(!skipped(&history, &route, &backup, now));
+            history.record_failure(&route, &primary, kind, now);
+            history.record_failure(&route, &primary, kind, now);
+            assert!(skipped(&history, &route, &backup, now));
+        }
+        history.success(&route, &backup);
+        assert!(!skipped(&history, &route, &backup, now));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_failover_limits_same_pool_replay_even_when_cross_pool_is_disabled() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream = ExternalMessagesFakeServer::start(
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+    )
+    .await;
+    create_messages_pool(&postgres, "auto-replay", 1, &upstream.base_url).await;
+    let mut config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 1,
+        external_pool_same_pool_retry_delay_ms: 0,
+        external_pool_same_pool_retry_status_codes: vec![429],
+        external_pool_retry_status_codes: vec![502],
+        ..ExternalPoolsConfig::default()
+    };
+    for (index, expected) in [2, 2, 2, 1, 2].into_iter().enumerate() {
+        if index == 4 {
+            config.external_pool_retry_max_attempts = 2;
+        }
+        let mut route = test_route("claude-sonnet-4-6");
+        route.request_id = format!("auto-replay-{index}");
+        route.inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(4));
+        let ExternalPoolForwardOutcome::FinalError(error) = manager
+            .forward_with_failover_result(config.clone(), route)
+            .await
+        else {
+            panic!("expected 429, round {index}");
+        };
+        assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(error.attempts.len(), expected, "round {index}");
+    }
+    assert_eq!(upstream.snapshot(), 9);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_failover_backs_off_only_repeatedly_failing_alternatives() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let primary = ExternalMessagesFakeServer::start(
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+    )
+    .await;
+    let backup = FlakyExternalMessagesFakeServer::start_failures_then_success(
+        3,
+        StatusCode::TOO_MANY_REQUESTS,
+        fake_external_error_body("rate limited"),
+        fake_external_success_body("backup recovered"),
+    )
+    .await;
+    create_messages_pool(&postgres, "auto-primary", 1, &primary.base_url).await;
+    let pool = create_messages_pool(&postgres, "auto-backup", 1000, &backup.base_url).await;
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 0,
+        external_pool_same_pool_retry_count: 0,
+        external_pool_retry_status_codes: vec![429],
+        ..ExternalPoolsConfig::default()
+    };
+    let send = |index: usize, endpoint: &str| {
+        let mut route = test_route("claude-sonnet-4-6");
+        route.endpoint = endpoint.to_string();
+        route.request_id = format!("auto-failover-{index}");
+        route.inference_attempt_budget = Arc::new(InferenceAttemptBudget::new(4));
+        manager.forward_with_failover_result(config.clone(), route)
+    };
+    let path = "/cc/v1/messages";
+    for index in 0..4 {
+        let ExternalPoolForwardOutcome::FinalError(err) = send(index, path).await else {
+            panic!("exhausted automatic failover must preserve the concrete 429, round {index}");
+        };
+        assert_eq!(err.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.attempts.len(), if index < 3 { 2 } else { 1 });
+        assert!(err.gateway_retry_stop.is_none());
+    }
+    assert_eq!(primary.snapshot(), 4);
+    assert_eq!(backup.snapshot(), 3);
+    assert!(matches!(
+        send(4, "/ha/v1/messages").await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    manager.clear_pool_cooldowns(pool.id).await.unwrap();
+    assert!(matches!(
+        send(5, path).await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    assert!(matches!(
+        send(6, path).await,
+        ExternalPoolForwardOutcome::Response(_)
+    ));
+    assert_eq!(backup.snapshot(), 6);
+    postgres.drop_test_schema().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_healthy_backup() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
@@ -8443,6 +9793,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
     .expect("first failover request should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("primary 502 should fail over to a healthy backup: {error:?}")
         }
@@ -8491,6 +9844,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
         .expect("sequential backup request should finish")
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("sequential traffic should stay on a healthy backup: {error:?}")
             }
@@ -8525,6 +9881,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("concurrent traffic should stay on healthy backup pools: {error:?}")
@@ -8672,6 +10031,9 @@ async fn external_pool_one_wave_all_pools_transient_502_does_not_blackout_recove
         ExternalPoolForwardOutcome::Response(response) => {
             assert_eq!(response.status(), StatusCode::OK);
         }
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("recovered transient pools should not remain blacked out: {error:?}")
         }
@@ -8766,6 +10128,9 @@ async fn external_pool_high_concurrency_sustained_primary_502_transfers_to_backu
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy backup should absorb concurrent primary failures: {error:?}")
             }
@@ -8795,6 +10160,9 @@ async fn external_pool_high_concurrency_sustained_primary_502_transfers_to_backu
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy backup should keep absorbing traffic after soft penalty: {error:?}")
@@ -8917,6 +10285,9 @@ async fn external_pool_high_concurrency_random_mixed_status_turbulence_transfers
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy external pools should absorb mixed temporary failures: {error:?}")
             }
@@ -8962,6 +10333,9 @@ async fn external_pool_high_concurrency_random_mixed_status_turbulence_transfers
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!(
@@ -9088,6 +10462,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb warmup failures: {error:?}")
             }
@@ -9135,6 +10512,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb sustained mixed failures: {error:?}")
             }
@@ -9171,6 +10551,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!(
@@ -9241,6 +10624,9 @@ async fn external_pool_mock_sporadic_failures_recover_without_long_blackout() {
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("backup should absorb sporadic failures: {error:?}")
@@ -9354,6 +10740,9 @@ async fn external_pool_high_concurrency_network_turbulence_transfers_to_healthy_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb network failures: {error:?}")
             }
@@ -9379,6 +10768,9 @@ async fn external_pool_high_concurrency_network_turbulence_transfers_to_healthy_
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("subsequent traffic should stay on healthy pools: {error:?}")
@@ -9514,6 +10906,9 @@ async fn external_pool_all_pools_sustained_502_recovers_without_long_blackout() 
         ExternalPoolForwardOutcome::Response(response) => {
             assert_eq!(response.status(), StatusCode::OK);
         }
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("recovered sustained-failure pools should not remain blacked out: {error:?}")
         }
@@ -9630,6 +11025,9 @@ async fn external_pool_one_wave_account_capacity_and_quota_errors_soft_recover()
         match recovered {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK, "{case}");
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("{case}: recovered temporary pools should not remain blacked out: {error:?}")
@@ -10229,6 +11627,18 @@ async fn external_pool_coordinator_admission_bounds_10k_simultaneous_first_timeo
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_pool_coordinator_clean_startup_has_no_recovery_barrier_for_five_rounds() {
+    external_pool_coordinator_clean_startup_five_rounds(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing-sensitive: clean coordinator startup wall-clock budget needs an isolated runner"]
+async fn external_pool_coordinator_clean_startup_wall_clock_budget_for_five_rounds() {
+    external_pool_coordinator_clean_startup_five_rounds(true).await;
+}
+
+// Keep all coordination-state assertions in the parallel integration suite.
+// Only the strict elapsed-time checks belong in the serial timing test job.
+async fn external_pool_coordinator_clean_startup_five_rounds(check_wall_clock: bool) {
     for round in 0..5 {
         let Some((manager, postgres)) = test_external_pool_manager().await else {
             return;
@@ -10244,10 +11654,12 @@ async fn external_pool_coordinator_clean_startup_has_no_recovery_barrier_for_fiv
         let epoch = manager.external_pool_coordination_epoch().await.unwrap();
         let first_start_elapsed = started.elapsed();
         assert!(!epoch.is_empty(), "round {round}");
-        assert!(
-            first_start_elapsed < Duration::from_secs(2),
-            "round {round}: clean startup unexpectedly waited for recovery: {first_start_elapsed:?}"
-        );
+        if check_wall_clock {
+            assert!(
+                first_start_elapsed < Duration::from_secs(2),
+                "round {round}: clean startup unexpectedly waited for recovery: {first_start_elapsed:?}"
+            );
+        }
         assert_eq!(
             manager
                 .redis
@@ -10288,10 +11700,12 @@ async fn external_pool_coordinator_clean_startup_has_no_recovery_barrier_for_fiv
             peer_epoch, epoch,
             "round {round}: peer rotated a clean epoch"
         );
-        assert!(
-            peer_started.elapsed() < Duration::from_secs(2),
-            "round {round}: peer startup unexpectedly waited for recovery"
-        );
+        if check_wall_clock {
+            assert!(
+                peer_started.elapsed() < Duration::from_secs(2),
+                "round {round}: peer startup unexpectedly waited for recovery"
+            );
+        }
         let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runtime_config WHERE id = $1")
             .bind(EXTERNAL_POOL_COORDINATOR_RUNTIME_CONFIG_ID)
             .fetch_one(postgres.pool())
@@ -11591,6 +13005,57 @@ fn external_failure_standard_usage_keeps_diagnostic_input_and_zeroes_billable_fi
 }
 
 #[test]
+fn external_risk_usage_projection_retains_input_cache_and_raw_output_for_additive_fee() {
+    let raw = ExternalPoolUsageSnapshot {
+        total_input_tokens: 1_750,
+        input_tokens: 1_000,
+        billable_input_tokens: 1_500,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let usage = external_usage_cache_snapshot(raw);
+    assert_eq!(usage.total_input_tokens, 1_750);
+    assert_eq!(usage.input_tokens, 1_000);
+    assert_eq!(usage.output_tokens, 900);
+    assert_eq!(usage.cache_read_input_tokens, 250);
+    assert_eq!(usage.cache_creation_input_tokens, 500);
+    assert_eq!(usage.cache_creation_5m_input_tokens, 400);
+    assert_eq!(usage.cache_creation_1h_input_tokens, 100);
+    let fee = crate::anthropic::handling_fee::HandlingFeeState::new(
+        crate::model::request_screening::UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: crate::model::request_screening::UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1_234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    );
+    let metadata = serde_json::from_value(
+        serde_json::json!({
+            "stopReason":"CONTENT_FILTERED",
+            "stopDetails":{"refusal":{"category":"CYBER"}},
+            "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}
+        }),
+    )
+    .unwrap();
+    assert!(fee.observe_trusted(&metadata));
+    fee.set_observed_upstream_usage(usage);
+    let charge = fee
+        .charge(
+            &crate::anthropic::pricing::PricingCatalog::default(),
+            "claude-sonnet-5",
+            fee.observed_upstream_usage().unwrap().output_tokens,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(charge.raw_output_tokens, 900);
+    assert_eq!(charge.billable_output_tokens, 2_134);
+}
+
+#[test]
 fn raw_passthrough_failure_keeps_estimated_total_input_but_zeroes_billable_usage() {
     let route = raw_test_route(
         br#"{"model":"claude-sonnet-5","max_tokens":64,"stream":false,"messages":[{"role":"user","content":"hello from raw passthrough"}],"system":"You are concise."}"#,
@@ -12209,6 +13674,7 @@ fn external_payload_guard_retry_route_trims_and_disables_second_retry() {
 async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
     let route = ExternalRouteRequest {
         force_hide_thinking: false,
+        integer_output_constraint_enabled: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -12409,12 +13875,63 @@ fn successful_external_html_response_is_protocol_error() {
 }
 
 #[test]
+fn external_review_reason_is_structured_and_independent_of_enforcement() {
+    for (value, expected) in [
+        (
+            json!({"error":{"type":"CONTENT_FILTERED"}}),
+            "CONTENT_FILTERED",
+        ),
+        (
+            json!({"type":"error","error":{"code":"content_filter"}}),
+            "CONTENT_FILTERED",
+        ),
+        (json!({"error":{"category":" Cyber "}}), "CYBER"),
+        (json!({"error":{"code":"REFUSAL"}}), "refusal"),
+    ] {
+        assert_eq!(external_review_reason(&value), Some(expected));
+        assert!(ExternalAuthoritativeRefusal::from_upstream_error_json(&value).is_none());
+    }
+    for value in [
+        json!({"error":{"type":"network_error","message":"timeout"}}),
+        json!({"error":{"message":"quoted CONTENT_FILTERED or CYBER"}}),
+        json!({"role":"assistant","error":{"type":"CYBER"}}),
+        json!({"type":"message","content":"CYBER","error":{"code":"content_filter"}}),
+        json!({"choices":[{"message":{"content":"content_filter"}}],"error":{"category":"CYBER"}}),
+        json!({"source":"local","error":{"type":"content_filtered"}}),
+        json!({"error":{"source":"LOCAL","code":"CYBER"}}),
+        external_stream_read_error_value("req_local"),
+    ] {
+        assert_eq!(external_review_reason(&value), None, "{value}");
+    }
+    let body = Bytes::from_static(br#"{"error":{"type":"content_filtered"}}"#);
+    assert!(!success_response_looks_like_error_body(
+        &serde_json::from_slice(&body).unwrap()
+    ));
+    let projection =
+        process_non_stream_response_usage_with_repair(body, None, None, Vec::<String>::new(), None);
+    let summary = ExternalDeliverySummary::from_capture(&projection.usage_capture);
+    assert_eq!(summary.review_reason, Some("CONTENT_FILTERED"));
+    assert!(summary.stop_reason.is_none());
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+        enforce_delivery_billing: true,
+        ..Default::default()
+    }));
+    let event = b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"Cyber\"}}\n\n";
+    settle_external_sse_delivery(event, Some(&capture));
+    let summary = ExternalDeliverySummary::from_capture(&capture.lock());
+    assert_eq!(summary.review_reason, Some("CYBER"));
+    assert!(summary.stop_reason.is_none());
+}
+
+#[test]
 fn successful_external_error_body_is_treated_as_protocol_error() {
     let body = Bytes::from_static(
         br#"{"type":"error","error":{"type":"api_error","message":"raw pool failure"}}"#,
     );
 
-    assert!(success_response_looks_like_error_body(&body));
+    assert!(success_response_looks_like_error_body(
+        &serde_json::from_slice(&body).unwrap()
+    ));
     let err = success_error_body_protocol_error(&body, &ExternalPoolsConfig::default());
 
     assert!(err.retryable);
@@ -12631,6 +14148,9 @@ async fn external_fallback_usage_matches_real_refresh_profile_and_inference_hits
                 .await
             {
                 ExternalPoolForwardOutcome::Response(response) => response,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => {
                     panic!(
                         "case={case} round={round}: external fallback failed: {}",
@@ -13041,6 +14561,9 @@ async fn external_pool_max_input_tokens_does_not_short_circuit_dispatch() {
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "external max-input compatibility field must not reject before dispatch: {}",
@@ -13077,6 +14600,9 @@ async fn external_pool_dispatch_preserves_caller_model_when_upstream_model_is_ki
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("external pool dispatch should succeed: {}", error.message)
         }
@@ -13355,6 +14881,18 @@ fn claude_code_mimic_profile_forces_cli_headers_and_request_id() {
 #[test]
 fn header_overrides_apply_after_auth_but_reject_sensitive_names() {
     let mut pool = test_pool("https://example.com/v1", true);
+    for name in ["x-kiro-user-id", "x-kiro-session-id"] {
+        let mut incoming = HeaderMap::new();
+        incoming.insert(name, HeaderValue::from_static("internal"));
+        assert!(!forward_generic_headers(&incoming).contains_key(name));
+        assert!(
+            normalize_external_pool_header_overrides(HashMap::from([(
+                name.to_string(),
+                "fixed".to_string()
+            )]))
+            .is_err()
+        );
+    }
     pool.header_overrides = normalize_external_pool_header_overrides(HashMap::from([(
         "anthropic-beta".to_string(),
         "claude-code-20250219".to_string(),
@@ -13504,6 +15042,7 @@ fn test_route(model: &str) -> ExternalRouteRequest {
     let request_input_tokens = count_external_route_input_tokens(&payload);
     ExternalRouteRequest {
         force_hide_thinking: false,
+        integer_output_constraint_enabled: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -14288,6 +15827,9 @@ async fn raw_route_failover_reselects_normalized_pool_by_model_after_raw_pool_50
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("raw 502 should retry a model-supported normalized pool: {error:?}");
         }
@@ -14735,6 +16277,213 @@ fn normalized_overlay_large_history_and_tool_sets_preserve_tail_identity_for_fiv
         assert_eq!(tools[TOOLS - 1]["future_tool_index"], TOOLS - 1);
         assert_eq!(value["future_top"], "large-overlay-extra");
     }
+}
+
+#[test]
+fn required_mapping_filter_matches_body_mode_and_resolved_model() {
+    let mut pool = test_pool("https://example.test", true);
+    pool.model_mapping_require_match = true;
+    pool.model_mapping_rules = vec![model_rule("processed", "upstream")];
+    let mut route = raw_test_route(
+        br#"{"model":"original","max_tokens":8,"messages":[{"role":"user","content":"test"}]}"#,
+    );
+    route.upstream_model = Some("processed".into());
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::ProcessedMapping;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::DirectMapping;
+    assert!(!external_pool_resolved_model_allowed(&pool, &route));
+
+    route.payload = Some(test_payload("processed"));
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.request_body_mode = ExternalPoolRequestBodyMode::RawPassthrough;
+    for mode in [
+        ExternalPoolRawModelMode::ProbeOnly,
+        ExternalPoolRawModelMode::RewriteTopLevel,
+    ] {
+        pool.raw_model_mode = mode;
+        assert!(!external_pool_resolved_model_allowed(&pool, &route));
+    }
+    pool.raw_model_mode = ExternalPoolRawModelMode::None;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.raw_model_mode = ExternalPoolRawModelMode::ProbeOnly;
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::DirectMapping;
+    route.effective_raw_probe = None;
+    assert!(external_pool_resolved_model_allowed(&pool, &route));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn processed_mapping_preflight_and_dispatch_agree_on_resolved_model() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("mapped"))
+            .await;
+    let mut pool = create_pool_request("processed-mapping", 1, true);
+    pool.base_url = upstream.base_url.clone();
+    pool.model_mapping_mode = ExternalPoolModelMappingMode::ProcessedMapping;
+    pool.model_mapping_require_match = true;
+    pool.model_mapping_rules = vec![model_rule("resolved", "mapped")];
+    postgres.create_external_pool(pool).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        ..Default::default()
+    };
+    let mut route = test_route("client");
+    route.upstream_model = Some("resolved".into());
+    let endpoint = route.endpoint.as_str();
+    let eligible = manager
+        .has_eligible_pool_for_route_and_model(
+            &config,
+            endpoint,
+            "client",
+            route.upstream_model.as_deref(),
+        )
+        .await;
+    let cached = manager.has_cached_eligible_pool_for_route_and_model(
+        &config,
+        endpoint,
+        "client",
+        route.upstream_model.as_deref(),
+    );
+    let available = manager
+        .has_immediately_available_pool_for_route_and_model(
+            &config,
+            endpoint,
+            "client",
+            route.upstream_model.as_deref(),
+            Duration::from_secs(2),
+        )
+        .await;
+    assert!(
+        manager.has_cached_eligible_pool_for_route_and_model(&config, endpoint, "client", None)
+    );
+    assert!(!manager.has_cached_eligible_pool_for_route_and_model(
+        &config,
+        endpoint,
+        "resolved",
+        Some("other")
+    ));
+    assert!(
+        !manager
+            .has_immediately_available_pool_for_route_and_model(
+                &config,
+                endpoint,
+                "resolved",
+                Some("other"),
+                Duration::from_secs(2)
+            )
+            .await
+    );
+    let response = manager.forward_with_failover(config.clone(), route).await;
+    let miss = test_route("other");
+    let budget = miss.inference_attempt_budget.clone();
+    let rejection = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config, miss),
+    )
+    .await;
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        eligible && cached && available,
+        "eligible={eligible}, cached={cached}, available={available}"
+    );
+    assert_eq!(
+        rejection.expect("no queue for a mapping miss").status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(budget.snapshot().consumed, 0);
+    assert_eq!(upstream.snapshot(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn required_mapping_miss_skips_capacity_and_preserves_single_pool_attempt() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let upstream =
+        ExternalMessagesFakeServer::start(StatusCode::OK, fake_external_success_body("mapped"))
+            .await;
+    let model = "claude-sonnet-4-6";
+    let mut primary = create_pool_request("mapping-miss", 1, true);
+    primary.base_url = upstream.base_url.clone();
+    primary.model_mapping_require_match = true;
+    primary.model_mapping_rules = vec![model_rule("other-model", "other-target")];
+    let primary = postgres.create_external_pool(primary).await.unwrap();
+    let config = ExternalPoolsConfig {
+        external_pools_enabled: true,
+        external_pool_retry_max_attempts: 1,
+        external_pool_capacity_mode: ExternalPoolCapacityMode::Wait,
+        ..Default::default()
+    };
+    let mut miss = test_route(model);
+    miss.route_subtype = UsageRouteSubtype::ExternalFallbackPreflight;
+    miss.fallback_reason = Some("local_no_model_compatible".into());
+    assert!(
+        !manager
+            .has_eligible_pool_for_route_and_model(&config, &miss.endpoint, model, Some(model))
+            .await
+    );
+    assert!(
+        !manager
+            .has_immediately_available_pool_for_route_and_model(
+                &config,
+                &miss.endpoint,
+                model,
+                Some(model),
+                Duration::from_secs(2),
+            )
+            .await
+    );
+    let budget = miss.inference_attempt_budget.clone();
+    let response = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config.clone(), miss),
+    )
+    .await
+    .expect("no mapping must not queue");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[envelope::NO_RETRY_SCOPE_HEADER], "route");
+    assert!(
+        !response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+    assert_eq!(upstream.snapshot(), 0);
+    assert_eq!(budget.snapshot().consumed, 0);
+    let secondary = create_messages_pool(&postgres, "mapping-hit", 2, &upstream.base_url).await;
+    manager.invalidate_static_pool_snapshot();
+    let route = test_route(model);
+    let recorder = route.recorder.clone();
+    let request_id = route.request_id.clone();
+    let budget = route.inference_attempt_budget.clone();
+    let response = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover(config.clone(), route),
+    )
+    .await
+    .expect("the compatible pool must not wait for an incompatible one");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(budget.snapshot().consumed, 1);
+    let record = usage_record_for_request(&recorder, &request_id);
+    assert_eq!(record.external_attempts.len(), 1);
+    assert_eq!(record.external_attempts[0].pool_id, secondary.id);
+
+    let PoolAcquireResult::Acquired(held) = manager.acquire_pool(&primary, &config).await else {
+        panic!("occupy the mismatched pool");
+    };
+    let selection = manager
+        .select_pool_for_route(&HashSet::from([secondary.id]), &config, &test_route(model))
+        .await;
+    drop(held);
+    postgres.drop_test_schema().await.unwrap();
+    assert_eq!(selection.availability.eligible_pools, 0);
+    assert!(!selection.availability.has_temporary_unavailable_pool());
 }
 
 #[test]
@@ -20925,6 +22674,9 @@ fn count_successes(outcomes: &[ExternalPoolForwardOutcome]) -> usize {
         .iter()
         .filter(|outcome| match outcome {
             ExternalPoolForwardOutcome::Response(response) => response.status() == StatusCode::OK,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(_) => false,
         })
         .count()
@@ -21678,6 +23430,9 @@ async fn forward_early_commit(
     .expect("early-commit dispatch must return immediately")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("early-commit mode must always answer with a committed SSE stream: {error:?}")
         }
@@ -22068,6 +23823,9 @@ async fn external_stream_client_closing_after_message_stop_records_success() {
     .expect("stream response headers")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected error: {error:?}"),
     };
     assert_eq!(response.status(), StatusCode::OK);
@@ -22138,6 +23896,9 @@ async fn external_stream_empty_finish_reason_drop_mid_stream_records_client_drop
     .expect("stream response headers")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected error: {error:?}"),
     };
     assert_eq!(response.status(), StatusCode::OK);
@@ -22434,6 +24195,9 @@ async fn early_commit_is_not_used_when_the_top_priority_pools_are_mixed() {
     .expect("mixed dispatch must finish");
     // 普通语义：首个内容前全部失败时返回最终错误（502），而不是已提交的 200 流。
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "protocol_error");
         }
@@ -22937,6 +24701,9 @@ async fn external_non_stream_returns_client_model_instead_of_mapped_or_upstream_
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("account dispatch should succeed: {}", error.message)
         }
@@ -23574,7 +25341,8 @@ fn model_filter_denylist_authoritative_and_eligibility_agree_and_block_mapping()
         assert_eq!(
             external_pool_eligibility_matches_supported_models(
                 &external_pool_eligibility_from_pool(&pool),
-                Some(&candidates)
+                Some(&candidates),
+                Some(model)
             ),
             expected,
             "{model}"
@@ -23926,7 +25694,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         ExternalStreamFakeStep::chunk(external_sse_message_start("msg_fee_external", 111)),
         ExternalStreamFakeStep::chunk(external_sse_text_start()),
         ExternalStreamFakeStep::chunk(external_sse_text_delta("abcd")),
-        ExternalStreamFakeStep::chunk(external_sse_error("model_access_restricted")),
+        ExternalStreamFakeStep::chunk(external_sse_content_filtered_error()),
     ])
     .await;
     let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
@@ -23947,7 +25715,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
             output_tokens: 1234,
             ..Default::default()
         },
-        vec!["model_access_restricted".into()],
+        vec!["session_cannot_continue".into()],
     ));
     route.inference_attempt_budget.set_handling_fee(fee.clone());
     let pricing = route.pricing_catalog.clone();
@@ -23959,6 +25727,9 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     .expect("external fee fixture completes")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("partial output risk stays in the same response: {error:?}")
         }
@@ -23966,7 +25737,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     let response = crate::anthropic::handling_fee_delivery::deliver(
         response,
         fee.clone(),
-        pricing,
+        pricing.clone(),
         "claude-sonnet-4-6".into(),
         true,
     )
@@ -23979,7 +25750,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "previously delivered content remains: {body}"
     );
     assert!(
-        body.contains("model_access_restricted") && body.contains("refused"),
+        body.contains("session_cannot_continue") && body.contains("refused"),
         "actual risk survives generic masking: {body}"
     );
     assert!(!body.contains("event: error"));
@@ -23996,7 +25767,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         .unwrap();
     assert_eq!(
         output, 1235,
-        "abcd estimates one real output token plus one surcharge"
+        "one delivered token plus capped additive usage"
     );
     assert_eq!(failing.snapshot(), 1);
     assert_eq!(unused.snapshot(), 0);
@@ -24007,16 +25778,31 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "a consumed upstream risk is not a client disconnect"
     );
     assert_eq!(record.output_tokens, 1235);
-    let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-    assert_eq!(audit["rawOutputTokens"], 1);
-    assert_eq!(audit["addedOutputTokens"], 1234);
-    assert_eq!(audit["billableOutputTokens"], 1235);
+    assert_eq!(record.compat_input_tokens, 111);
+    let expected_cost = pricing.estimate(
+        "claude-sonnet-4-6",
+        crate::anthropic::cache::CacheUsage {
+            total_input_tokens: 111,
+            input_tokens: 111,
+            output_tokens: 1235,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
+        },
+    );
+    assert!(expected_cost.available);
+    assert!((record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12);
+    assert_eq!(
+        record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["billableOutputTokens"],
+        1235
+    );
     assert_eq!(fee.audit().unwrap()["billableOutputTokens"], 1235);
     let raw = record
         .raw_upstream_error
         .as_ref()
         .expect("raw upstream error survives terminal delivery and usage recording");
-    assert!(raw.body.contains("model_access_restricted"));
+    assert!(raw.body.contains("content_filtered"));
     assert_eq!(raw.source, "external_pool_stream");
     assert!(
         record
@@ -24025,6 +25811,586 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
             .is_some_and(|billing| billing.raw_usage.output_tokens < 1234),
         "raw upstream usage must not contain the additional tokens"
     );
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+// Regression for the real formal-image failure: the official usage says 900
+// output tokens while only "abcd" (one estimated token) has reached the client.
+// The outer fee adapter and the inner external recorder must finalize the same
+// current-attempt base even when a complete usage event arrives before an error.
+async fn run_external_authoritative_fee_raw_base_regression(
+    segmentation: &str,
+    fee_enabled: bool,
+    risk_error: bool,
+    raw_output: i32,
+) {
+    use crate::anthropic::cache::CacheUsage;
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::anthropic::usage::UsageRecorder;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use crate::storage::postgres::PostgresUsageStore;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let reported = |output| {
+        json!({
+            "input_tokens":1000,"output_tokens":output,
+            "cache_read_input_tokens":250,"cache_creation_input_tokens":500,
+            "cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":100}
+        })
+    };
+    let mut start: serde_json::Value = serde_json::from_str(
+        external_sse_message_start("msg_fee_raw_base", 1000)
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    start["message"]["usage"] = reported(0);
+    let prefix = format!(
+        "{}{}{}",
+        external_sse_event("message_start", start),
+        external_sse_text_start(),
+        external_sse_text_delta("abcd")
+    );
+    let usage_event = external_sse_event(
+        "message_delta",
+        json!({"type":"message_delta","delta":{"stop_reason":null},"usage":reported(raw_output)}),
+    );
+    let error = if risk_error {
+        external_sse_content_filtered_error()
+    } else {
+        external_sse_error("ordinary fixture transport error")
+    };
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let steps = match segmentation {
+        "same_chunk" => vec![ExternalStreamFakeStep::chunk(format!(
+            "{prefix}{usage_event}{error}"
+        ))],
+        "split" => vec![
+            ExternalStreamFakeStep::chunk(prefix),
+            ExternalStreamFakeStep::chunk(usage_event),
+            ExternalStreamFakeStep::chunk(error),
+        ],
+        "late_usage" => vec![
+            ExternalStreamFakeStep::chunk(prefix),
+            ExternalStreamFakeStep::Wait(gate.clone()),
+            ExternalStreamFakeStep::chunk(usage_event),
+            ExternalStreamFakeStep::chunk(error),
+        ],
+        _ => panic!("unknown regression segmentation"),
+    };
+    let upstream = ExternalStreamFakeServer::start(steps).await;
+    create_messages_pool(&postgres, "fee-raw-base", 1, &upstream.base_url).await;
+    let request_id = format!("req_fee_raw_base_{}", uuid::Uuid::new_v4());
+    let (mut route, _) = external_stream_route(&request_id, "err_fee_raw_base");
+    let recorder = Arc::new(UsageRecorder::with_postgres(
+        16,
+        Arc::new(PostgresUsageStore::new(postgres.clone())),
+    ));
+    route.recorder = recorder.clone();
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: fee_enabled,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["session_cannot_continue".into()],
+    ));
+    route.inference_attempt_budget.set_handling_fee(fee.clone());
+    let pricing = route.pricing_catalog.clone();
+    let response = match timeout(
+        Duration::from_secs(5),
+        manager.forward_with_failover_result(external_stream_config_for_test(), route),
+    )
+    .await
+    .expect("real external route must commit the text prefix")
+    {
+        ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected risk control: {control:?}")
+        }
+        ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected failover: {error:?}"),
+    };
+    let response = crate::anthropic::handling_fee_delivery::deliver(
+        response,
+        fee.clone(),
+        pricing.clone(),
+        "claude-sonnet-4-6".into(),
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut chunks = response.into_body().into_data_stream();
+    let mut bytes = Vec::new();
+    if segmentation == "late_usage" {
+        timeout(Duration::from_secs(3), async {
+            while !String::from_utf8_lossy(&bytes).contains("abcd") {
+                bytes.extend_from_slice(&chunks.next().await.unwrap().unwrap());
+            }
+        })
+        .await
+        .expect("the client consumes output before releasing final usage");
+        let prefix = String::from_utf8_lossy(&bytes);
+        assert!(!prefix.contains("message_delta") && !prefix.contains("refused"));
+        gate.add_permits(1);
+    }
+    timeout(Duration::from_secs(5), async {
+        while let Some(chunk) = chunks.next().await {
+            bytes.extend_from_slice(&chunk.unwrap());
+        }
+    })
+    .await
+    .expect("terminal error completes the same response");
+    let body = String::from_utf8(bytes).unwrap();
+    assert!(body.contains("abcd"));
+    let record = wait_for_usage_record(&recorder, &request_id).await;
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(record.status, UsageRecordStatus::StreamError);
+    let raw = record.raw_usage.expect("actual raw snapshot is retained");
+    assert_eq!((raw.input_tokens, raw.output_tokens), (1000, raw_output));
+    assert_eq!(raw.cache_read_input_tokens, 250);
+    assert_eq!(raw.cache_creation_input_tokens, 500);
+    assert_eq!(raw.cache_creation_5m_input_tokens, 400);
+    assert_eq!(raw.cache_creation_1h_input_tokens, 100);
+    // This fixture is an explicit content-filter refusal; it is eligible only
+    // when this request's fee switch is enabled.
+    let charged_risk = fee_enabled && risk_error;
+    let base_output = raw_output.max(1);
+    let expected = if charged_risk {
+        CacheUsage {
+            total_input_tokens: 1750,
+            input_tokens: 1000,
+            output_tokens: base_output + 1234,
+            cache_read_input_tokens: 250,
+            cache_creation_input_tokens: 500,
+            cache_creation_5m_input_tokens: 400,
+            cache_creation_1h_input_tokens: 100,
+        }
+    } else {
+        // Ordinary abnormal delivery remains billed from what was delivered.
+        let mut partial = crate::anthropic::response_delivery::zero_usage();
+        partial.output_tokens = 1;
+        partial
+    };
+    assert_eq!(record.compat_input_tokens, expected.input_tokens);
+    assert_eq!(
+        record.cache_read_input_tokens,
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_input_tokens,
+        expected.cache_creation_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_5m_input_tokens,
+        expected.cache_creation_5m_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_1h_input_tokens,
+        expected.cache_creation_1h_input_tokens
+    );
+    assert_eq!(
+        record.output_tokens, expected.output_tokens,
+        "raw metadata and delivered estimate differ: {segmentation}, fee={fee_enabled}, risk={risk_error}"
+    );
+    let expected_cost = pricing.estimate("claude-sonnet-4-6", expected);
+    assert!(expected_cost.available);
+    assert!(
+        (record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12,
+        "final cost must price the exact final usage: {record:?}"
+    );
+    let expected_original =
+        pricing.estimate("claude-sonnet-4-6", external_usage_cache_snapshot(raw));
+    assert!((record.original_cost_usd - expected_original.cost_usd).abs() < 1e-12);
+    let events = parse_downstream_sse(&body);
+    let final_usage = events
+        .iter()
+        .rev()
+        .find_map(|(_, value)| (value["type"] == "message_delta").then(|| value["usage"].clone()))
+        .expect("final public settlement usage");
+    assert_eq!(final_usage["output_tokens"], expected.output_tokens);
+    assert_eq!(final_usage["input_tokens"], expected.input_tokens);
+    assert_eq!(
+        final_usage["cache_read_input_tokens"],
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        final_usage["cache_creation_input_tokens"],
+        expected.cache_creation_input_tokens
+    );
+    if charged_risk {
+        assert!(!body.contains("event: error"));
+        assert_eq!(body.matches("event: message_stop").count(), 1);
+        let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+        assert_eq!(audit["rawOutputTokens"], base_output);
+        assert_eq!(audit["addedOutputTokens"], 1234);
+        assert_eq!(audit["billableOutputTokens"], expected.output_tokens);
+        assert_eq!(audit["oncePerRequest"], true);
+        assert_eq!(
+            fee.audit().unwrap()["billableOutputTokens"],
+            expected.output_tokens
+        );
+        assert_eq!(
+            final_usage["cache_creation"]["ephemeral_5m_input_tokens"],
+            400
+        );
+        assert_eq!(
+            final_usage["cache_creation"]["ephemeral_1h_input_tokens"],
+            100
+        );
+    } else {
+        assert!(body.contains("event: error"));
+        if fee_enabled {
+            let audit = fee
+                .audit()
+                .expect("final technical outcome is sealed NoCharge");
+            assert_eq!(audit["finalDecision"], "no_charge");
+            assert_eq!(
+                audit["noChargeReason"],
+                "technical_or_non_billable_terminal"
+            );
+            assert_eq!(audit["applied"], false);
+            assert_eq!(audit["chargeEligible"], false);
+        } else {
+            assert!(fee.audit().is_none());
+        }
+        assert!(
+            record
+                .error_metadata
+                .as_ref()
+                .and_then(|v| v.get("upstreamTokenSurcharge"))
+                .is_none()
+        );
+    }
+    let persisted = timeout(Duration::from_secs(5), async {
+        loop {
+            let value: Option<serde_json::Value> = sqlx::query_scalar(
+                "SELECT data FROM usage_records WHERE id=$1 AND deleted_at IS NULL",
+            )
+            .bind(&request_id)
+            .fetch_optional(postgres.pool())
+            .await
+            .unwrap();
+            if let Some(value) = value {
+                break value;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("real PostgreSQL terminal usage is persisted");
+    assert_eq!(persisted["outputTokens"], expected.output_tokens);
+    assert_eq!(persisted["compatInputTokens"], expected.input_tokens);
+    assert_eq!(
+        persisted["cacheReadInputTokens"],
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        persisted["cacheCreationInputTokens"],
+        expected.cache_creation_input_tokens
+    );
+    assert!(
+        (persisted["estimatedCostUsd"].as_f64().unwrap() - expected_cost.cost_usd).abs() < 1e-12
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_records WHERE id=$1")
+        .bind(&request_id)
+        .fetch_one(postgres.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "one physical request has one final PG row");
+    drop(recorder);
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_same_chunk() {
+    run_external_authoritative_fee_raw_base_regression("same_chunk", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_split_events() {
+    run_external_authoritative_fee_raw_base_regression("split", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_late_usage_after_consumed_prefix() {
+    run_external_authoritative_fee_raw_base_regression("late_usage", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_zero_output_falls_back_to_delivered() {
+    run_external_authoritative_fee_raw_base_regression("split", true, true, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_fee_off_keeps_partial_contract() {
+    run_external_authoritative_fee_raw_base_regression("split", false, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_technical_error_keeps_partial_contract() {
+    run_external_authoritative_fee_raw_base_regression("split", true, false, 900).await;
+}
+
+fn external_fee_publication_guard_for_test(
+    manager: ExternalPoolManager,
+    source: RawUsageSource,
+    mut capture: ExternalUsageCapture,
+) -> (
+    ExternalStreamUsageGuard,
+    Arc<crate::anthropic::handling_fee::HandlingFeeState>,
+) {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    let (route, _) = external_stream_route(
+        format!("req_fee_publish_{}", uuid::Uuid::new_v4()),
+        "err_fee_publish",
+    );
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    ));
+    route.inference_attempt_budget.set_handling_fee(fee.clone());
+    let mut pool = test_pool("https://example.test", true);
+    pool.raw_usage_source = source;
+    capture.delivery_tracked = true;
+    capture.delivery.observe_value(&json!({
+        "type":"content_block_delta","index":0,
+        "delta":{"type":"text_delta","text":"abcd"}
+    }));
+    capture.stream_error_message = Some("model_access_restricted".into());
+    (
+        ExternalStreamUsageGuard {
+            manager,
+            config: external_stream_config_for_test(),
+            route,
+            pool,
+            attempts: Vec::new(),
+            outbound_model: None,
+            outbound_body: Bytes::new(),
+            usage_capture: Some(Arc::new(SyncMutex::new(capture))),
+            usage_projection: None,
+            response_status: StatusCode::OK,
+            response_content_type: Some("text/event-stream".into()),
+            chunks_before_first_output: 0,
+            events_before_first_output: 0,
+            downstream_chunks_forwarded: 1,
+            downstream_bytes_forwarded: 4,
+            estimated_output_tokens: 1,
+            terminal_event_forwarded: false,
+            // These tests invoke the snapshot publisher directly and must not
+            // create a usage record when the synthetic guard is dropped.
+            completed: true,
+        },
+        fee,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_selector_explicit_zero_ttl() {
+    use crate::anthropic::cache::CacheUsage;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let legacy = CacheUsage {
+        total_input_tokens: 1750,
+        input_tokens: 1000,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let mut upstream = UpstreamUsage::default();
+    upstream.observe(&json!({
+        "input_tokens":1000,"output_tokens":900,"cache_read_input_tokens":250,
+        "cache_creation_input_tokens":500,
+        "cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":100}
+    }));
+    // A revised total invalidates the old 5m/1h split. Explicit zero values
+    // replace positive historical input/read/output, rather than meaning absent.
+    upstream.observe(&json!({
+        "input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,
+        "cache_creation_input_tokens":180,
+        "cache_creation":{"ephemeral_1h_input_tokens":180}
+    }));
+    let latest = CacheUsage {
+        total_input_tokens: 180,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 180,
+        cache_creation_5m_input_tokens: 0,
+        cache_creation_1h_input_tokens: 180,
+    };
+    assert_eq!(upstream.snapshot(), Some(latest));
+    let metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}
+    }))
+    .unwrap();
+    for source in [
+        RawUsageSource::LegacyMax,
+        RawUsageSource::UpstreamLast,
+        RawUsageSource::UpstreamLastMaxCost,
+    ] {
+        let (guard, fee) = external_fee_publication_guard_for_test(
+            manager.clone(),
+            source,
+            ExternalUsageCapture {
+                raw: Some(legacy),
+                upstream_usage: upstream.clone(),
+                ..Default::default()
+            },
+        );
+        assert!(fee.observe_trusted(&metadata));
+        assert!(fee.observed_upstream_usage().is_none());
+        let expected_raw = if source == RawUsageSource::LegacyMax {
+            legacy
+        } else {
+            latest
+        };
+        let expected_cost_raw = if source == RawUsageSource::UpstreamLast {
+            latest
+        } else {
+            legacy
+        };
+        let billing = guard.partial_billing().unwrap();
+        assert_eq!(
+            external_usage_cache_snapshot(billing.raw_usage),
+            expected_raw
+        );
+        assert_eq!(
+            external_usage_cache_snapshot(billing.raw_cost_usage),
+            expected_cost_raw
+        );
+        assert_eq!(billing.reported_usage.output_tokens, 1);
+        let mut expected_published = expected_raw;
+        expected_published.output_tokens = expected_raw.output_tokens.max(1);
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(expected_published));
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(
+            fee.observed_upstream_usage(),
+            Some(expected_published),
+            "publishing again must not accumulate output or revert TTLs: {source:?}"
+        );
+        assert!(
+            fee.charge(
+                &guard.route.pricing_catalog,
+                "claude-sonnet-4-6",
+                expected_published.output_tokens,
+            )
+            .unwrap()
+            .is_none(),
+            "model_access_restricted is never a billable reason"
+        );
+    }
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_attempt_cleanup() {
+    use crate::anthropic::cache::CacheUsage;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let original = CacheUsage {
+        total_input_tokens: 1750,
+        input_tokens: 1000,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let risk_metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}
+    }))
+    .unwrap();
+    let technical_metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"fixture_transport_failure","message":"transport failed"}
+    }))
+    .unwrap();
+    for risk_handoff in [false, true] {
+        let (guard, fee) = external_fee_publication_guard_for_test(
+            manager.clone(),
+            RawUsageSource::UpstreamLastMaxCost,
+            ExternalUsageCapture {
+                raw: Some(original),
+                ..Default::default()
+            },
+        );
+        assert!(fee.observe_trusted(&risk_metadata));
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(original));
+        if risk_handoff {
+            fee.begin_risk_handoff();
+        } else {
+            fee.begin_new_attempt();
+        }
+        assert!(
+            !fee.matched(),
+            "a replacement attempt starts without fee eligibility"
+        );
+        assert!(fee.terminal_public_refusal().is_none());
+        assert!(fee.observed_upstream_usage().is_none());
+
+        let target = CacheUsage {
+            total_input_tokens: 19,
+            input_tokens: 11,
+            output_tokens: 7,
+            cache_read_input_tokens: 3,
+            cache_creation_input_tokens: 5,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 5,
+        };
+        {
+            let mut capture = guard.usage_capture.as_ref().unwrap().lock();
+            // The target's legacy cost snapshot is deliberately different from
+            // its final usage, and both differ from the source attempt.
+            let mut target_cost = original;
+            target_cost.output_tokens = 700;
+            capture.raw = Some(target_cost);
+            capture.upstream_usage.observe(&json!({
+                "input_tokens":11,"output_tokens":7,"cache_read_input_tokens":3,
+                "cache_creation_input_tokens":5,
+                "cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":5}
+            }));
+            capture.stream_error_message = Some("fixture_transport_failure".into());
+        }
+        assert!(!fee.observe_trusted(&technical_metadata));
+        guard.publish_terminal_refusal_usage();
+        assert!(
+            fee.observed_upstream_usage().is_none(),
+            "historical matched markers cannot turn a target technical error into a risk terminal"
+        );
+        assert!(fee.terminal_public_refusal().is_none());
+
+        assert!(fee.observe_trusted(&risk_metadata));
+        assert!(fee.observed_upstream_usage().is_none());
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(
+            fee.observed_upstream_usage(),
+            Some(target),
+            "a new target risk must publish only target final usage; handoff={risk_handoff}"
+        );
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(target));
+    }
     drop(manager);
     postgres.drop_test_schema().await.unwrap();
 }
@@ -24176,6 +26542,9 @@ async fn check_external_stream_read_error_ends_with_sse_503(with_partial: bool) 
         .expect("localhost transport error returns a response")
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("a committed stream must retain its response: {error:?}")
             }
@@ -24220,7 +26589,12 @@ async fn check_external_stream_read_error_ends_with_sse_503(with_partial: bool) 
         assert_eq!(hits.load(Ordering::Acquire), 1);
         assert_eq!(unused.snapshot(), 0);
         assert_eq!(budget.snapshot().external_attempts, 1);
-        assert!(fee.audit().is_none());
+        assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+        assert_eq!(
+            fee.audit().unwrap()["noChargeReason"],
+            "technical_or_non_billable_terminal"
+        );
+        assert_eq!(fee.audit().unwrap()["applied"], false);
         assert!(fee.public_refusal().is_none());
 
         let record = wait_for_usage_record(&recorder, request_id).await;
@@ -24338,6 +26712,9 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
         .unwrap()
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => panic!("retained stream: {error:?}"),
         };
         // Consume through EOF to exercise a body failure after the original
@@ -24394,20 +26771,9 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
             assert_eq!(raw.source, "external_pool_stream");
         }
         if prior_error && fee_enabled {
-            assert_eq!(
-                metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
-                1234
-            );
-            assert_eq!(fee.audit().unwrap()["addedOutputTokens"], 1234);
-            assert_eq!(
-                fee.audit().unwrap()["reasonCode"],
-                "model_access_restricted"
-            );
-            assert_eq!(budget.risk_error().unwrap().code, "model_access_restricted");
-            assert_eq!(
-                fee.public_refusal().unwrap().code,
-                "model_access_restricted"
-            );
+            assert!(metadata.get("upstreamTokenSurcharge").is_none());
+            assert!(fee.finalized_charge().is_none());
+            assert!(fee.audit().is_none_or(|audit| audit["applied"] != true));
             assert_eq!(
                 *downstream_events_named(&events, "error")[0],
                 json!({
@@ -24425,7 +26791,16 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
             );
         } else {
             assert!(metadata.get("upstreamTokenSurcharge").is_none());
-            assert!(fee.audit().is_none());
+            if fee_enabled {
+                assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+                assert_eq!(
+                    fee.audit().unwrap()["noChargeReason"],
+                    "technical_or_non_billable_terminal"
+                );
+                assert_eq!(fee.audit().unwrap()["applied"], false);
+            } else {
+                assert!(fee.audit().is_none());
+            }
         }
         server.await.unwrap();
         drop(manager);
@@ -24487,6 +26862,9 @@ async fn external_pool_transport_read_error_message_start_only_exhausts_original
                 assert_eq!(mode, ExternalPoolStreamRetryMode::EarlyCommit);
                 response
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 assert_eq!(mode, ExternalPoolStreamRetryMode::Enabled);
                 assert_eq!(error.route_error_type, "upstream_stream_read_error");
@@ -24535,7 +26913,12 @@ async fn external_pool_transport_read_error_message_start_only_exhausts_original
         assert_eq!(record.external_attempts.len(), 2);
         assert_eq!(budget.snapshot().external_attempts, 2);
         assert_eq!(record.output_tokens, 0);
-        assert!(fee.audit().is_none());
+        assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+        assert_eq!(
+            fee.audit().unwrap()["noChargeReason"],
+            "technical_or_non_billable_terminal"
+        );
+        assert_eq!(fee.audit().unwrap()["applied"], false);
         assert!(fee.public_refusal().is_none());
         for attempt in &record.external_attempts {
             assert_eq!(
@@ -24607,6 +26990,115 @@ async fn external_pool_typed_pre_output_read_error_keeps_other_error_contracts()
         Bytes::from_static(br#"{"type":"error","error":{"type":"api_error","message":"ordinary upstream unavailable"}}"#),
         HeaderMap::new(),
         &config,
+    );
+    assert!(
+        http_error.retryable,
+        "missing veto preserves normal 503 retry"
+    );
+    let mut retry_veto_headers = HeaderMap::new();
+    retry_veto_headers.insert(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static(" false "),
+    );
+    let retry_veto = classify_external_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        Bytes::from_static(
+            br#"{"type":"error","error":{"type":"api_error","message":"no accounts available, rate limit exceeded"}}"#,
+        ),
+        retry_veto_headers,
+        &config,
+    );
+    assert!(!retry_veto.retryable);
+    assert_eq!(
+        retry_veto.protocol_error,
+        Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON)
+    );
+    assert!(!retry_pipeline::should_retry_same_pool(
+        &config,
+        &retry_veto
+    ));
+    assert!(retry_pipeline::should_retry_cross_pool(
+        &config,
+        &retry_veto
+    ));
+    let retry_veto_response =
+        external_final_error_from_error(None, Vec::new(), &retry_veto, "err_retry_veto")
+            .into_response("req_retry_veto");
+    assert_eq!(
+        retry_veto_response.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        retry_veto_response.headers()[envelope::NO_RETRY_SCOPE_HEADER],
+        "route"
+    );
+    assert!(
+        !retry_veto_response
+            .headers()
+            .contains_key(envelope::SHOULD_RETRY_HEADER)
+    );
+    let mut restricted = config.clone();
+    restricted.external_pool_retry_status_codes = vec![502];
+    assert!(!retry_pipeline::should_retry_cross_pool(
+        &restricted,
+        &retry_veto
+    ));
+
+    let mut duplicate_retry_headers = HeaderMap::new();
+    duplicate_retry_headers.append(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static("false"),
+    );
+    duplicate_retry_headers.append(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static("true"),
+    );
+    let duplicate_retry_signal = classify_external_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        Bytes::from_static(
+            br#"{"type":"error","error":{"type":"api_error","message":"ambiguous retry signal"}}"#,
+        ),
+        duplicate_retry_headers,
+        &config,
+    );
+    assert!(duplicate_retry_signal.retryable);
+    assert_ne!(
+        duplicate_retry_signal.protocol_error,
+        Some(EXTERNAL_UPSTREAM_RETRY_VETO_REASON)
+    );
+
+    let mut auth_retry_headers = HeaderMap::new();
+    auth_retry_headers.insert(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static("false"),
+    );
+    let auth_retry_signal = classify_external_error(
+        StatusCode::UNAUTHORIZED,
+        Bytes::from_static(
+            br#"{"type":"error","error":{"type":"authentication_error","message":"invalid token"}}"#,
+        ),
+        auth_retry_headers,
+        &config,
+    );
+    assert!(auth_retry_signal.retryable);
+    assert_eq!(
+        auth_retry_signal.auto_disable_reason.as_deref(),
+        Some("auth_error")
+    );
+    let mut retry_allowed_headers = HeaderMap::new();
+    retry_allowed_headers.insert(
+        HeaderName::from_static("x-should-retry"),
+        HeaderValue::from_static("true"),
+    );
+    let retry_allowed = classify_external_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        Bytes::from_static(br#"{"type":"error","error":{"type":"api_error","message":"ordinary upstream unavailable"}}"#),
+        retry_allowed_headers,
+        &config,
+    );
+    assert!(
+        retry_allowed.retryable,
+        "explicit true preserves normal retry"
     );
     let response =
         external_final_error_from_error(None, vec![], &http_error, "err_original_http503")
@@ -24845,6 +27337,9 @@ async fn authoritative_session_refusal_all_off_stream_modes_preserve_reason_and_
                     assert_eq!(response.status(), StatusCode::OK);
                     response
                 }
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => {
                     assert!(!error.retryable);
                     assert_eq!(
@@ -24929,6 +27424,9 @@ async fn authoritative_session_refusal_http_error_and_success_json_keep_original
             .await
             .unwrap()
             {
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => error,
                 ExternalPoolForwardOutcome::Response(_) => {
                     panic!("authoritative JSON refusal must be an uncommitted request error")
@@ -24968,6 +27466,239 @@ async fn authoritative_session_refusal_http_error_and_success_json_keep_original
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_json400_projects_the_same_final_fee_for_json_and_sse() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::anthropic::usage::UsageRecorder;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use crate::storage::postgres::PostgresUsageStore;
+    for upstream_status in [StatusCode::BAD_REQUEST, StatusCode::OK] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let upstream = ExternalMessagesFakeServer::start(
+                upstream_status,
+                authoritative_session_refusal_fixture(),
+            )
+            .await;
+            create_messages_pool(&postgres, "fee-precommit-json400", 1, &upstream.base_url).await;
+            let request_id = format!(
+                "req_fee_precommit_json400_{}_{}",
+                upstream_status.as_u16(),
+                requested_stream
+            );
+            let (mut route, _) = external_stream_route(&request_id, "err_fee_precommit_json400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let recorder = Arc::new(UsageRecorder::with_postgres(
+                16,
+                Arc::new(PostgresUsageStore::new(postgres.clone())),
+            ));
+            route.recorder = recorder.clone();
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["session_cannot_continue".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let error = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected screening control: {control:?}")
+                }
+                ExternalPoolForwardOutcome::Response(_) => {
+                    panic!("actual authoritative precommit JSON must be a final error")
+                }
+            };
+            assert!(error.is_authoritative_request_refusal());
+            let before = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(
+                before.output_tokens, 1234,
+                "the internal terminal already selected the content refusal fee"
+            );
+            let response = error.into_response(&request_id);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing.clone(),
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "the same verified final decision must be exposed as a billable refusal"
+            );
+            let (body, read_error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(read_error, None);
+            assert!(
+                body.contains("session_cannot_continue") && body.contains("refused"),
+                "{body}"
+            );
+            assert!(
+                !body.contains("PRIVATE_ACCOUNT_291") && !body.contains("/private/upstream/path"),
+                "{body}"
+            );
+            let public = if requested_stream {
+                let events = parse_downstream_sse(&body);
+                assert_eq!(downstream_events_named(&events, "message_stop").len(), 1);
+                assert!(downstream_events_named(&events, "error").is_empty());
+                downstream_events_named(&events, "message_delta")
+                    .last()
+                    .unwrap()["usage"]
+                    .clone()
+            } else {
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()["usage"].clone()
+            };
+            assert_eq!(public["output_tokens"], 1234);
+            assert_eq!(public["input_tokens"], 0);
+            assert_eq!(public["cache_read_input_tokens"], 0);
+            assert_eq!(public["cache_creation_input_tokens"], 0);
+            let after = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(after.output_tokens, before.output_tokens);
+            assert_eq!(after.estimated_cost_usd, before.estimated_cost_usd);
+            let expected = pricing.estimate(
+                "claude-sonnet-4-6",
+                crate::anthropic::cache::CacheUsage {
+                    output_tokens: 1234,
+                    ..crate::anthropic::response_delivery::zero_usage()
+                },
+            );
+            assert!((after.estimated_cost_usd - expected.cost_usd).abs() < 1e-12);
+            assert_eq!(fee.finalized_charge().unwrap().billable_output_tokens, 1234);
+            let persisted = timeout(Duration::from_secs(5), async {
+                loop {
+                    let row: Option<serde_json::Value> = sqlx::query_scalar(
+                        "SELECT data FROM usage_records WHERE id=$1 AND deleted_at IS NULL",
+                    )
+                    .bind(&request_id)
+                    .fetch_optional(postgres.pool())
+                    .await
+                    .unwrap();
+                    if let Some(row) = row {
+                        break row;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(persisted["outputTokens"], public["output_tokens"]);
+            assert_eq!(
+                persisted["errorMetadata"]["upstreamTokenSurcharge"]["billableOutputTokens"],
+                1234
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(recorder);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_technical400_and_permission_errors_stay_unbilled() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    for (upstream_status, technical) in [
+        (StatusCode::BAD_REQUEST, "invalid_request_error"),
+        (StatusCode::BAD_REQUEST, "permission_error"),
+        (StatusCode::BAD_REQUEST, "unknown_error"),
+        (StatusCode::UNAUTHORIZED, "content_filtered"),
+        (StatusCode::TOO_MANY_REQUESTS, "content_filtered"),
+        (StatusCode::INTERNAL_SERVER_ERROR, "content_filtered"),
+    ] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let code = if technical == "permission_error" {
+                "model_access_restricted"
+            } else if technical == "content_filtered" {
+                "session_cannot_continue"
+            } else {
+                technical
+            };
+            let upstream=ExternalMessagesFakeServer::start(upstream_status,json!({"type":"error","error":{"type":technical,"code":code,"message":"ordinary request failure"}})).await;
+            create_messages_pool(
+                &postgres,
+                "fee-precommit-technical400",
+                1,
+                &upstream.base_url,
+            )
+            .await;
+            let request_id = format!(
+                "req_fee_precommit_technical400_{}_{technical}_{requested_stream}",
+                upstream_status.as_u16()
+            );
+            let (mut route, recorder) =
+                external_stream_route(&request_id, "err_fee_precommit_technical400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["ordinary".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let response = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error.into_response(&request_id),
+                ExternalPoolForwardOutcome::Response(response) => response,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected content action: {control:?}")
+                }
+            };
+            let status = response.status();
+            assert!(!status.is_success());
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing,
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(response.status(), status);
+            let (body, error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(error, None);
+            assert!(!body.contains("Request refused by the upstream"), "{body}");
+            assert!(fee.finalized_charge().is_none());
+            let record = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(record.output_tokens, 0);
+            assert_eq!(record.estimated_cost_usd, 0.0);
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                    .is_none()
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authoritative_session_refusal_survives_late_transport_failure_or_client_terminal_drop() {
     for drop_at_terminal in [false, true] {
         let Some((manager, postgres)) = test_external_pool_manager().await else {
@@ -24994,6 +27725,9 @@ async fn authoritative_session_refusal_survives_late_transport_failure_or_client
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("partial stream must remain committed: {error:?}")
             }
@@ -25087,6 +27821,9 @@ async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_m
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => panic!("committed fixture: {error:?}"),
         };
         let response = crate::anthropic::handling_fee_delivery::deliver(
@@ -25099,10 +27836,13 @@ async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_m
         .await;
         let (body, raw_error) = read_response_body_text_allow_error(response).await;
         assert_eq!(raw_error, None);
-        let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+        let matched = enabled && tokens > 0;
         let record = wait_for_usage_record(&recorder, "req_authoritative_fee").await;
         assert_eq!(upstream.snapshot(), 1);
-        assert_eq!(budget.policy_stopped(), matched);
+        assert!(
+            !budget.policy_stopped(),
+            "fee configuration cannot stop routing"
+        );
         assert_eq!(fee.matched(), matched);
         if matched {
             assert!(!body.contains("event: error"));
@@ -25181,6 +27921,9 @@ async fn authoritative_session_refusal_quoted_assistant_output_stays_normal_and_
         .await
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("ordinary quoted output: {error:?}")
         }
@@ -25198,8 +27941,13 @@ async fn authoritative_session_refusal_quoted_assistant_output_stays_normal_and_
     assert_eq!(texts, quoted);
     assert!(!budget.policy_stopped());
     assert!(budget.risk_error().is_none());
-    assert!(fee.audit().is_none());
     let record = wait_for_usage_record(&recorder, "req_quoted_refusal").await;
+    assert_eq!(fee.audit().unwrap()["finalDecision"], "no_charge");
+    assert_eq!(
+        fee.audit().unwrap()["noChargeReason"],
+        "success_without_billable_refusal"
+    );
+    assert_eq!(fee.audit().unwrap()["applied"], false);
     assert_eq!(record.status, UsageRecordStatus::Success);
     assert!(record.public_error_status_code.is_none());
     assert!(record.raw_upstream_error.is_none());
@@ -25264,6 +28012,9 @@ async fn authoritative_session_refusal_json_probe_replays_unknown_chunks_headers
         .unwrap()
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("unknown JSON preserves original streaming path: {error:?}")
             }
@@ -25300,5 +28051,213 @@ async fn authoritative_session_refusal_json_probe_replays_unknown_chunks_headers
         server.await.unwrap();
         drop(manager);
         postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[test]
+fn integer_output_constraint_external_body_matrix_preserves_default_and_raw_modes() {
+    for stream in [false, true] {
+        for enabled in [false, true] {
+            for body_mode in [
+                ExternalPoolRequestBodyMode::RawPassthrough,
+                ExternalPoolRequestBodyMode::Normalized,
+            ] {
+                for model_mode in [
+                    ExternalPoolRawModelMode::None,
+                    ExternalPoolRawModelMode::ProbeOnly,
+                    ExternalPoolRawModelMode::RewriteTopLevel,
+                ] {
+                    let input = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Client instructions.","messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}],"thinking":{"type":"adaptive"},"output_config":{"effort":"low"},"temperature":0.37,"future_top":{"keep":true}});
+                    let raw =
+                        Bytes::from(format!("  {}\n", serde_json::to_string(&input).unwrap()));
+                    let mut route = raw_test_route(&raw);
+                    route.integer_output_constraint_enabled = enabled;
+                    if body_mode == ExternalPoolRequestBodyMode::Normalized {
+                        route.payload = Some(serde_json::from_slice(&raw).unwrap());
+                        route.body_mode_filter = Some(body_mode);
+                        route.payload_guard_external_enabled = false;
+                    }
+                    let mut pool = test_pool("https://example.com/v1", true);
+                    pool.request_body_mode = body_mode;
+                    pool.raw_model_mode = model_mode;
+                    pool.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+                    for _ in 0..3 {
+                        let prepared = external_pool_prepare_request(&route, &pool).unwrap();
+                        if body_mode == ExternalPoolRequestBodyMode::RawPassthrough && !enabled {
+                            assert_eq!(prepared.body, raw, "raw bytes changed {model_mode:?}");
+                        }
+                        let value: serde_json::Value =
+                            serde_json::from_slice(&prepared.body).unwrap();
+                        for field in [
+                            "model",
+                            "messages",
+                            "stream",
+                            "max_tokens",
+                            "thinking",
+                            "output_config",
+                            "temperature",
+                            "future_top",
+                        ] {
+                            assert_eq!(
+                                value[field], input[field],
+                                "{field}/{body_mode:?}/{model_mode:?}/{enabled}"
+                            );
+                        }
+                        let serialized = serde_json::to_string(&value).unwrap();
+                        assert_eq!(
+                            serialized.matches("<integer_output_constraint").count(),
+                            usize::from(enabled)
+                        );
+                        if enabled {
+                            assert_eq!(value["system"][0]["text"], input["system"]);
+                        } else if body_mode == ExternalPoolRequestBodyMode::RawPassthrough {
+                            assert_eq!(value["system"], input["system"]);
+                        }
+                        assert_eq!(route.effective_raw_body, raw, "snapshot changed");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn integer_output_constraint_http_failover_preserves_opt_in_and_does_not_change_answers() {
+    const ANSWER: &str = "271, 13, 352, 8, 129, 41";
+    async fn success(
+        axum::extract::State(received): axum::extract::State<Arc<SyncMutex<Vec<Bytes>>>>,
+        body: Bytes,
+    ) -> Response {
+        use axum::response::IntoResponse;
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        received.lock().push(body);
+        if value["stream"] == true {
+            let sse = [
+                external_sse_message_start("msg_integer_http", 7),
+                external_sse_text_start(),
+                external_sse_text_delta(ANSWER),
+                external_sse_text_stop(),
+                external_sse_message_delta(7, 12),
+                external_sse_message_stop(),
+            ]
+            .concat();
+            ([("content-type", "text/event-stream")], sse).into_response()
+        } else {
+            axum::Json(fake_external_success_body(ANSWER)).into_response()
+        }
+    }
+    for stream in [false, true] {
+        for enabled in [false, true] {
+            for body_mode in [
+                ExternalPoolRequestBodyMode::RawPassthrough,
+                ExternalPoolRequestBodyMode::Normalized,
+            ] {
+                let Some((manager, postgres)) = test_external_pool_manager().await else {
+                    return;
+                };
+                let primary = ExternalMessagesFakeServer::start(
+                    StatusCode::BAD_GATEWAY,
+                    fake_external_error_body("synthetic retry"),
+                )
+                .await;
+                let received = Arc::new(SyncMutex::new(Vec::new()));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let app = axum::Router::new()
+                    .route("/v1/messages", axum::routing::post(success))
+                    .route("/cc/v1/messages", axum::routing::post(success))
+                    .with_state(received.clone());
+                let server = tokio::spawn(async move {
+                    axum::serve(listener, app).await.unwrap();
+                });
+                for (name, priority, base) in [
+                    ("integer-primary", 1, primary.base_url.clone()),
+                    ("integer-secondary", 2, format!("http://{address}")),
+                ] {
+                    let mut request = create_pool_request(name, priority, true);
+                    request.base_url = base;
+                    request.request_body_mode = body_mode;
+                    request.raw_model_mode = ExternalPoolRawModelMode::None;
+                    request.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+                    postgres.create_external_pool(request).await.unwrap();
+                }
+                let value = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Keep client system.","messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}],"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}});
+                let raw = Bytes::from(serde_json::to_vec(&value).unwrap());
+                let mut route = raw_test_route(&raw);
+                route.integer_output_constraint_enabled = enabled;
+                if body_mode == ExternalPoolRequestBodyMode::Normalized {
+                    route.payload = Some(serde_json::from_slice(&raw).unwrap());
+                    route.body_mode_filter = Some(body_mode);
+                    route.payload_guard_external_enabled = false;
+                }
+                let budget = route.inference_attempt_budget.clone();
+                let config = ExternalPoolsConfig {
+                    external_pools_enabled: true,
+                    external_pool_global_max_concurrent_requests: 8,
+                    external_pool_retry_max_attempts: 2,
+                    external_pool_same_pool_retry_count: 1,
+                    external_pool_same_pool_retry_status_codes: vec![502],
+                    external_pool_same_pool_retry_delay_ms: 1,
+                    ..ExternalPoolsConfig::default()
+                };
+                let outcome = timeout(
+                    Duration::from_secs(10),
+                    manager.forward_with_failover_result(config, route),
+                )
+                .await
+                .expect("local synthetic failover deadline");
+                let response = match outcome {
+                    ExternalPoolForwardOutcome::Response(response) => response,
+                    ExternalPoolForwardOutcome::FinalError(error) => {
+                        panic!("expected synthetic HTTP success: {error:?}")
+                    }
+                    ExternalPoolForwardOutcome::Control(control) => {
+                        panic!("unexpected synthetic control: {control:?}")
+                    }
+                };
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                let text = String::from_utf8(body.to_vec()).unwrap();
+                if stream {
+                    assert!(text.contains(ANSWER));
+                    assert_eq!(text.matches(ANSWER).count(), 1);
+                    assert!(text.contains("message_stop"));
+                } else {
+                    let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(reply["content"][0]["text"], ANSWER);
+                }
+                let mut sends = primary.request_bodies();
+                sends.extend(received.lock().clone());
+                assert_eq!(primary.snapshot(), 2, "same-pool retry");
+                assert_eq!(received.lock().len(), 1, "one failover send");
+                assert_eq!(budget.snapshot().consumed, 3, "physical send budget");
+                for body in sends {
+                    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(sent["messages"], value["messages"]);
+                    assert_eq!(sent["model"], value["model"]);
+                    assert_eq!(sent["output_config"], value["output_config"]);
+                    assert_eq!(sent["thinking"], value["thinking"]);
+                    assert_eq!(
+                        String::from_utf8_lossy(&body)
+                            .matches("<integer_output_constraint")
+                            .count(),
+                        usize::from(enabled)
+                    );
+                    if !enabled && body_mode == ExternalPoolRequestBodyMode::RawPassthrough {
+                        assert_eq!(body, raw);
+                    }
+                }
+                assert!(
+                    manager
+                        .drain_release_intents(Duration::from_secs(5))
+                        .await
+                        .drained
+                );
+                server.abort();
+                postgres.drop_test_schema().await.unwrap();
+            }
+        }
     }
 }

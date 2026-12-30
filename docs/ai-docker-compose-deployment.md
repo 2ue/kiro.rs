@@ -152,7 +152,7 @@ PostgreSQL 18 官方镜像默认使用版本化的数据目录，compose 中挂�
 | `KIRO_RS_POSTGRES_USER` | `kiro_rs` | 控制 PgSQL 用户名。 |
 | `KIRO_RS_POSTGRES_PASSWORD` | `change-me` | 控制 PgSQL 密码，生产必须改成强密码。 |
 | `KIRO_RS_POSTGRES_MIGRATE_ON_START` | `true` | 覆盖 `postgres.migrateOnStart`；生产升级必须保持 `true`，除非已经通过其它维护流程完成当前镜像要求的 schema 迁移。启动迁移只做轻量 schema 补齐和小表修复，不会自动扫描历史 `usage_records`。 |
-| `KIRO_RS_POSTGRES_COMPRESS_USAGE_ROLLUPS_ON_START` | 配置文件默认值 | 覆盖 `postgres.compressUsageRollupsOnStart`；历史 usage rollup 压缩只在低峰维护窗口设为 `true`。普通升级保持 `false`。 |
+| `KIRO_RS_POSTGRES_COMPRESS_USAGE_ROLLUPS_ON_START` | 配置文件默认值 | 覆盖已废弃的兼容字段 `postgres.compressUsageRollupsOnStart`。必须保持 `false`，设置为 `true` 会在连接数据库前拒绝启动。历史 rollup 压缩通过 `maintenance usage-rollup-compression` 执行，操作步骤见下文。 |
 
 固定版本启动示例：
 
@@ -256,9 +256,13 @@ curl http://127.0.0.1:8990/api/admin/credentials/import \
 | `postgres.url` | Compose 自动注入 | 控制 PgSQL 连接地址。服务必须能连接 PgSQL 才能启动。 |
 | `postgres.maxConnections` | `10` | 控制 PgSQL 连接池最大连接数。 |
 | `postgres.migrateOnStart` | `true` | 控制启动时是否自动创建或升级数据库表。生产升级必须保持开启，或使用 `KIRO_RS_POSTGRES_MIGRATE_ON_START=true` 覆盖挂载配置；当前二进制会在启动时校验所需 schema，旧/半迁移 schema 会拒绝启动。启动迁移只做轻量 schema 补齐和小表修复，不会自动扫描历史 `usage_records`。 |
-| `postgres.compressUsageRollupsOnStart` | `false` | 控制启动时是否执行历史 usage rollup 小桶压缩。生产默认关闭，避免升级启动阶段长时间占用 PgSQL；需要整理历史数据时再低峰期显式开启一次。普通升级保持 `false`。 |
+| `postgres.compressUsageRollupsOnStart` | `false` | 已废弃的兼容字段，必须保持 `false`。设置为 `true` 会在连接数据库前拒绝启动。需要压缩历史 rollup 时，先停止并排空所有网关实例，再执行 `maintenance usage-rollup-compression`，操作步骤见下文。 |
 | `redis.url` | Compose 自动注入 | 控制 Redis 连接地址。服务必须能连接 Redis 才能启动；会话绑定、临时冷却、限流、并发占用、刷新锁和余额缓存都写入 Redis。 |
 | `redis.keyPrefix` | `kiro_rs:prod` | 控制 Redis key 前缀，用于和同一个 Redis 中的其他业务隔离。 |
+
+升级沿用原 PostgreSQL 数据库、数据卷和 Redis `keyPrefix`。数据库已有运行配置会在启动时加载，挂载配置主要提供数据库连接和首次初始化所需的参数。新版请求筛查相对 `0.0.321` 增加会话历史查询索引，启动迁移会自动创建，旧账号、审查记录和会话标记继续保留。该索引使用普通 `CREATE INDEX`，已有大表可能产生锁等待并延长启动时间。
+
+回滚前保留升级前的 PostgreSQL 备份及 `runtime_config` 内容。`0.0.321` 无法解析新版非空 `moderationStages`、已开启的 `observeOnly`、`requireDownstreamUser`、`matchHistoryPrefix` 或新增收费原因。保存这些配置后回滚应用，需要同时恢复旧版可解析的运行配置。历史裸 UUID 封控在新版带有下游用户身份的请求中按新命名空间查询，原记录保留。
 
 #### Usage 历史数据维护
 

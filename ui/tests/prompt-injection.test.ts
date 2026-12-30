@@ -122,3 +122,21 @@ test('version 2 files round-trip and reject unknown items', () => {
   const badTrigger = parseRoutePolicyImport(JSON.stringify({ ...file, features: { thinkingTrigger: 'sometimes' } }))
   assert.equal(badTrigger.ok, false)
 })
+
+
+test('integer list constraint stays off when absent and round-trips explicit route opt-in', () => {
+  const original = config()
+  assert.equal(effectiveItem(original, '/v1', 'integerOutputConstraint').enabled, false)
+  const file = buildRoutePolicyFile('/dfcache/integer', { cacheType: 'no_cache' }, {
+    integerOutputConstraint: { enabled: true, externalPool: false },
+  }, {})
+  const imported = parseRoutePolicyImport(JSON.stringify(file))
+  assert.equal(imported.ok, true)
+  if (!imported.ok) return
+  assert.deepEqual(imported.promptInjection.integerOutputConstraint, { enabled: true, externalPool: false })
+  const explicit: PromptInjectionConfig = { ...original, pathOverrides: { ...original.pathOverrides, '/dfcache/integer': imported.promptInjection } }
+  assert.equal(effectiveItem(explicit, '/dfcache/integer', 'integerOutputConstraint').enabled, true)
+  assert.equal(effectiveItem(explicit, '/dfcache/integer', 'integerOutputConstraint').externalPool, false)
+  assert.equal(effectiveItem(explicit, '/dfcache/integer-other', 'integerOutputConstraint').enabled, false)
+  assert.deepEqual(original, config())
+})

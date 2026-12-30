@@ -4,6 +4,44 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn import_discovery_covers_oauth_and_respects_manual_filters() {
+    use crate::model::model_support::ModelFilterMode;
+    for method in ["api_key", "social", "idc", "external_idp"] {
+        let mut credential = KiroCredentials {
+            auth_method: Some(method.into()),
+            ..Default::default()
+        };
+        assert!(!should_discover_import_models(&credential, false));
+        assert!(should_discover_import_models(&credential, true));
+        credential.supported_models.push("manual".into());
+        assert!(!should_discover_import_models(&credential, true));
+        credential.supported_models.clear();
+        credential.model_filter_mode = ModelFilterMode::Denylist;
+        assert!(!should_discover_import_models(&credential, true));
+    }
+}
+
+#[test]
+fn single_credential_discovery_defaults_to_api_keys_and_honors_explicit_opt_in() {
+    let api_key: AddCredentialRequest =
+        serde_json::from_value(serde_json::json!({"kiroApiKey":"ksk_example"})).unwrap();
+    let oauth: AddCredentialRequest = serde_json::from_value(serde_json::json!({
+        "authMethod":"social",
+        "refreshToken":"refresh-example"
+    }))
+    .unwrap();
+    let explicit_oauth: AddCredentialRequest = serde_json::from_value(serde_json::json!({
+        "authMethod":"social",
+        "refreshToken":"refresh-example",
+        "autoDiscoverSupportedModels":true
+    }))
+    .unwrap();
+    assert!(single_add_auto_discover_supported_models(&api_key));
+    assert!(!single_add_auto_discover_supported_models(&oauth));
+    assert!(single_add_auto_discover_supported_models(&explicit_oauth));
+}
+
 fn cleanup_request() -> UsageCleanupRequest {
     UsageCleanupRequest {
         mode: UsageCleanupMode::SoftDelete,
@@ -58,6 +96,25 @@ fn runtime_config_audit_detail_redacts_secret_values_and_bounds_arrays() {
     assert_eq!(keys["redacted"], true);
     assert!(!detail.to_string().contains("old-secret"));
     assert!(!detail.to_string().contains("key-24"));
+}
+
+#[test]
+fn moderation_admin_audit_and_debug_output_do_not_leak_credentials() {
+    let before = Config::default();
+    let mut after = before.clone();
+    let provider = &mut after.request_screening.third_party_moderation;
+    provider.api_key = "private-moderation-key".into();
+    provider.aliyun_access_key_id = "private-access-id".into();
+    provider.aliyun_access_key_secret = "private-access-secret".into();
+    let detail = AdminService::runtime_config_audit_detail(&before, &after);
+    let rendered = format!("{:?}{detail}", after.request_screening);
+    for secret in [
+        "private-moderation-key",
+        "private-access-id",
+        "private-access-secret",
+    ] {
+        assert!(!rendered.contains(secret));
+    }
 }
 
 #[test]
@@ -1439,6 +1496,59 @@ fn credential_status_filters_keep_quota_and_account_errors_separate() {
 }
 
 #[test]
+fn structured_disable_reason_filter_and_facets_are_exact_and_searchable() {
+    let mut no_claude = credential_item(1, true, None, 0, 0.0, None);
+    no_claude.disabled_reason = Some("NoClaudeModels".into());
+    let mut restricted = credential_item(2, true, None, 0, 0.0, None);
+    restricted.disabled_reason = Some("ModelAccessRestricted".into());
+    let mut manual = credential_item(3, true, None, 0, 0.0, None);
+    manual.disabled_reason = Some("Manual".into());
+    let mut auth_streak = credential_item(4, false, None, 0, 0.0, None);
+    auth_streak.last_error_kind = Some("auth".into());
+    auth_streak.transient_failure_streak = 3;
+    let credentials = vec![no_claude, restricted, manual, auth_streak];
+
+    let query = CredentialListQuery {
+        disabled_reason: Some("NoClaudeModels".into()),
+        ..Default::default()
+    };
+    let matching = credentials
+        .iter()
+        .filter(|credential| credential_matches_query(credential, &query))
+        .map(|credential| credential.id)
+        .collect::<Vec<_>>();
+    assert_eq!(matching, vec![1]);
+
+    let facets = credential_filter_facets(&credentials, &CredentialListQuery::default());
+    assert_eq!(
+        facets.disabled_reason_counts.get("NoClaudeModels"),
+        Some(&1)
+    );
+    assert_eq!(
+        facets.disabled_reason_counts.get("ModelAccessRestricted"),
+        Some(&1)
+    );
+    assert_eq!(facets.disabled_reason_counts.get("Manual"), Some(&1));
+    assert_eq!(facets.account_error, 3);
+    assert!(credential_search_text(&credentials[0]).contains("无可用 claude 模型"));
+    assert!(credential_matches_query(
+        &credentials[0],
+        &CredentialListQuery {
+            q: Some("无可用 Claude 模型".into()),
+            ..Default::default()
+        },
+    ));
+
+    // 429/network/free-text messages do not create account error reason facets.
+    let mut rate_limited = credential_item(5, false, None, 0, 0.0, None);
+    rate_limited.last_error_kind = Some("rate_limit".into());
+    rate_limited.last_error_reason = Some("token_refresh_rate_limited".into());
+    let facets = credential_filter_facets(&[rate_limited], &CredentialListQuery::default());
+    assert!(facets.disabled_reason_counts.is_empty());
+    assert_eq!(facets.account_error, 0);
+}
+
+#[test]
 fn credential_quota_recovery_updates_health_facets_but_keeps_disabled_state() {
     let mut credential = credential_item(1, true, None, 0, 0.0, Some(100.0));
     credential.disabled_reason = Some("QuotaExceeded".into());
@@ -2004,6 +2114,7 @@ fn access_key_response_keeps_legacy_primary_field_and_lists_managed_policies() {
             max_concurrent_requests: 5,
             ..RequestAdmissionConfig::default()
         }),
+        trusted_internal_probe: false,
     }];
     let response = access_keys_response(
         &keys,
@@ -2045,6 +2156,7 @@ fn request_key_policy_validation_preserves_legacy_keys_and_fails_closed() {
             max_concurrent_requests: 5,
             ..RequestAdmissionConfig::default()
         }),
+        trusted_internal_probe: false,
     };
     assert!(validate_request_api_key_policies(&keys, std::slice::from_ref(&policy)).is_ok());
 
@@ -2569,8 +2681,34 @@ fn request_screening_update_and_audit_preserve_editable_rules() {
         .unwrap()
         .request_screening
         .unwrap();
-    assert_eq!(policy, after.request_screening);
-    policy.validate().unwrap();
+    let merged = policy.merge_update(&before.request_screening).unwrap();
+    assert_eq!(merged, after.request_screening);
+    merged.validate().unwrap();
     base["requestScreening"]["rules"][0]["action"] = serde_json::json!("unknown");
-    assert!(serde_json::from_value::<UpdateRuntimeConfigRequest>(base).is_err());
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(base)
+            .unwrap()
+            .request_screening
+            .unwrap()
+            .merge_update(&before.request_screening)
+            .is_err()
+    );
+}
+
+#[test]
+fn global_pool_screening_admin_update_rejects_null_namespace_and_preserves_omission() {
+    let mut required = serde_json::json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(required.clone())
+            .unwrap()
+            .request_screening
+            .is_none()
+    );
+    required["requestScreening"] = serde_json::Value::Null;
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(required)
+            .unwrap_err()
+            .to_string()
+            .contains("不能为null")
+    );
 }

@@ -87,9 +87,10 @@ function SidebarFrame({
   )
 }
 
-/** 版本徽标：版本字符串原样完整展示，不截断、不改写。 */
-function versionLabel(data?: { version: string }) {
-  return data?.version ? `v${data.version}` : '—'
+/** 版本徽标：版本字符串原样完整展示，不截断、不改写；快照构建带 tag 后缀。 */
+function versionLabel(data?: { version: string; buildTag?: string }) {
+  if (!data?.version) return '—'
+  return data.buildTag ? data.buildTag : `v${data.version}`
 }
 
 /**

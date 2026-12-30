@@ -54,6 +54,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY data ./data
 COPY --from=frontend-builder /app/ui/dist /app/ui/dist
+ARG KIRO_RELEASE_TAG
+ENV KIRO_RELEASE_TAG=$KIRO_RELEASE_TAG
 RUN cargo build --release --locked --bin kiro-rs \
     && ./target/release/kiro-rs --version
 

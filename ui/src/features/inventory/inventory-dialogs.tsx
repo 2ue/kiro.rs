@@ -444,7 +444,7 @@ export function InventoryPushModal({ open, ids, items, quickCount, preferences, 
             )}
             <label className="flex items-center gap-2">
               <Checkbox checked={autoDiscover} onCheckedChange={(value) => setAutoDiscover(value === true)} />
-              <span>自动发现模型限制（API Key 账号）</span>
+              <span>自动发现模型限制（仅填充空白准入列表）</span>
             </label>
           </FormSection>
         </fieldset>

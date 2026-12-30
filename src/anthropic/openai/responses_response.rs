@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::response::{SseMessage, Usage, model_or, openai_error, prefixed_id, tool_arguments};
+use super::response::{
+    SseMessage, Usage, model_or, normalize_tool_arguments_json, openai_error, prefixed_id,
+    tool_arguments,
+};
 use super::responses_request::ResponsesEcho;
 
 /// 终态：`completed`，或 `incomplete` 加原因。
@@ -117,7 +120,7 @@ fn tool_call_item(
             "id": id,
             "call_id": call_id,
             "name": name,
-            "arguments": arguments,
+            "arguments": normalize_tool_arguments_json(arguments),
             "status": status,
         })
     }
@@ -561,26 +564,15 @@ impl ResponsesStreamTranslator {
             }
             (Some("input_json_delta"), Some(BlockKind::Tool)) => {
                 let partial = delta["partial_json"].as_str().unwrap_or_default();
-                let event = match self.open.get_mut(&index) {
-                    Some(OpenItem::Tool {
-                        id,
-                        output_index,
+                if !partial.is_empty()
+                    && let Some(OpenItem::Tool {
                         arguments,
                         start_input,
-                        custom,
                         ..
-                    }) => {
-                        *start_input = None;
-                        arguments.push_str(partial);
-                        // custom 工具的参数是包装过的 JSON，收完整再还原，不边收边发。
-                        (!*custom && !partial.is_empty()).then(|| {
-                            json!({"item_id": id, "output_index": output_index, "delta": partial})
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(event) = event {
-                    out.push(self.event("response.function_call_arguments.delta", event));
+                    }) = self.open.get_mut(&index)
+                {
+                    *start_input = None;
+                    arguments.push_str(partial);
                 }
             }
             _ => {}
@@ -652,6 +644,9 @@ impl ResponsesStreamTranslator {
                     None => String::new(),
                 };
                 arguments.push_str(&pending);
+                if !custom {
+                    arguments = normalize_tool_arguments_json(&arguments);
+                }
                 if custom {
                     let input = custom_tool_input(&arguments);
                     out.push(self.event(
@@ -663,12 +658,10 @@ impl ResponsesStreamTranslator {
                         json!({"item_id": id, "output_index": output_index, "input": input}),
                     ));
                 } else {
-                    if !pending.is_empty() {
-                        out.push(self.event(
-                            "response.function_call_arguments.delta",
-                            json!({"item_id": id, "output_index": output_index, "delta": pending}),
-                        ));
-                    }
+                    out.push(self.event(
+                        "response.function_call_arguments.delta",
+                        json!({"item_id": id, "output_index": output_index, "delta": arguments}),
+                    ));
                     out.push(self.event(
                         "response.function_call_arguments.done",
                         json!({"item_id": id, "output_index": output_index, "arguments": arguments}),
@@ -816,6 +809,58 @@ mod tests {
     }
 
     #[test]
+    fn stream_normalizes_integral_float_function_arguments_when_complete() {
+        let body = [
+            sse(
+                "message_start",
+                json!({"type": "message_start", "message": {"id": "msg_integer_args"}}),
+            ),
+            sse(
+                "content_block_start",
+                json!({"type": "content_block_start", "index": 0,
+                    "content_block": {"type": "tool_use", "id": "toolu_integer_args", "name": "spawn_agent", "input": {}}}),
+            ),
+            sse(
+                "content_block_delta",
+                json!({"type": "content_block_delta", "index": 0,
+                    "delta": {"type": "input_json_delta", "partial_json": "{\"timeout\":60000.0,\"ratio\":1.5,\"nested\":{\"count\":2.0}}"}}),
+            ),
+            sse(
+                "content_block_stop",
+                json!({"type": "content_block_stop", "index": 0}),
+            ),
+            sse(
+                "message_delta",
+                json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 8}}),
+            ),
+            sse("message_stop", json!({})),
+        ]
+        .concat();
+        let events = translate_stream(&body, 1, &[]);
+        let argument_deltas = events
+            .iter()
+            .filter(|(event, _)| event == "response.function_call_arguments.delta")
+            .map(|(_, data)| data["delta"].as_str().unwrap_or_default())
+            .collect::<String>();
+        let parsed_deltas: Value = serde_json::from_str(&argument_deltas).unwrap();
+        assert_eq!(parsed_deltas["timeout"].as_i64(), Some(60000));
+        assert_eq!(parsed_deltas["ratio"].as_f64(), Some(1.5));
+        assert_eq!(parsed_deltas["nested"]["count"].as_i64(), Some(2));
+        let arguments_done = events
+            .iter()
+            .find(|(event, _)| event == "response.function_call_arguments.done")
+            .unwrap();
+        assert_eq!(arguments_done.1["arguments"], argument_deltas);
+        let item_done = events
+            .iter()
+            .find(|(event, data)| {
+                event == "response.output_item.done" && data["item"]["type"] == "function_call"
+            })
+            .unwrap();
+        assert_eq!(item_done.1["item"]["arguments"], argument_deltas);
+    }
+
+    #[test]
     fn stream_events_follow_the_responses_sequence() {
         let whole = translate_stream(&tool_stream(), usize::MAX, &["apply_patch"]);
         assert_eq!(
@@ -844,7 +889,6 @@ mod tests {
                 "response.content_part.done",
                 "response.output_item.done",
                 "response.output_item.added",
-                "response.function_call_arguments.delta",
                 "response.function_call_arguments.delta",
                 "response.function_call_arguments.done",
                 "response.output_item.done",

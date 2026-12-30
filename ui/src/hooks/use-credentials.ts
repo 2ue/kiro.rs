@@ -56,6 +56,7 @@ import {
   testProxyResourceConfig,
   updateProxyResource,
   updateRuntimeConfig,
+  updateScreeningSettings,
 } from '@/api/credentials'
 import type {
   SetCredentialRoutePolicyRequest,
@@ -561,10 +562,11 @@ export function useSystemVersion() {
   })
 }
 
-export function useUpdateRuntimeConfig() {
+export function useUpdateRuntimeConfig(screeningOnly = false) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (req: UpdateRuntimeConfigRequest) => updateRuntimeConfig(req),
+    mutationFn: (req: UpdateRuntimeConfigRequest) =>
+      screeningOnly ? updateScreeningSettings(req) : updateRuntimeConfig(req),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runtime-config'] })
       invalidateCredentialCaches(queryClient)

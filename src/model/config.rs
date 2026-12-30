@@ -283,10 +283,11 @@ pub struct BodyConversionConfig {
     #[serde(default = "default_true")]
     pub synthetic_thinking_signatures: bool,
 
-    /// 非强制映射路由也按官方时间线主动开一个空 thinking 块（带合成签名）。
+    /// 按官方时间线回包：thinking 块、合成签名与正文的顺序和官方 API 一致。
     ///
-    /// 强制映射路由本来就按官方时间线回包，这里只影响其余路由：打开后流式响应的
-    /// `message_start` 之后立即出现一个带签名的空 thinking 块，与官方 API 的时间线一致。
+    /// 强制映射路由本来就按官方时间线回包，这里决定其余路由的 thinking 块是否带官方
+    /// 形态签名；关掉之后响应不带签名，签名协议类检测会直接判 0。保持默认关闭以免改变
+    /// 既有部署的行为，满分配置和运行时页面都会把它打开。
     #[serde(default)]
     pub official_thinking_timeline: bool,
 
@@ -5184,6 +5185,14 @@ pub struct RequestApiKeyPolicy {
     /// Usage caps (billed amount, credits, tokens) per period; empty means unlimited.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
+    /// Explicitly trusted internal probe identities are exempt from content
+    /// refusal usage surcharges. Never infer this from request contents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trusted_internal_probe: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl RequestApiKeyPolicy {
@@ -5884,6 +5893,46 @@ pub struct Config {
     #[serde(default = "default_local_berserk_round_delay_ms")]
     pub local_berserk_round_delay_ms: u64,
 
+    /// 账号防封总开关。
+    ///
+    /// 默认开启。关闭后本区块里的行为开关（会话粘住账号、请求节拍抖动）全部
+    /// 停用，调度退回"每次请求独立选号、无延迟发送"的原始行为；设备指纹、
+    /// 代理、Region 轮换、429 冷却等基础能力不受它影响，仍按各自配置生效。
+    #[serde(default = "default_true")]
+    pub account_protection_enabled: bool,
+
+    /// 会话粘住账号：同一会话固定由同一账号处理。
+    ///
+    /// 默认开启。避免"同一个对话在多个账号之间漂移"的关联特征。
+    /// 需 `accountProtectionEnabled` 同时为 true 才生效。
+    #[serde(default = "default_true")]
+    pub account_protection_session_sticky_enabled: bool,
+
+    /// 上游请求节拍抖动。
+    ///
+    /// 默认关闭。开启后每次上游对话发送（含换账号重试的首个路由）在真正发出
+    /// 前随机等待 `requestJitterMinMs..requestJitterMaxMs` 毫秒，打散固定请求
+    /// 节拍。需 `accountProtectionEnabled` 同时为 true 才生效。
+    #[serde(default)]
+    pub account_protection_request_jitter_enabled: bool,
+
+    /// 请求节拍抖动的最小等待毫秒数。默认 30。
+    #[serde(default = "default_account_protection_jitter_min_ms")]
+    pub account_protection_request_jitter_min_ms: u64,
+
+    /// 请求节拍抖动的最大等待毫秒数。默认 400。
+    #[serde(default = "default_account_protection_jitter_max_ms")]
+    pub account_protection_request_jitter_max_ms: u64,
+
+    /// 丢弃会话消息里注入的系统提示块。
+    ///
+    /// 默认关闭。开启后，消息文本里以 `<system-reminder>` 开头的整块内容
+    /// （Claude Code 注入的项目/用户指令，如 AGENTS.md 全文）会在进入转换
+    /// 前被整块移除；某个消息因此变空时该消息一并移除。客户端自身的
+    /// `system` 数组不受影响，身份提示保持完整。
+    #[serde(default)]
+    pub strip_system_reminders_enabled: bool,
+
     /// 并发占用 lease 的最大存活秒数。
     ///
     /// `0` 表示不自动回收；`>0` 时，调度前会清理超过该时间仍未释放的占用，
@@ -6239,9 +6288,24 @@ pub struct Config {
     #[serde(default = "default_high_cache_threshold")]
     pub high_cache_threshold: i32,
 
-    /// 默认端点名称（凭据未显式指定 endpoint 时使用，默认 "ide"）
+    /// 默认端点名称（凭据未显式指定 endpoint 时使用，默认 "cli"）。
+    ///
+    /// 端点族 `cli` / `ide` 会按 [`Self::cli_protocol_version`] /
+    /// [`Self::ide_protocol_version`] 解析到具体协议版本（legacy 或 responses）。
     #[serde(default = "default_endpoint")]
     pub default_endpoint: String,
+
+    /// CLI 协议版本：`legacy`（generateAssistantResponse）或 `responses`（/v1/responses，默认）。
+    ///
+    /// 仅当凭据未显式指定 endpoint 且全局端点为 `cli` 族时生效。
+    #[serde(default = "default_cli_protocol_version")]
+    pub cli_protocol_version: String,
+
+    /// IDE 协议版本：`legacy`（generateAssistantResponse，默认）或 `responses`（/v1/responses）。
+    ///
+    /// 仅当凭据未显式指定 endpoint 且全局端点为 `ide` 族时生效。
+    #[serde(default = "default_ide_protocol_version")]
+    pub ide_protocol_version: String,
 
     /// 是否允许一次请求在同认证类型的协议端点之间故障转移。
     ///
@@ -6255,6 +6319,17 @@ pub struct Config {
     /// 或 API Region 的解析。空列表等价于没有备用端点。
     #[serde(default = "default_kiro_endpoint_fallback_order")]
     pub kiro_endpoint_fallback_order: Vec<String>,
+
+    /// 是否对 `cli`（旧 generateAssistantResponse wire）端点启用官方 CLI 3.14 的
+    /// `GetFeatureConfiguration` 旗标探测与 429 降级。
+    ///
+    /// 默认关闭，行为与引入该能力之前完全一致。开启后，`cli` 端点凭据在首个推理请求前
+    /// 会向 runtime 根路径 POST 一次 `KiroRuntimeService.GetFeatureConfiguration`（按凭据
+    /// 缓存，读失败保持 legacy 且不阻断请求）；上游命中 `create_response` 旗标时推理改走
+    /// `cli-responses`，旧 wire 收到 `USER_REQUEST_RATE_EXCEEDED` 429 时触发旗标复查并在
+    /// 同一账号内降级重发，不改变账号调度语义。
+    #[serde(default)]
+    pub kiro_cli_feature_config_probing_enabled: bool,
 
     /// 是否在响应头中暴露代理改写动作（默认 false）。
     ///
@@ -6285,6 +6360,14 @@ pub struct Config {
     /// 外部备用号池和直连/预检 fallback 策略。
     #[serde(default)]
     pub external_pools: ExternalPoolsConfig,
+
+    /// 与配置在同一行读取。新行尚未持久化时为 None，备份及文件不能指定数据库版本。
+    #[serde(skip)]
+    pub(crate) runtime_config_db_version: Option<i64>,
+
+    /// 仅在筛查配置变化时轮换，已配置的密钥换新也能使旧草稿失效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) screening_change_id: Option<String>,
 
     /// 配置文件路径（运行时元数据，不写入 JSON）
     #[serde(skip)]
@@ -6337,6 +6420,58 @@ impl Config {
 
     pub(crate) fn clear_legacy_auto_sync_migration_marker(&mut self) {
         self.kiro_version_legacy_auto_sync_migration = false;
+    }
+
+    /// 解析全局默认端点：端点族 `cli` / `ide` 按协议版本映射到具体端点。
+    ///
+    /// - `cli` + `responses`（默认）→ `cli-responses`
+    /// - `cli` + `legacy` → `cli`
+    /// - `ide` + `responses` → `ide-responses`
+    /// - `ide` + `legacy`（默认）→ `ide`
+    /// - 其它端点名原样返回。
+    pub fn resolve_default_endpoint(&self) -> String {
+        let endpoint = self.default_endpoint.trim();
+        match endpoint {
+            "cli" => {
+                if self
+                    .cli_protocol_version
+                    .trim()
+                    .eq_ignore_ascii_case("legacy")
+                {
+                    "cli".to_string()
+                } else {
+                    "cli-responses".to_string()
+                }
+            }
+            "ide" => {
+                if self
+                    .ide_protocol_version
+                    .trim()
+                    .eq_ignore_ascii_case("responses")
+                {
+                    "ide-responses".to_string()
+                } else {
+                    "ide".to_string()
+                }
+            }
+            other => other.to_string(),
+        }
+    }
+
+    /// 解析凭据实际使用的端点名：凭据显式 endpoint 优先，否则走全局默认端点。
+    pub fn resolve_endpoint_for_credentials(
+        &self,
+        credentials: &crate::kiro::model::credentials::KiroCredentials,
+    ) -> String {
+        if let Some(endpoint) = credentials
+            .endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|endpoint| !endpoint.is_empty())
+        {
+            return endpoint.to_string();
+        }
+        self.resolve_default_endpoint()
     }
 }
 
@@ -6538,6 +6673,14 @@ fn default_stream_keepalive_interval_secs() -> u64 {
 
 fn default_kiro_upstream_stream_retry_enabled() -> bool {
     true
+}
+
+fn default_account_protection_jitter_min_ms() -> u64 {
+    30
+}
+
+fn default_account_protection_jitter_max_ms() -> u64 {
+    400
 }
 
 /// Default cap on ordinary pre-output upstream attempts, first call included.
@@ -7052,7 +7195,15 @@ fn default_high_cache_threshold() -> i32 {
 }
 
 fn default_endpoint() -> String {
-    crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string()
+    crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()
+}
+
+fn default_cli_protocol_version() -> String {
+    "responses".to_string()
+}
+
+fn default_ide_protocol_version() -> String {
+    "legacy".to_string()
 }
 
 fn default_expose_proxy_warnings() -> bool {
@@ -7647,6 +7798,12 @@ impl Default for Config {
             local_berserk_mode_enabled: false,
             local_berserk_max_rounds: default_local_berserk_max_rounds(),
             local_berserk_round_delay_ms: default_local_berserk_round_delay_ms(),
+            account_protection_enabled: true,
+            account_protection_session_sticky_enabled: true,
+            account_protection_request_jitter_enabled: false,
+            account_protection_request_jitter_min_ms: default_account_protection_jitter_min_ms(),
+            account_protection_request_jitter_max_ms: default_account_protection_jitter_max_ms(),
+            strip_system_reminders_enabled: false,
             credential_in_flight_lease_max_secs: default_credential_in_flight_lease_max_secs(),
             dispatch_global_max_concurrent_requests:
                 default_dispatch_global_max_concurrent_requests(),
@@ -7699,7 +7856,7 @@ impl Default for Config {
             extract_thinking: default_extract_thinking(),
             force_hide_thinking: false,
             reasoning_extraction_guard: ReasoningExtractionGuard::default(),
-            request_screening: RequestScreeningConfig::default(),
+            request_screening: RequestScreeningConfig::new_install(),
             thinking_policy: Default::default(),
             thinking_trigger_mode: None,
             prompt_cache_target_read_ratio: default_prompt_cache_target_read_ratio(),
@@ -7723,14 +7880,19 @@ impl Default for Config {
             request_capture: RequestCaptureConfig::default(),
             high_cache_threshold: default_high_cache_threshold(),
             default_endpoint: default_endpoint(),
+            cli_protocol_version: default_cli_protocol_version(),
+            ide_protocol_version: default_ide_protocol_version(),
             kiro_endpoint_fallback_enabled: false,
             kiro_endpoint_fallback_order: default_kiro_endpoint_fallback_order(),
+            kiro_cli_feature_config_probing_enabled: false,
             expose_proxy_warnings: default_expose_proxy_warnings(),
             audit_log_retention_enabled: false,
             audit_log_retention_days: default_audit_log_retention_days(),
             public_pool_view_enabled: false,
             public_pool_free_accounts: PublicPoolFreeAccounts::default(),
             external_pools: ExternalPoolsConfig::default(),
+            runtime_config_db_version: None,
+            screening_change_id: None,
             config_path: None,
         }
     }
@@ -8332,6 +8494,25 @@ mod tests {
         assert_eq!(config.effective_kiro_version(), "1.4.121");
         let serialized = serde_json::to_value(&config).expect("serialize config");
         assert!(serialized.get("kiroVersionRequestSnapshot").is_none());
+    }
+
+    /// P1：特性旗标探测开关默认关闭，且按 camelCase 序列化。
+    #[test]
+    fn cli_feature_config_probing_defaults_off_and_serializes_camel_case() {
+        let config = Config::default();
+        assert!(!config.kiro_cli_feature_config_probing_enabled);
+
+        let serialized = serde_json::to_value(&config).expect("serialize config");
+        assert_eq!(
+            serialized.get("kiroCliFeatureConfigProbingEnabled"),
+            Some(&serde_json::Value::Bool(false))
+        );
+
+        let parsed: Config = serde_json::from_value(serde_json::json!({
+            "kiroCliFeatureConfigProbingEnabled": true
+        }))
+        .expect("config without other fields");
+        assert!(parsed.kiro_cli_feature_config_probing_enabled);
     }
 
     #[test]
@@ -9280,6 +9461,7 @@ mod tests {
                 max_concurrent_requests: 4,
                 ..RequestAdmissionConfig::default()
             }),
+            trusted_internal_probe: false,
         }]);
         file.admin_api_key = Some("sk-admin-file".to_string());
 
@@ -9307,6 +9489,7 @@ mod tests {
             name: "stale-file-entry".to_string(),
             enabled: true,
             request_admission: Some(RequestAdmissionConfig::default()),
+            trusted_internal_probe: false,
         }]);
 
         assert!(!database.fill_missing_access_keys_from(&file));

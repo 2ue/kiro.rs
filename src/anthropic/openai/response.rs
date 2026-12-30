@@ -96,7 +96,55 @@ pub(super) fn prefixed_id(prefix: &str, message_id: Option<&str>) -> String {
 pub(super) fn tool_arguments(input: &Value) -> String {
     match input {
         Value::Null => "{}".to_string(),
-        input => serde_json::to_string(input).unwrap_or_else(|_| "{}".to_string()),
+        input => {
+            let mut input = input.clone();
+            normalize_integral_float_numbers(&mut input);
+            serde_json::to_string(&input).unwrap_or_else(|_| "{}".to_string())
+        }
+    }
+}
+
+pub(super) fn normalize_tool_arguments_json(arguments: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(arguments) else {
+        return arguments.to_string();
+    };
+    if normalize_integral_float_numbers(&mut value) {
+        serde_json::to_string(&value).unwrap_or_else(|_| arguments.to_string())
+    } else {
+        arguments.to_string()
+    }
+}
+
+fn normalize_integral_float_numbers(value: &mut Value) -> bool {
+    match value {
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= normalize_integral_float_numbers(item);
+            }
+            changed
+        }
+        Value::Object(items) => {
+            let mut changed = false;
+            for item in items.values_mut() {
+                changed |= normalize_integral_float_numbers(item);
+            }
+            changed
+        }
+        Value::Number(number) if number.is_f64() => {
+            if let Some(float) = number.as_f64()
+                && float.is_finite()
+                && float.fract() == 0.0
+                && float >= i64::MIN as f64
+                && float < i64::MAX as f64
+            {
+                *number = (float as i64).into();
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
     }
 }
 
@@ -544,6 +592,26 @@ impl StreamTranslator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_arguments_normalize_integral_floats_for_integer_fields() {
+        let arguments = tool_arguments(&json!({
+            "timeout": 60000.0,
+            "ratio": 1.5,
+            "nested": {"count": 2.0},
+            "text": "60000.0"
+        }));
+        let parsed: Value = serde_json::from_str(&arguments).unwrap();
+
+        assert_eq!(parsed["timeout"].as_i64(), Some(60000));
+        assert_eq!(parsed["ratio"].as_f64(), Some(1.5));
+        assert_eq!(parsed["nested"]["count"].as_i64(), Some(2));
+        assert_eq!(parsed["text"], "60000.0");
+        assert_eq!(
+            normalize_tool_arguments_json("{ \"ratio\": 1.5 }"),
+            "{ \"ratio\": 1.5 }"
+        );
+    }
 
     fn sse(event: &str, data: Value) -> String {
         format!("event: {event}\ndata: {data}\n\n")

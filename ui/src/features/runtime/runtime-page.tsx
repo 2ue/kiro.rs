@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import {
   Gauge,
   Eye,
@@ -14,6 +14,8 @@ import {
   GitBranch,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { loadedRequestScreening } from '@/lib/request-screening-policy'
+import { screeningProblem } from '@/lib/screening-settings'
 import {
   ErrorState,
   LoadingState,
@@ -78,8 +80,9 @@ import {
 import { useModelCapabilities } from '@/hooks/use-usage'
 import { knownRoutes } from '@/features/prompt-injection/injection-model'
 import { ForcedModelMappingSection, ForcedThinkingDefaultsSection } from './forced-model-mapping-section'
-import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
+import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
+import { AccountProtectionSection } from './account-protection-section'
 import { ThinkingPolicySection } from './thinking-policy-section'
 import { RequestScreeningSection } from './request-screening-section'
 import {
@@ -106,6 +109,7 @@ type RuntimeSectionKey =
   | 'thinking'
   | 'screening'
   | 'versionEndpoint'
+  | 'accountProtection'
 
 const runtimeSections: Array<{
   key: RuntimeSectionKey
@@ -124,13 +128,22 @@ const runtimeSections: Array<{
   { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
   { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
-  { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
-  { key: 'versionEndpoint', title: '版本与端点', desc: '客户端版本生命周期和同账号端点故障转移', icon: <GitBranch className="h-4 w-4" /> },
+  { key: 'versionEndpoint', title: '版本与端点', desc: '协议版本、端点选择、狂暴模式、端点轮换与客户端版本生命周期', icon: <GitBranch className="h-4 w-4" /> },
+  { key: 'accountProtection', title: '账号防封', desc: '会话粘住账号、请求节拍抖动等防风控开关', icon: <Shield className="h-4 w-4" /> },
 ]
 
-const SUPPORTED_OAUTH_ENDPOINT_FALLBACKS = new Set(['codewhisperer', 'amazonq', 'runtime'])
+const SUPPORTED_OAUTH_ENDPOINT_FALLBACKS = new Set([
+  'cli-responses',
+  'ide-responses',
+  'cli',
+  'ide',
+  'responses',
+  'runtime',
+  'codewhisperer',
+  'amazonq',
+])
 
 // ─── 原子组件 ──────────────────────────────────────────────────────────────────
 
@@ -354,7 +367,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
     thinkingPolicy: draft.thinkingPolicy ?? { rules: [] },
-    requestScreening: { ...emptyRuntimeConfig.requestScreening, ...draft.requestScreening },
+    requestScreening: loadedRequestScreening(draft.requestScreening, emptyRuntimeConfig.requestScreening),
     forceHideThinking: Boolean(draft.forceHideThinking),
     reasoningExtractionGuard: { enabled: Boolean(draft.reasoningExtractionGuard?.enabled), mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit' },
     emptyResponsePolicy: { enabled: draft.emptyResponsePolicy.enabled, scenarios: Object.fromEntries(Object.entries(draft.emptyResponsePolicy.scenarios).map(([key, rule]) => [key, { ...rule, maxRetries: toWhole(rule!.maxRetries, 0, 99) }])) },
@@ -440,6 +453,9 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     credentialPromptLogicRetryMaxAttempts: toWhole(draft.credentialPromptLogicRetryMaxAttempts),
     kiroUpstreamRegionRotationEnabled: Boolean(draft.kiroUpstreamRegionRotationEnabled),
     kiroRegionProfileArnMismatchAllowed: Boolean(draft.kiroRegionProfileArnMismatchAllowed),
+    defaultEndpoint: (draft.defaultEndpoint || 'cli').trim(),
+    cliProtocolVersion: (draft.cliProtocolVersion || 'responses').trim().toLowerCase(),
+    ideProtocolVersion: (draft.ideProtocolVersion || 'legacy').trim().toLowerCase(),
     kiroEndpointFallbackEnabled: Boolean(draft.kiroEndpointFallbackEnabled),
     kiroEndpointFallbackOrder: [...new Set(draft.kiroEndpointFallbackOrder.map((name) => name.trim().toLowerCase()))]
       .filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name))
@@ -447,6 +463,12 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     localBerserkModeEnabled: Boolean(draft.localBerserkModeEnabled),
     localBerserkMaxRounds: toWhole(draft.localBerserkMaxRounds, 1, 10),
     localBerserkRoundDelayMs: toWhole(draft.localBerserkRoundDelayMs, 0, 60_000),
+    accountProtectionEnabled: Boolean(draft.accountProtectionEnabled),
+    accountProtectionSessionStickyEnabled: Boolean(draft.accountProtectionSessionStickyEnabled),
+    accountProtectionRequestJitterEnabled: Boolean(draft.accountProtectionRequestJitterEnabled),
+    accountProtectionRequestJitterMinMs: toWhole(draft.accountProtectionRequestJitterMinMs, 0, 60_000),
+    accountProtectionRequestJitterMaxMs: toWhole(draft.accountProtectionRequestJitterMaxMs, 0, 60_000),
+    stripSystemRemindersEnabled: Boolean(draft.stripSystemRemindersEnabled),
     credentialInFlightLeaseMaxSecs: toWhole(draft.credentialInFlightLeaseMaxSecs),
     dispatchGlobalMaxConcurrentRequests: toWhole(draft.dispatchGlobalMaxConcurrentRequests),
     dispatchMaxQueuedRequests: toWhole(draft.dispatchMaxQueuedRequests),
@@ -585,75 +607,103 @@ function runtimeConfigDraftFingerprint(config: RuntimeConfig): string {
 
 // ─── RuntimePage ──────────────────────────────────────────────────────────────
 
-export function RuntimePage() {
+function hydrateRuntimeConfig(data: RuntimeConfig): RuntimeConfig {
+  const bodyConversion = normalizeBodyConversion(data.bodyConversion ?? defaultBodyConversion())
+  return {
+    ...emptyRuntimeConfig,
+    ...data,
+    refusalProtection: {
+      ...emptyRuntimeConfig.refusalProtection,
+      ...data.refusalProtection,
+    },
+    requestAdmission: {
+      ...emptyRuntimeConfig.requestAdmission,
+      ...data.requestAdmission,
+    },
+    auxiliaryUpstreamRuntime: {
+      ...emptyRuntimeConfig.auxiliaryUpstreamRuntime,
+      ...data.auxiliaryUpstreamRuntime,
+    },
+    tokenRefreshAdmissionRuntime: {
+      ...emptyRuntimeConfig.tokenRefreshAdmissionRuntime,
+      ...data.tokenRefreshAdmissionRuntime,
+    },
+    kiroVersionLifecycle: {
+      ...emptyRuntimeConfig.kiroVersionLifecycle,
+      ...data.kiroVersionLifecycle,
+    },
+    kiroEndpointFallbackOrder: (data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
+    imageProcessing: normalizeImageProcessing(data.imageProcessing ?? defaultImageProcessing()),
+    bodyConversion,
+    requestScreening: loadedRequestScreening(data.requestScreening, emptyRuntimeConfig.requestScreening),
+    emptyResponsePolicy: data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
+    promptInjection: normalizePromptInjection(data.promptInjection),
+    routeFeatures: normalizeRouteFeatures(data.routeFeatures),
+    missingMaxTokens: normalizeMissingMaxTokens(data.missingMaxTokens ?? defaultMissingMaxTokens()),
+    localRequestCompat: normalizeLocalRequestCompat(data.localRequestCompat),
+    requestCapture: normalizeRequestCapture(data.requestCapture),
+    weightedCapacity: normalizeWeightedCapacity(data.weightedCapacity ?? defaultWeightedCapacity()),
+    externalPools: {
+      ...defaultExternalPoolsConfig(),
+      ...data.externalPools,
+      externalPoolRouteMode: normalizeExternalPoolRouteMode(data.externalPools?.externalPoolRouteMode),
+      externalPoolRouteRules: normalizeRuleList(data.externalPools?.externalPoolRouteRules),
+      localPoolRouteMode: normalizeExternalPoolRouteMode(data.externalPools?.localPoolRouteMode),
+      localPoolRouteRules: normalizeRuleList(data.externalPools?.localPoolRouteRules),
+    },
+    payloadShaping: normalizePayloadShaping(data.payloadShaping),
+    promptCacheCreationControl: { ...defaultPromptCacheCreationControl(), ...data.promptCacheCreationControl },
+    reportedUsage: normalizeReportedUsage(data.reportedUsage ?? defaultReportedUsage()),
+    cachePolicy: normalizeCachePolicy(data.cachePolicy),
+    definedCacheRoutes: normalizeDefinedCacheRoutes(data.definedCacheRoutes || []),
+    modelMapping: normalizeModelMapping(data.modelMapping),
+    forcedModelMapping: normalizeForcedModelMapping(data.forcedModelMapping),
+  }
+}
+
+export function RuntimePage({ screeningOnly = false }: { screeningOnly?: boolean }) {
   const config = useRuntimeConfig()
   const queryClient = useQueryClient()
-  const updateConfig = useUpdateRuntimeConfig()
+  const updateConfig = useUpdateRuntimeConfig(screeningOnly)
   const loadBalancing = useLoadBalancingMode()
   const setLbMode = useSetLoadBalancingMode()
   const modelCapabilities = useModelCapabilities()
   const [draft, setDraft] = useState<RuntimeConfig>(emptyRuntimeConfig)
   const [savedDraft, setSavedDraft] = useState<RuntimeConfig | null>(null)
-  const [activeSection, setActiveSection] = useState<RuntimeSectionKey>('loadBalancing')
-  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
 
+  const [searchParams, setSearchParams] = useSearchParams()
+  const section = searchParams.get('section')
+  const activeSection: RuntimeSectionKey = screeningOnly
+    ? 'screening' : runtimeSections.find(item => item.key === section)?.key ?? 'loadBalancing'
+  const activeTab = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (config.data) {
-      const bodyConversion = normalizeBodyConversion(config.data.bodyConversion ?? defaultBodyConversion())
-      const hydratedDraft: RuntimeConfig = {
-        ...emptyRuntimeConfig,
-        ...config.data,
-        refusalProtection: {
-          ...emptyRuntimeConfig.refusalProtection,
-          ...config.data.refusalProtection,
-        },
-        requestAdmission: {
-          ...emptyRuntimeConfig.requestAdmission,
-          ...config.data.requestAdmission,
-        },
-        auxiliaryUpstreamRuntime: {
-          ...emptyRuntimeConfig.auxiliaryUpstreamRuntime,
-          ...config.data.auxiliaryUpstreamRuntime,
-        },
-        tokenRefreshAdmissionRuntime: {
-          ...emptyRuntimeConfig.tokenRefreshAdmissionRuntime,
-          ...config.data.tokenRefreshAdmissionRuntime,
-        },
-        kiroVersionLifecycle: {
-          ...emptyRuntimeConfig.kiroVersionLifecycle,
-          ...config.data.kiroVersionLifecycle,
-        },
-        kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
-        imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
-        bodyConversion,
-        requestScreening: { ...emptyRuntimeConfig.requestScreening, ...config.data.requestScreening },
-        emptyResponsePolicy: config.data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
-        promptInjection: normalizePromptInjection(config.data.promptInjection),
-        routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
-        missingMaxTokens: normalizeMissingMaxTokens(config.data.missingMaxTokens ?? defaultMissingMaxTokens()),
-        localRequestCompat: normalizeLocalRequestCompat(config.data.localRequestCompat),
-        requestCapture: normalizeRequestCapture(config.data.requestCapture),
-        weightedCapacity: normalizeWeightedCapacity(config.data.weightedCapacity ?? defaultWeightedCapacity()),
-        externalPools: {
-          ...defaultExternalPoolsConfig(),
-          ...config.data.externalPools,
-          externalPoolRouteMode: normalizeExternalPoolRouteMode(config.data.externalPools?.externalPoolRouteMode),
-          externalPoolRouteRules: normalizeRuleList(config.data.externalPools?.externalPoolRouteRules),
-          localPoolRouteMode: normalizeExternalPoolRouteMode(config.data.externalPools?.localPoolRouteMode),
-          localPoolRouteRules: normalizeRuleList(config.data.externalPools?.localPoolRouteRules),
-        },
-        payloadShaping: normalizePayloadShaping(config.data.payloadShaping),
-        promptCacheCreationControl: { ...defaultPromptCacheCreationControl(), ...config.data.promptCacheCreationControl },
-        reportedUsage: normalizeReportedUsage(config.data.reportedUsage ?? defaultReportedUsage()),
-        cachePolicy: normalizeCachePolicy(config.data.cachePolicy),
-        definedCacheRoutes: normalizeDefinedCacheRoutes(config.data.definedCacheRoutes || []),
-        modelMapping: normalizeModelMapping(config.data.modelMapping),
-        forcedModelMapping: normalizeForcedModelMapping(config.data.forcedModelMapping),
-      }
-      setDraft(hydratedDraft)
-      setSavedDraft(hydratedDraft)
+    const tab = activeTab.current
+    const list = tab?.parentElement
+    if (!tab || !list) return
+    const observer = new ResizeObserver(() => {
+      if (list.scrollWidth <= list.clientWidth) return
+      list.scrollLeft += tab.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - tab.offsetWidth) / 2
+    })
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [activeSection, config.isLoading])
+  const setActiveSection = (key: RuntimeSectionKey) => setSearchParams({ section: key }, { replace: true })
+  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
+  const hasDraftChanges = savedDraft !== null && runtimeConfigDraftFingerprint(draft) !== runtimeConfigDraftFingerprint(savedDraft)
+  const [conflict, setConflict] = useState(false)
+  useEffect(() => {
+    if (!config.data) return
+    const next = hydrateRuntimeConfig(config.data)
+    if (hasDraftChanges && savedDraft) {
+      setConflict(screeningOnly
+        ? next.screeningRevision !== savedDraft.screeningRevision
+        : runtimeConfigDraftFingerprint(next) !== runtimeConfigDraftFingerprint(savedDraft))
+      return
     }
-  }, [config.data])
+    setConflict(false)
+    setDraft(next)
+    setSavedDraft(next)
+  }, [config.data, hasDraftChanges, screeningOnly])
 
   const set = <K extends keyof RuntimeConfig>(k: K) => (v: RuntimeConfig[K]) =>
     setDraft((prev) => ({ ...prev, [k]: v }))
@@ -727,43 +777,67 @@ export function RuntimePage() {
       requestCapture: { ...defaultRequestCapture(), ...prev.requestCapture, [k]: v },
     }))
 
-  const hasDraftChanges = savedDraft !== null && runtimeConfigDraftFingerprint(draft) !== runtimeConfigDraftFingerprint(savedDraft)
-
   const save = () => {
-    if (!hasDraftChanges) return
-    const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
-    if (invalidDefinedCacheRoute)
-      return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
-    // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
-    const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
-    if (forcedModelMappingProblem) {
-      setActiveSection('forcedModelMapping')
-      return toast.error(forcedModelMappingProblem)
+    if (!hasDraftChanges || conflict || !savedDraft) return
+    const problem = screeningOnly && screeningProblem(draft.requestScreening)
+    if (problem) {
+      setSearchParams({ panel: problem.panel, ...(problem.rule && { rule: problem.rule }),
+        ...(problem.channel && { channel: problem.channel }) }, { replace: true })
+      return toast.error(problem.message)
     }
-    const next = normalizeConfig(draft)
-    if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
-      return toast.error('临时冷却秒数不能大于最大冷却秒数')
-    if ([next.credentialRateLimitCooldownSecs, next.credentialServerErrorCooldownSecs, next.credentialNetworkErrorCooldownSecs, next.credentialStreamErrorCooldownSecs, next.credentialProtocolErrorCooldownSecs, next.credentialAuthErrorCooldownSecs].some((value) => value > next.credentialMaxCooldownSecs))
-      return toast.error('错误类型基础冷却秒数不能大于最大冷却秒数')
-    if (next.promptCacheCapJitterMinTokens > next.promptCacheCapJitterMaxTokens)
-      return toast.error('触顶扣减下限不能大于上限')
-    if (next.payloadGuardMaxBytes > 0 && next.payloadGuardMaxBytes < 65536)
-      return toast.error('处理阈值必须为 0 或不小于 65536 字节')
-    if (next.payloadGuardMaxBytes - next.payloadGuardSafetyMarginBytes < 65536 && next.payloadGuardMaxBytes > 0)
-      return toast.error('安全余量不能过大,处理阈值减去安全余量需不小于 65536 字节')
-    if (next.missingMaxTokens.defaultValue < 1 || next.missingMaxTokens.defaultValue > 200000)
-      return toast.error('缺失 max_tokens 的补充值必须在 1 到 200000 之间')
+    let next: RuntimeConfig
+    if (screeningOnly) {
+      next = {
+        ...draft,
+        requestScreening: loadedRequestScreening(draft.requestScreening, emptyRuntimeConfig.requestScreening),
+        reasoningExtractionGuard: {
+          enabled: Boolean(draft.reasoningExtractionGuard?.enabled),
+          mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit',
+        },
+      }
+    } else {
+      const invalidDefinedCacheRoute = (draft.definedCacheRoutes || []).find((route) => route.trim() && !normalizeDefinedCacheRoute(route))
+      if (invalidDefinedCacheRoute)
+        return toast.error('缓存策略里的 /dfcache 路径必须是 /dfcache/{name}，name 只能包含字母、数字、点、下划线或短横线')
+      // 先校验原始草稿：normalize 会丢掉不完整的规则和知识条目，直接保存会让用户误以为它们已生效。
+      const forcedModelMappingProblem = forcedModelMappingError(draft.forcedModelMapping)
+      if (forcedModelMappingProblem) {
+        setActiveSection('forcedModelMapping')
+        return toast.error(forcedModelMappingProblem)
+      }
+      next = normalizeConfig(draft)
+      if (next.credentialTransientCooldownSecs > next.credentialMaxCooldownSecs)
+        return toast.error('临时冷却秒数不能大于最大冷却秒数')
+      if ([next.credentialRateLimitCooldownSecs, next.credentialServerErrorCooldownSecs, next.credentialNetworkErrorCooldownSecs, next.credentialStreamErrorCooldownSecs, next.credentialProtocolErrorCooldownSecs, next.credentialAuthErrorCooldownSecs].some((value) => value > next.credentialMaxCooldownSecs))
+        return toast.error('错误类型基础冷却秒数不能大于最大冷却秒数')
+      if (next.promptCacheCapJitterMinTokens > next.promptCacheCapJitterMaxTokens)
+        return toast.error('触顶扣减下限不能大于上限')
+      if (next.payloadGuardMaxBytes > 0 && next.payloadGuardMaxBytes < 65536)
+        return toast.error('处理阈值必须为 0 或不小于 65536 字节')
+      if (next.payloadGuardMaxBytes - next.payloadGuardSafetyMarginBytes < 65536 && next.payloadGuardMaxBytes > 0)
+        return toast.error('安全余量不能过大,处理阈值减去安全余量需不小于 65536 字节')
+      if (next.missingMaxTokens.defaultValue < 1 || next.missingMaxTokens.defaultValue > 200000)
+        return toast.error('缺失 max_tokens 的补充值必须在 1 到 200000 之间')
+    }
     const editable = stripReadOnlyRuntimeFields(next)
     updateConfig.mutate(editable, {
-      onSuccess: () => {
-        setDraft(next)
-        setSavedDraft(next)
+      onSuccess: (data) => {
+        const saved = hydrateRuntimeConfig(data)
+        queryClient.setQueryData(['runtime-config'], data)
+        setDraft(saved)
+        setSavedDraft(saved)
+        setConflict(false)
+        updateConfig.reset()
         toast.success('配置已保存，新请求立即生效')
       },
       onError: (e) => {
+        if (screeningOnly) void config.refetch()
         const message = extractErrorMessage(e)
+        const ruleId = message.match(/规则 ([\w-]+) /)?.[1]
+        if (screeningOnly && ruleId && draft.requestScreening.rules.some(r => r.id === ruleId))
+          setSearchParams({ panel: 'rules', rule: ruleId }, { replace: true })
         // 后端校验强制收敛目标模型失败时，切到对应配置区方便修改。
-        if (message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
+        if (!screeningOnly && message.includes('强制模型收敛')) setActiveSection('forcedModelMapping')
         toast.error(`保存失败: ${message}`)
       },
     })
@@ -790,11 +864,17 @@ export function RuntimePage() {
   const payloadGuardMode = (draft.payloadGuardMode ?? 'preemptive') as PayloadGuardMode
   const imageProcessingMode = draft.imageProcessing?.mode ?? 'safe'
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
-  const saveDisabled = updateConfig.isPending || !hasDraftChanges
+  const saveDisabled = updateConfig.isPending || !hasDraftChanges || conflict
+
+  if (!screeningOnly && section === 'screening' && !hasDraftChanges) {
+    const destination = new URLSearchParams(searchParams)
+    destination.delete('section')
+    return <Navigate replace to={{ pathname: '/request-screening', search: destination.toString() }} />
+  }
 
   return (
     <PageContainer className="pb-24">
-      <PageHeader
+      {!screeningOnly && <PageHeader
         title="运行配置"
         subtitle="调度、限流、冷却、缓存与兼容等运行时参数，保存后新请求立即生效"
         actions={
@@ -811,7 +891,18 @@ export function RuntimePage() {
             </Button>
           </>
         }
-      />
+      />}
+
+      {conflict && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+        <span>运行配置已在其他位置更新。请先保留需要的草稿内容，再加载最新配置以免覆盖规则变更。</span>
+        <Button variant="outline" size="sm" onClick={() => {
+          if (!config.data || !window.confirm('重新加载会丢弃当前草稿，确认继续？')) return
+          const latest = hydrateRuntimeConfig(config.data)
+          setDraft(latest)
+          setSavedDraft(latest)
+          setConflict(false)
+        }}>加载最新配置</Button>
+      </div>}
 
       <ScoreProfileDialog
         open={scoreProfileOpen}
@@ -822,8 +913,8 @@ export function RuntimePage() {
         }}
       />
 
-      <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <aside className="min-w-0 rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
+      <div className={screeningOnly ? 'min-w-0' : 'grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]'}>
+        {!screeningOnly && <aside className="min-w-0 rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
           <div className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible" role="tablist" aria-label="运行配置分类">
             {runtimeSections.map((section) => {
               const active = section.key === activeSection
@@ -832,6 +923,7 @@ export function RuntimePage() {
                   key={section.key}
                   type="button"
                   role="tab"
+                  ref={active ? activeTab : undefined}
                   aria-selected={active}
                   className={`flex min-w-[12rem] items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors lg:min-w-0 ${
                     active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -853,10 +945,10 @@ export function RuntimePage() {
               )
             })}
           </div>
-        </aside>
+        </aside>}
 
         <section className="min-w-0 rounded-xl bg-card p-4 shadow-sm">
-          <div className="mb-5 flex items-start gap-3">
+          {activeSection !== 'screening' && <div className="mb-5 flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
               {activeMeta.icon}
             </span>
@@ -864,7 +956,7 @@ export function RuntimePage() {
               <h2 className="text-base font-semibold text-foreground">{activeMeta.title}</h2>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">{activeMeta.desc}</p>
             </div>
-          </div>
+          </div>}
 
           <div className="space-y-4">
             {activeSection === 'loadBalancing' && (
@@ -990,7 +1082,6 @@ export function RuntimePage() {
                 </div>
                 <NumField label="单请求最长排队等待" desc="一个请求最多等账号空闲多久；0 表示不限制。建议 30 到 60 秒，过载时快速返回，避免请求一直挂起。" value={draft.credentialDispatchMaxWaitSecs} min={0} suffix="秒" onChange={set('credentialDispatchMaxWaitSecs')} />
                 <NumField label="单会话单账号最大并发" desc="同一会话在绑定账号上最多同时跑几个请求，超出的临时借用其他账号，不改绑；没有其他空闲账号时仍用绑定账号。0 表示等于账号自身的并发上限。" value={draft.credentialSessionMaxConcurrentRequests} min={0} max={1000} suffix="个" onChange={set('credentialSessionMaxConcurrentRequests')} />
-                <TogField label="对话改走 Kiro 新域名" desc="默认关闭。打开后 IDE 端点的对话和联网搜索改发到 runtime.{区域}.kiro.dev，请求头不变；模型列表、额度查询、令牌刷新不受影响。注意：实测 FREE 账号打开后对话全部被新域名限流（429），打开前请先用自己的账号小范围验证。" checked={draft.kiroRuntimeDomainEnabled} onChange={set('kiroRuntimeDomainEnabled')} />
                 <NumField label="开始响应等待时间" desc="发给上游后，多久还没开始返回就认为超时；0 表示使用默认超时。" value={draft.kiroUpstreamResponseTimeoutSecs} min={0} suffix="秒" onChange={set('kiroUpstreamResponseTimeoutSecs')} />
                 <NumField label="流式静默超时" desc="流式响应长时间没有新内容时，结束本次请求。" value={draft.kiroUpstreamStreamIdleTimeoutSecs} min={0} suffix="秒" onChange={set('kiroUpstreamStreamIdleTimeoutSecs')} />
                 <NumField label="单次响应总时长上限" desc="一次上游响应最多持续多久；上游持续慢慢输出、一直不结束时，到点结束本次响应并释放账号并发。0 表示不限制；默认 3600 秒。" value={draft.kiroUpstreamStreamMaxDurationSecs} min={0} max={86400} suffix="秒" onChange={set('kiroUpstreamStreamMaxDurationSecs')} />
@@ -1018,11 +1109,6 @@ export function RuntimePage() {
                 <NumField label="本地 provider 尝试上限" desc="单次本地调用最多尝试多少个凭据；0 表示默认 3，且仍受共享硬上限约束。" value={draft.credentialRetryMaxAttempts} min={0} suffix="次" onChange={set('credentialRetryMaxAttempts')} />
                 <TogField label="提示逻辑错误换号" desc="开启后，部分模型已解析成功但上游返回提示/工具协议 400 的请求，会换未尝试账号重试。" checked={draft.credentialPromptLogicRetryEnabled} onChange={set('credentialPromptLogicRetryEnabled')} />
                 <NumField label="提示逻辑最多换号" desc="仅在上方开关开启时生效；0 表示默认 1 次。" value={draft.credentialPromptLogicRetryMaxAttempts} min={0} suffix="次" disabled={!draft.credentialPromptLogicRetryEnabled} onChange={set('credentialPromptLogicRetryMaxAttempts')} />
-                <TogField label="跨 Region 轮换（既有策略）" desc="同一协议端点按账号 Region 顺序在 us-east-1 / eu-central-1 间尝试；此开关与下方协议端点 fallback 分开生效。" checked={draft.kiroUpstreamRegionRotationEnabled} onChange={set('kiroUpstreamRegionRotationEnabled')} />
-                <TogField label="允许 Profile ARN 跨 Region" desc="默认关闭。仅当上方跨 Region 轮换也开启时才生效；打开后允许使用与 Profile ARN 所在 Region 不同的候选，可能导致上游拒绝。" checked={draft.kiroRegionProfileArnMismatchAllowed} disabled={!draft.kiroUpstreamRegionRotationEnabled} onChange={set('kiroRegionProfileArnMismatchAllowed')} />
-                <TogField label="狂暴模式（429 暴力轮换）" desc="仅作用于本地账号。开启后遇到普通 429 会优先换号重试，把所有账号轮一遍后再换端点，直到成功或轮次耗尽。会显著放大上游请求量，默认关闭。风控型 429 与带 Retry-After 的 429 不受影响。" checked={draft.localBerserkModeEnabled} onChange={set('localBerserkModeEnabled')} />
-                <NumField label="狂暴模式最多轮换几轮" desc="仅在狂暴模式开启时生效。一轮 = 所有账号 × 所有端点各试一遍。" value={draft.localBerserkMaxRounds} min={1} max={10} suffix="轮" disabled={!draft.localBerserkModeEnabled} onChange={set('localBerserkMaxRounds')} />
-                <NumField label="狂暴模式轮次间隔" desc="仅在狂暴模式开启时生效。同一轮内换号不等待；只有进入下一轮时才退避这么久。0 表示完全不等待。" value={draft.localBerserkRoundDelayMs} min={0} max={60000} suffix="毫秒" disabled={!draft.localBerserkModeEnabled} onChange={set('localBerserkRoundDelayMs')} />
                 <NumField label="异常并发自动回收" desc="请求长时间没有结束时自动释放占用，避免账号并发数被卡住；0 表示关闭。" value={draft.credentialInFlightLeaseMaxSecs} min={0} suffix="秒" onChange={set('credentialInFlightLeaseMaxSecs')} />
               </TwoCol>
             )}
@@ -1156,8 +1242,8 @@ export function RuntimePage() {
                     onChange={setExternalPools('externalPoolDispatchMaxWaitSecs')}
                   />
                   <NumField
-                    label="外部池最多故障转移"
-                    desc="同一请求在多个外部池之间最多尝试多少次；0 表示不重试其它外部池。"
+                    label="外部池最多尝试"
+                    desc="含首个账号。0 表示自动换池，连续同类失败时短暂跳过失败备选。1 表示仅尝试一个账号。"
                     value={draft.externalPools.externalPoolRetryMaxAttempts}
                     min={0}
                     max={10_000}
@@ -1189,7 +1275,7 @@ export function RuntimePage() {
                   </label>
                   <NumField
                     label="同池重试次数"
-                    desc="命中下面状态码时，先在同一个外部池上重试；重试耗尽后才冷却并尝试其他外部池。"
+                    desc="0 关闭。开启后，命中可重试状态码时在同一账号最多重试 1 次。自动换池模式下，连续同类失败会暂停同池重试。"
                     value={draft.externalPools.externalPoolSamePoolRetryCount}
                     min={0}
                     max={10}
@@ -1799,8 +1885,19 @@ export function RuntimePage() {
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
+            {activeSection === 'accountProtection' && (
+              <AccountProtectionSection draft={draft} setConfig={set} />
+            )}
+
             {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
-            {activeSection === 'screening' && <RequestScreeningSection value={draft.requestScreening} onChange={set('requestScreening')} />}
+            {activeSection === 'screening' && savedDraft && <RequestScreeningSection
+              value={draft.requestScreening} saved={savedDraft.requestScreening} onChange={set('requestScreening')}
+              guard={draft.reasoningExtractionGuard} savedGuard={savedDraft.reasoningExtractionGuard} setGuard={set('reasoningExtractionGuard')}
+              reset={() => setDraft(current => ({
+                ...current, requestScreening: savedDraft.requestScreening, reasoningExtractionGuard: savedDraft.reasoningExtractionGuard,
+              }))}
+              save={save} saveDisabled={saveDisabled} saving={updateConfig.isPending} conflict={conflict}
+            />}
 
           {activeSection === 'compat' && (
               <div className="space-y-4">
@@ -1821,24 +1918,6 @@ export function RuntimePage() {
                         : draft.compatProfile === 'anthropic-strict'
                           ? '尽量保持 Anthropic 原始接口格式，少做兼容修正。'
                           : '保留更多排查信息，适合本地调试，不建议用于正式流量。'}
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold">Kiro 工作模式</div>
-                    <Select value={draft.kiroAgentModeStrategy} onValueChange={(v) => set('kiroAgentModeStrategy')(v as KiroAgentModeStrategy)}>
-                      <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="vibe">Vibe</SelectItem>
-                        <SelectItem value="spec">Spec</SelectItem>
-                        <SelectItem value="auto">自动</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs leading-5 text-muted-foreground">
-                      {draft.kiroAgentModeStrategy === 'auto'
-                        ? '根据请求内容自动选择工作方式。'
-                        : draft.kiroAgentModeStrategy === 'spec'
-                          ? '偏向规格化流程，适合明确需求和分步骤实现。'
-                          : '偏向自由对话流程，适合快速探索和直接执行。'}
                     </p>
                   </div>
                   <div className="space-y-1.5">
@@ -1930,17 +2009,6 @@ export function RuntimePage() {
                 <TwoCol>
                   <TogField label="显示处理告警" desc="把代理处理中的提醒返回给客户端，方便排查问题。" checked={draft.exposeProxyWarnings} onChange={set('exposeProxyWarnings')} />
                 </TwoCol>
-                <TwoCol>
-                  <TogField label="拒绝索要内部思考" desc="只检查当前用户消息。明确索要思维链时直接拒绝，不调用模型；默认关闭。忽略代码、引用、历史和工具结果。" checked={draft.reasoningExtractionGuard?.enabled ?? false} onChange={(enabled) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, mode: draft.reasoningExtractionGuard?.mode ?? 'explicit', enabled })} />
-                  <div className="space-y-1.5">
-                    <div className="text-sm font-semibold">思考索取判断标准</div>
-                    <Select disabled={!draft.reasoningExtractionGuard?.enabled} value={draft.reasoningExtractionGuard?.mode ?? 'explicit'} onValueChange={(mode) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, enabled: draft.reasoningExtractionGuard?.enabled ?? false, mode: mode as 'explicit' | 'extended' })}>
-                      <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
-                      <SelectContent><SelectItem value="explicit">明确索取内部思考（推荐）</SelectItem><SelectItem value="extended">扩展识别推理轨迹</SelectItem></SelectContent>
-                    </Select>
-                    <p className="text-xs leading-5 text-muted-foreground">明确模式要求“展示、输出”等指令与“思维链、内部推理”等目标同时出现。扩展模式还识别“完整推理过程、your thought process”等表达，误判可能更高。正常解题步骤、概念讨论和否定要求允许通过。</p>
-                  </div>
-                </TwoCol>
                 <div className="space-y-4 border-t border-border/70 pt-4">
                   <TogField
                     label="请求诊断抓取"
@@ -2007,7 +2075,8 @@ export function RuntimePage() {
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-semibold">
-              {hasDraftChanges ? '运行配置有未保存改动' : '运行配置已是最新'}
+              {screeningOnly ? hasDraftChanges ? '请求筛查有未保存改动' : '请求筛查配置已保存'
+                : hasDraftChanges ? '运行配置有未保存改动' : '运行配置已是最新'}
             </div>
             <div className="mt-0.5 text-xs text-muted-foreground">保存后，新的请求会立即使用这些配置。</div>
           </div>

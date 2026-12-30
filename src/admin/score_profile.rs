@@ -313,3 +313,35 @@ pub fn apply(config: &mut Config) -> usize {
 
     before.iter().filter(|row| row.changed).count()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_score_profile_preserves_text_image_and_thinking_settings_on_reload() {
+        let mut config = Config::default();
+        config.body_conversion.official_thinking_timeline = true;
+        apply(&mut config);
+        let config: Config = serde_json::from_value(serde_json::to_value(config).unwrap()).unwrap();
+        let mapping = &config.forced_model_mapping;
+        assert_eq!(mapping.default_target, "qwen3-coder-next");
+        assert!(mapping.image_routing.enabled);
+        assert_eq!(mapping.image_routing.target, "claude-haiku-4-5");
+        assert_eq!(mapping.image_routing.text_only_models, ["qwen3-coder-next"]);
+        assert!(config.body_conversion.official_thinking_timeline);
+        assert!(config.body_conversion.synthetic_thinking_signatures);
+        assert!(config.route_features.defaults.model_driven_web_search);
+        for model in [
+            "claude-opus-5-5",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5",
+            "claude-fable-5-2",
+        ] {
+            let target =
+                crate::anthropic::forced_model::resolve_forced_target(model, mapping).unwrap();
+            assert_eq!(target.target_model, "qwen3-coder-next");
+            assert_eq!(target.display_id, model);
+        }
+    }
+}

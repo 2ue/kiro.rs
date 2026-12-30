@@ -132,7 +132,7 @@ fn transform_fallback(model: &str, config: ModelProcessingConfig<'_>) -> String 
     }
 }
 
-fn model_mapping_target(rules: &[ModelMappingRule], model: &str) -> Option<String> {
+pub(crate) fn model_mapping_target(rules: &[ModelMappingRule], model: &str) -> Option<String> {
     let source = crate::model::model_identity::canonical_model_id(model);
     if source.is_empty() {
         return None;

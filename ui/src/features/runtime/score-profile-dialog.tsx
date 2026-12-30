@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -78,7 +78,9 @@ export function ScoreProfileDialog({
   onOpenChange: (open: boolean) => void
   onApplied?: () => void
 }) {
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const loadRevision = useRef(0)
   const [applying, setApplying] = useState(false)
   const [rows, setRows] = useState<ScoreProfileRow[]>([])
   const [pending, setPending] = useState(0)
@@ -86,27 +88,30 @@ export function ScoreProfileDialog({
   const [applied, setApplied] = useState<ScoreProfileApplyResponse | null>(null)
   const [restoring, setRestoring] = useState<string | null>(null)
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    const revision = ++loadRevision.current
     setLoading(true)
+    setLoadError(null)
     try {
       const data = await getScoreProfile()
+      if (revision !== loadRevision.current) return
       setRows(data.rows)
       setPending(data.pending)
       setBackups(data.backups)
     } catch (error) {
-      toast.error(extractErrorMessage(error))
+      if (revision === loadRevision.current) setLoadError(extractErrorMessage(error))
     } finally {
-      setLoading(false)
+      if (revision === loadRevision.current) setLoading(false)
     }
-  }
+  }, [])
 
-  const handleOpenChange = (next: boolean) => {
-    onOpenChange(next)
-    if (next) {
-      setApplied(null)
-      void load()
-    }
-  }
+  // The parent opens this controlled dialog directly, without a DialogTrigger.
+  useEffect(() => {
+    if (!open) return
+    setApplied(null)
+    void load()
+    return () => { loadRevision.current += 1 }
+  }, [open, load])
 
   const handleApply = async () => {
     setApplying(true)
@@ -145,7 +150,7 @@ export function ScoreProfileDialog({
   const doneRows = rows.filter((row) => !row.changed)
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -160,6 +165,13 @@ export function ScoreProfileDialog({
           {loading ? (
             <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
               <Spinner /> 正在读取当前配置与满分配置的差异…
+            </div>
+          ) : loadError !== null ? (
+            <div role="alert" className="space-y-2 py-4 text-sm">
+              <p>无法读取配置差异，{loadError}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+                重新读取
+              </Button>
             </div>
           ) : (
             <>
@@ -259,7 +271,7 @@ export function ScoreProfileDialog({
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-          <Button type="button" disabled={loading || applying} onClick={() => void handleApply()}>
+          <Button type="button" disabled={loading || loadError !== null || applying} onClick={() => void handleApply()}>
             {applying ? <Spinner /> : <Sparkles className="size-4" />}
             {applying ? '正在应用…' : '确认覆盖并备份'}
           </Button>

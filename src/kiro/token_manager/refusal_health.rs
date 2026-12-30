@@ -1,4 +1,5 @@
 use super::*;
+use crate::kiro::model::credentials::API_PAYMENT_REQUIRED;
 use serde::{Deserialize, Serialize};
 
 const MAX_TRACKED_REFUSALS: usize = 4_096;
@@ -22,7 +23,7 @@ impl Default for RefusalProtectionConfig {
             enabled: true,
             cooldown_seconds: 30,
             model_discovery_enabled: true,
-            discovery_min_interval_seconds: 60,
+            discovery_min_interval_seconds: 300,
             discovery_timeout_seconds: 10,
             raw_detail_max_bytes: 4_096,
             dedup_window_seconds: 60,
@@ -33,7 +34,8 @@ impl Default for RefusalProtectionConfig {
 impl RefusalProtectionConfig {
     pub fn normalized(mut self) -> Self {
         self.cooldown_seconds = self.cooldown_seconds.clamp(1, 3_600);
-        self.discovery_min_interval_seconds = self.discovery_min_interval_seconds.clamp(30, 86_400);
+        self.discovery_min_interval_seconds =
+            self.discovery_min_interval_seconds.clamp(300, 86_400);
         self.discovery_timeout_seconds = self.discovery_timeout_seconds.clamp(1, 60);
         self.raw_detail_max_bytes = self.raw_detail_max_bytes.clamp(256, 8_192);
         self.dedup_window_seconds = self.dedup_window_seconds.clamp(1, 3_600);
@@ -57,9 +59,10 @@ pub(super) struct RefusalHealthState {
 pub(crate) struct ModelAccessReview {
     pub credential: KiroCredentials,
     pub runtime_generation: u64,
+    payment_required: bool,
 }
 
-pub(crate) type ModelAccessObserver = Box<dyn Fn(u64) + Send + Sync>;
+pub(crate) type ModelAccessObserver = Box<dyn Fn(ModelAccessReview) + Send + Sync>;
 
 fn bounded_detail(detail: &str, max_bytes: usize) -> String {
     let mut end = detail.len().min(max_bytes);
@@ -70,30 +73,41 @@ fn bounded_detail(detail: &str, max_bytes: usize) -> String {
 }
 
 fn catalog_contains_claude(model_ids: &[String]) -> anyhow::Result<bool> {
-    let mut has_claude = false;
+    let mut unknown_claude_identifier = false;
     for id in model_ids {
-        if crate::anthropic::model_capabilities::is_recognized_claude_model(id) {
-            has_claude = true;
-            continue;
+        let id = id.trim();
+        if id.is_empty() {
+            anyhow::bail!("empty model ID cannot confirm a complete model catalog");
         }
-        let id = id.to_ascii_lowercase();
-        if ![
-            "deepseek-",
-            "qwen",
-            "glm-",
-            "minimax-",
-            "kimi-",
-            "gpt-",
-            "gemini-",
-            "nova-",
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix))
-        {
-            anyhow::bail!("unrecognized model namespace cannot confirm a complete model catalog");
+        if crate::anthropic::model_capabilities::is_recognized_claude_model(id) {
+            return Ok(true);
+        } else if id.to_ascii_lowercase().contains("claude") {
+            // The ListAvailableModels transport already validates the complete paginated
+            // response. An unfamiliar non-Claude provider name says nothing about whether
+            // Claude is present, but an unfamiliar Claude-looking name must not be treated as
+            // evidence that the account has lost Claude.
+            unknown_claude_identifier = true;
         }
     }
-    Ok(has_claude)
+    if unknown_claude_identifier {
+        anyhow::bail!("unrecognized Claude model identifier cannot confirm Claude availability");
+    }
+    Ok(false)
+}
+
+fn fresh_verified_catalog_mentions_claude(credential: &KiroCredentials) -> bool {
+    let fresh = credential
+        .verified_model_catalog_expires_at_ms
+        .is_some_and(|expires| expires > Utc::now().timestamp_millis());
+    fresh
+        && credential
+            .verified_model_catalog
+            .as_ref()
+            .is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|id| id.to_ascii_lowercase().contains("claude"))
+            })
 }
 
 fn non_claude_catalog_remains_servable(forced_enabled: bool, model_ids: &[String]) -> bool {
@@ -105,14 +119,46 @@ impl MultiTokenManager {
         let _ = self.model_access_observer.set(observer);
     }
 
+    pub(crate) fn request_model_access_review(&self, id: u64) {
+        self.start_model_access_review(id, false);
+    }
+
+    pub(crate) fn request_payment_required_review(&self, id: u64) {
+        self.start_model_access_review(id, true);
+    }
+
+    fn start_model_access_review(&self, id: u64, payment_required: bool) {
+        let enabled = self
+            .runtime_config_snapshot()
+            .refusal_protection
+            .clone()
+            .normalized()
+            .model_discovery_enabled;
+        if enabled
+            && let Some(observer) = self.model_access_observer.get()
+            && let Some(mut review) = self.model_access_review_snapshot(id)
+        {
+            review.payment_required = payment_required;
+            observer(review);
+        }
+    }
+
     pub(crate) fn model_access_review_snapshot(&self, id: u64) -> Option<ModelAccessReview> {
         self.entries
             .lock()
             .iter()
-            .find(|entry| entry.id == id && !entry.disabled)
+            .find(|entry| {
+                entry.id == id
+                    && !entry.disabled
+                    // A complete Claude-positive catalog is cached for five minutes by
+                    // apply_model_access_review. A refusal during that window is not a reason
+                    // to issue another ListAvailableModels fan-out for the same account.
+                    && !fresh_verified_catalog_mentions_claude(&entry.credentials)
+            })
             .map(|entry| ModelAccessReview {
                 credential: entry.credentials.clone(),
                 runtime_generation: entry.runtime_generation,
+                payment_required: false,
             })
     }
 
@@ -120,6 +166,7 @@ impl MultiTokenManager {
         self.redis_store.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn report_refusal(
         &self,
         id: u64,
@@ -127,17 +174,35 @@ impl MultiTokenManager {
         raw: serde_json::Value,
         model_access_restricted: bool,
     ) {
+        let policy = self
+            .runtime_config_snapshot()
+            .request_screening
+            .session_protection
+            .clone();
+        self.report_refusal_with_content_policy(
+            id,
+            request_id,
+            raw,
+            model_access_restricted,
+            Some(policy),
+        );
+    }
+
+    pub(crate) fn report_refusal_with_content_policy(
+        &self,
+        id: u64,
+        request_id: &str,
+        raw: serde_json::Value,
+        model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
+    ) {
         let config = self
             .runtime_config_snapshot()
             .refusal_protection
             .clone()
             .normalized();
         let now = Instant::now();
-        let protection = self
-            .runtime_config_snapshot()
-            .request_screening
-            .session_protection
-            .clone();
+        let protection = content_policy.unwrap_or_default();
         let metadata =
             serde_json::from_value::<crate::kiro::model::events::MetadataEvent>(raw.clone()).ok();
         if protection.enabled
@@ -243,11 +308,8 @@ impl MultiTokenManager {
                     .await
             });
         }
-        if model_access_restricted
-            && config.model_discovery_enabled
-            && let Some(observer) = self.model_access_observer.get()
-        {
-            observer(id);
+        if model_access_restricted && config.model_discovery_enabled {
+            self.request_model_access_review(id);
         }
     }
 
@@ -320,12 +382,20 @@ impl MultiTokenManager {
         }) {
             return Ok(false);
         }
-        let expected_revision = review.credential.storage_revision;
         let mut credential = review.credential;
         credential.verified_model_catalog = Some(model_ids.clone());
         credential.verified_model_catalog_expires_at_ms =
             Some(Utc::now().timestamp_millis().saturating_add(300_000));
         credential.disabled = !has_servable_models;
+        // Keep the two searchable tags, catalog and disable reason in one fenced write.
+        // A 402 alone cannot establish the absence of Claude or of a usable forced target.
+        if review.payment_required && credential.disabled {
+            credential.tags.extend([
+                DisabledReason::NoClaudeModels.as_str().to_owned(),
+                API_PAYMENT_REQUIRED.to_owned(),
+            ]);
+            credential.normalize_tags().map_err(anyhow::Error::msg)?;
+        }
         let outcome = store
             .update_credential_with_runtime_patch_cas(
                 &credential,
@@ -352,26 +422,66 @@ impl MultiTokenManager {
         else {
             return Ok(false);
         };
-        {
+        let clear_disabled_request_state = {
             let mut entries = self.entries.lock();
-            let Some(entry) = entries.iter_mut().find(|entry| {
-                entry.id == id
-                    && entry.runtime_generation == review.runtime_generation
-                    && entry.credentials.storage_revision == expected_revision
-            }) else {
-                return Ok(false);
-            };
-            entry.credentials = credential;
-            Self::apply_runtime_mutation_result_to_entry(entry, &runtime);
-        }
-        if !has_servable_models {
+            entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .is_some_and(|entry| {
+                    Self::apply_committed_model_access_review(entry, credential, &runtime)
+                })
+        };
+        if clear_disabled_request_state {
             self.clear_disabled_credential_request_state(id);
         }
+        // The transaction has committed even when a newer local Admin update
+        // won before this projection. Always publish the committed change;
+        // skipping this event would leave other instances on the old catalog.
         self.invalidate_model_capability_cohorts();
         self.publish_credentials_changed("credential_no_claude_models");
         self.notify_dispatch_state_changed();
-        store.record_credential_event(Some(id), "model_access_review", Some(if has_claude { "claude_models_available" } else if has_servable_models { "non_claude_models_available" } else { "NoClaudeModels" }), serde_json::json!({"models":model_ids,"complete":true,"source":"model_access_restricted_review"})).await?;
+        let reason = if has_claude {
+            "claude_models_available"
+        } else if has_servable_models {
+            "non_claude_models_available"
+        } else {
+            DisabledReason::NoClaudeModels.as_str()
+        };
+        let source = if review.payment_required {
+            API_PAYMENT_REQUIRED
+        } else {
+            "model_access_restricted_review"
+        };
+        store
+            .record_credential_event(
+                Some(id),
+                "model_access_review",
+                Some(reason),
+                serde_json::json!({"models":model_ids,"complete":true,"source":source}),
+            )
+            .await?;
         Ok(true)
+    }
+
+    /// Projects a committed CAS result without overwriting a newer local edit.
+    /// Neutral runtime updates or a reload can advance the entry while the
+    /// catalog transaction is in flight, so matching its original generation
+    /// and revision is too strict after commit.
+    fn apply_committed_model_access_review(
+        entry: &mut CredentialEntry,
+        credential: KiroCredentials,
+        runtime: &CredentialRuntimeStateMutationResult,
+    ) -> bool {
+        if credential.storage_revision < entry.credentials.storage_revision
+            || runtime.state.generation < entry.runtime_generation
+        {
+            return false;
+        }
+        entry.credentials = credential;
+        Self::apply_runtime_mutation_result_to_entry(entry, runtime);
+        entry.disabled
+            && entry.disabled_reason == Some(DisabledReason::NoClaudeModels)
+            && entry.runtime_generation == runtime.state.generation
     }
 }
 
@@ -405,6 +515,122 @@ mod tests {
             false,
             &["qwen3-coder-next".into()]
         ));
+    }
+
+    #[test]
+    fn model_discovery_interval_has_a_per_account_five_minute_floor() {
+        assert_eq!(
+            RefusalProtectionConfig::default()
+                .normalized()
+                .discovery_min_interval_seconds,
+            300
+        );
+        assert_eq!(
+            RefusalProtectionConfig {
+                discovery_min_interval_seconds: 30,
+                ..Default::default()
+            }
+            .normalized()
+            .discovery_min_interval_seconds,
+            300
+        );
+    }
+
+    #[test]
+    fn model_access_review_observer_honors_the_discovery_switch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let manager = manager();
+        manager
+            .update_runtime_config(|config| {
+                config.refusal_protection.model_discovery_enabled = false;
+            })
+            .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        manager.set_model_access_observer(Box::new(move |review| {
+            assert_eq!(review.credential.id, Some(1));
+            assert!(!review.payment_required);
+            observed.fetch_add(1, Ordering::Relaxed);
+        }));
+        manager.request_model_access_review(1);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        manager
+            .update_runtime_config(|config| {
+                config.refusal_protection.model_discovery_enabled = true;
+            })
+            .unwrap();
+        manager.request_model_access_review(1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn committed_model_review_reconciles_equal_snapshot_and_preserves_newer_admin_edits() {
+        let manager = manager();
+        let mut entries = manager.entries.lock();
+        let entry = &mut entries[0];
+        entry.credentials.storage_revision = 4;
+        entry.runtime_generation = 10;
+        entry.runtime_revision = 20;
+
+        let mut committed = entry.credentials.clone();
+        committed.storage_revision = 5;
+        committed.disabled = true;
+        committed.verified_model_catalog = Some(vec!["grok-4.7".into(), "amazon-ergo".into()]);
+        let runtime = CredentialRuntimeStateMutationResult {
+            state: CredentialRuntimeStateRow {
+                disabled_reason: Some("NoClaudeModels".into()),
+                generation: 11,
+                revision: 21,
+                ..Default::default()
+            },
+            credential_disabled: true,
+            applied: true,
+        };
+        assert!(MultiTokenManager::apply_committed_model_access_review(
+            entry,
+            committed.clone(),
+            &runtime,
+        ));
+        assert!(entry.disabled);
+        assert_eq!(entry.disabled_reason, Some(DisabledReason::NoClaudeModels));
+        assert_eq!(entry.credentials.storage_revision, 5);
+
+        // A notification reload may already have installed the same committed
+        // result. Reapplying it is safe and must not be reported as stale.
+        assert!(MultiTokenManager::apply_committed_model_access_review(
+            entry,
+            committed.clone(),
+            &runtime,
+        ));
+
+        // A newer Admin enable clears the verified catalog and wins over the
+        // older automatic disable, including its Redis dispatch cleanup.
+        entry.credentials.storage_revision = 6;
+        entry.credentials.disabled = false;
+        entry.credentials.verified_model_catalog = None;
+        entry.disabled = false;
+        entry.disabled_reason = None;
+        entry.runtime_generation = 12;
+        entry.runtime_revision = 22;
+        assert!(!MultiTokenManager::apply_committed_model_access_review(
+            entry,
+            committed.clone(),
+            &runtime,
+        ));
+        assert!(!entry.disabled);
+        assert!(entry.credentials.verified_model_catalog.is_none());
+        assert_eq!(entry.credentials.storage_revision, 6);
+
+        // A generation-fenced local mutation must also survive even before
+        // its credential revision projection arrives.
+        entry.credentials.storage_revision = 4;
+        assert!(!MultiTokenManager::apply_committed_model_access_review(
+            entry, committed, &runtime,
+        ));
+        assert!(!entry.disabled);
+        assert_eq!(entry.runtime_generation, 12);
     }
 
     #[test]
@@ -527,22 +753,91 @@ mod tests {
     }
 
     #[test]
-    fn model_catalog_absence_is_only_confirmed_for_recognized_complete_entries() {
+    fn complete_model_catalog_detection_ignores_unrelated_provider_names() {
         assert!(!catalog_contains_claude(&[]).unwrap());
         assert!(!catalog_contains_claude(&["qwen3-coder".to_string()]).unwrap());
         assert!(
             catalog_contains_claude(&["claude-sonnet-4.6".to_string(), "qwen3-coder".to_string()])
                 .unwrap()
         );
-        for ids in [
-            vec!["unexpected-provider/claude".to_string()],
-            vec![
-                "claude-sonnet-4.6".to_string(),
-                "new-model-unknown".to_string(),
-            ],
-        ] {
-            assert!(catalog_contains_claude(&ids).is_err());
+        // These exact complete catalogs were observed in K1. The old exhaustive provider
+        // allowlist rejected amazon-ergo, grok-4.7, and auto, which prevented both correct
+        // Claude-positive and Claude-negative reviews from ever being applied.
+        let no_claude = [
+            "amazon-ergo",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "grok-4.7",
+            "kimi-k3",
+            "deepseek-3.2",
+            "minimax-m2.5",
+            "minimax-m2.1",
+            "glm-5",
+            "qwen3-coder-next",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        assert!(!catalog_contains_claude(&no_claude).unwrap());
+
+        let with_claude = [
+            "auto",
+            "claude-opus-5.5",
+            "claude-sonnet-5.5",
+            "claude-haiku-5.5",
+            "amazon-ergo",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "grok-4.7",
+            "kimi-k3",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-opus-4.8",
+            "claude-opus-4.7",
+            "claude-opus-4.6",
+            "claude-sonnet-4.6",
+            "claude-opus-4.5",
+            "claude-sonnet-4.5",
+            "claude-haiku-4.5",
+            "deepseek-3.2",
+            "minimax-m2.5",
+            "minimax-m2.1",
+            "glm-5",
+            "qwen3-coder-next",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        assert!(catalog_contains_claude(&with_claude).unwrap());
+        assert!(catalog_contains_claude(&["future-claude-generation".to_string()]).is_err());
+        assert!(catalog_contains_claude(&[" ".to_string()]).is_err());
+    }
+
+    #[test]
+    fn model_access_review_reuses_a_fresh_claude_positive_catalog() {
+        let manager = manager();
+        {
+            let mut entries = manager.entries.lock();
+            entries[0].credentials.verified_model_catalog =
+                Some(vec!["claude-sonnet-5.5".into(), "amazon-ergo".into()]);
+            entries[0].credentials.verified_model_catalog_expires_at_ms =
+                Some(Utc::now().timestamp_millis() + 60_000);
         }
+        assert!(manager.model_access_review_snapshot(1).is_none());
+
+        manager.entries.lock()[0]
+            .credentials
+            .verified_model_catalog_expires_at_ms = Some(Utc::now().timestamp_millis() - 1);
+        assert!(manager.model_access_review_snapshot(1).is_some());
+
+        manager.entries.lock()[0]
+            .credentials
+            .verified_model_catalog_expires_at_ms = Some(Utc::now().timestamp_millis() + 60_000);
+        manager.entries.lock()[0].credentials.verified_model_catalog =
+            Some(vec!["future-claude-generation".into()]);
+        // An unfamiliar Claude-looking entry is inconclusive, so keep the account and avoid
+        // repeated catalog queries until the saved verification expires.
+        assert!(manager.model_access_review_snapshot(1).is_none());
     }
 
     #[test]

@@ -36,7 +36,8 @@ use common::auth::RequestApiKeyStore;
 use external_pool::ExternalPoolManager;
 use futures::StreamExt;
 use kiro::endpoint::{
-    AmazonqEndpoint, CliEndpoint, CodewhispererEndpoint, IdeEndpoint, KiroEndpoint, RuntimeEndpoint,
+    AmazonqEndpoint, CliEndpoint, CodewhispererEndpoint, IdeEndpoint, KiroEndpoint,
+    ResponsesEndpoint, RuntimeEndpoint,
 };
 use kiro::provider::KiroProvider;
 use kiro::token_manager::MultiTokenManager;
@@ -458,18 +459,25 @@ async fn async_main() {
         endpoints.insert(amazonq.name().to_string(), Arc::new(amazonq));
         let runtime = RuntimeEndpoint::new();
         endpoints.insert(runtime.name().to_string(), Arc::new(runtime));
+        let responses = ResponsesEndpoint::new();
+        endpoints.insert(responses.name().to_string(), Arc::new(responses));
+        let cli_responses = ResponsesEndpoint::cli();
+        endpoints.insert(cli_responses.name().to_string(), Arc::new(cli_responses));
+        let ide_responses = ResponsesEndpoint::ide();
+        endpoints.insert(ide_responses.name().to_string(), Arc::new(ide_responses));
     }
 
-    // 校验默认端点存在
-    if !endpoints.contains_key(&config.default_endpoint) {
-        tracing::error!("默认端点 \"{}\" 未注册", config.default_endpoint);
+    // 校验默认端点存在（端点族按协议版本解析后校验）
+    let resolved_default_endpoint = config.resolve_default_endpoint();
+    if !endpoints.contains_key(&resolved_default_endpoint) {
+        tracing::error!("默认端点 \"{}\" 未注册", resolved_default_endpoint);
         std::process::exit(1);
     }
 
     // 校验所有凭据声明的端点都已注册
     for cred in &credentials_list {
-        let name = cred.endpoint.as_deref().unwrap_or(&config.default_endpoint);
-        if !endpoints.contains_key(name) {
+        let name = config.resolve_endpoint_for_credentials(cred);
+        if !endpoints.contains_key(&name) {
             tracing::error!(
                 "凭据 id={:?} 指定了未知端点 \"{}\"（已注册: {:?}）",
                 cred.id,
@@ -600,7 +608,7 @@ async fn async_main() {
         token_manager.clone(),
         proxy_config.clone(),
         endpoints,
-        config.default_endpoint.clone(),
+        resolved_default_endpoint.clone(),
     );
     let kiro_provider = Arc::new(kiro_provider);
     kiro_provider.attach_runtime();
@@ -1582,6 +1590,19 @@ fn spawn_redis_runtime_event_listener(
     request_admission: Arc<anthropic::request_admission::RequestAdmissionController>,
     health: Arc<RuntimeEventHealth>,
 ) -> tokio::task::JoinHandle<()> {
+    let pools = Arc::downgrade(&external_pool_manager);
+    let reload_key_store = request_api_key_store.clone();
+    let reload_admission = request_admission.clone();
+    let reload_admin_key_store = admin_api_key_store.clone();
+    token_manager.set_runtime_reload_observer(Box::new(move |previous, config| {
+        if config.external_pools != previous.external_pools
+            && let Some(pools) = pools.upgrade()
+        {
+            pools.invalidate_external_pool_policy_state();
+        }
+        apply_request_api_key_runtime(config, &reload_key_store, &reload_admission);
+        refresh_admin_api_key_from_runtime_config(config, &reload_admin_key_store);
+    }));
     tokio::spawn(async move {
         loop {
             let config_channel = redis_store.runtime_config_changed_channel();
@@ -1631,24 +1652,8 @@ fn spawn_redis_runtime_event_listener(
                                 }
                                 continue;
                             }
-                            let previous_external_pools =
-                                token_manager.runtime_config().external_pools;
                             match token_manager.reload_runtime_config_from_postgres() {
                                 Ok(true) => {
-                                    let config = token_manager.runtime_config();
-                                    if config.external_pools != previous_external_pools {
-                                        external_pool_manager
-                                            .invalidate_external_pool_policy_state();
-                                    }
-                                    apply_request_api_key_runtime(
-                                        &config,
-                                        &request_api_key_store,
-                                        &request_admission,
-                                    );
-                                    refresh_admin_api_key_from_runtime_config(
-                                        &config,
-                                        &admin_api_key_store,
-                                    );
                                     tracing::info!(payload, "已根据 Redis 通知热加载运行配置");
                                 }
                                 Ok(false) => tracing::debug!(payload, "收到运行配置通知，但未执行热加载"),
@@ -1677,27 +1682,8 @@ fn spawn_redis_runtime_event_listener(
                         if let Err(err) = token_manager.reload_kiro_version_state_from_postgres().await {
                             tracing::warn!("定时热加载 Kiro 版本状态失败: {}", err);
                         }
-                        let previous_external_pools =
-                            token_manager.runtime_config().external_pools;
-                        match token_manager.reload_runtime_config_from_postgres() {
-                            Ok(true) => {
-                                let config = token_manager.runtime_config();
-                                if config.external_pools != previous_external_pools {
-                                    external_pool_manager
-                                        .invalidate_external_pool_policy_state();
-                                }
-                                apply_request_api_key_runtime(
-                                    &config,
-                                    &request_api_key_store,
-                                    &request_admission,
-                                );
-                                refresh_admin_api_key_from_runtime_config(
-                                    &config,
-                                    &admin_api_key_store,
-                                );
-                            }
-                            Ok(false) => {}
-                            Err(err) => tracing::warn!("定时热加载运行配置失败: {}", err),
+                        if let Err(err) = token_manager.reload_runtime_config_from_postgres() {
+                            tracing::warn!("定时热加载运行配置失败: {}", err);
                         }
                         credentials_reload.request(token_manager.clone(), "periodic".to_string());
                     }

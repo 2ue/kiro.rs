@@ -137,33 +137,19 @@ impl CompiledSequence {
             else {
                 continue;
             };
-            if blocks.len() > 128 {
-                return None;
-            }
             for block in blocks.iter().filter(|block| block.kind == "tool_use") {
                 if let Some(id) = &block.id {
                     *call_counts.entry(id.to_string()).or_default() += 1;
-                    if call_counts.len() > 4096 {
-                        return None;
-                    }
                 }
             }
         }
         let mut calls = HashMap::<String, Option<ToolCall>>::new();
         let mut fragments = Vec::new();
-        let mut content_bytes = 0usize;
         for (message_index, message) in messages.iter().enumerate().take(current) {
             let blocks = serde_json::from_str::<Vec<EvidenceBlock<'_>>>(message.content.get()).ok();
-            if blocks.as_ref().is_some_and(|blocks| blocks.len() > 128) {
-                return None;
-            }
             match message.role {
                 "assistant" => {
                     let prose = text(Some(message.content), false);
-                    content_bytes = content_bytes.checked_add(prose.len())?;
-                    if content_bytes > 16 * 1024 * 1024 {
-                        return None;
-                    }
                     if !prose.trim().is_empty() {
                         fragments.push(Fragment {
                             source: ScreeningSequenceSource::Assistant,
@@ -187,9 +173,6 @@ impl CompiledSequence {
                         if call_counts.get(id.as_ref()) != Some(&1) {
                             continue;
                         }
-                        if id.len() > 256 || name.len() > 80 || input.get().len() > 64 * 1024 {
-                            continue;
-                        }
                         let call = ToolCall {
                             message_index,
                             block_index,
@@ -206,10 +189,6 @@ impl CompiledSequence {
                 }
                 "user" => {
                     let prose = text(Some(message.content), false);
-                    content_bytes = content_bytes.checked_add(prose.len())?;
-                    if content_bytes > 16 * 1024 * 1024 {
-                        return None;
-                    }
                     if !prose.trim().is_empty() {
                         fragments.push(Fragment {
                             source: ScreeningSequenceSource::User,
@@ -232,10 +211,6 @@ impl CompiledSequence {
                             continue;
                         };
                         let content = text(block.content, false);
-                        content_bytes = content_bytes.checked_add(content.len())?;
-                        if content_bytes > 16 * 1024 * 1024 {
-                            return None;
-                        }
                         if content.is_empty() {
                             continue;
                         }
@@ -254,9 +229,6 @@ impl CompiledSequence {
                     }
                 }
                 _ => {}
-            }
-            if fragments.len() > 8192 || calls.len() > 4096 {
-                return None;
             }
         }
         let mut frontier = Vec::<(usize, Vec<SequenceEvidenceHit>)>::new();

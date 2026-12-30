@@ -2437,6 +2437,27 @@ fn discard_anthropic_history_thinking(
             }
             !is_thinking
         });
+        // Text content is equivalent in the String and content-block forms.
+        // Only inactive assistant prose is eligible here; the active paired
+        // tool continuation was skipped above, and tool inputs stay intact.
+        for block in blocks.iter_mut() {
+            if block_type(block) != Some("text") {
+                continue;
+            }
+            let Some(text) = block.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            let (cleaned, count, removed) = remove_tagged_blocks(text, "thinking");
+            if count > 0 {
+                block["text"] = Value::String(if cleaned.is_empty() {
+                    " ".into()
+                } else {
+                    cleaned
+                });
+                removed_blocks += count;
+                removed_chars += removed;
+            }
+        }
         let removed = before.saturating_sub(blocks.len());
         if removed > 0 && blocks.is_empty() {
             blocks.push(serde_json::json!({"type": "text", "text": " "}));
@@ -8808,6 +8829,134 @@ mod tests {
         assert!(!body.contains("invalid-signature"));
         assert!(!body.contains("signed history"));
         assert!(body.contains("visible answer"));
+    }
+
+    #[test]
+    fn anthropic_historical_thinking_string_and_text_blocks_have_equivalent_shaping() {
+        let original = "visible\n<thinking>old private reasoning</thinking>\nanswer";
+        let mut plain = anthropic_request(vec![
+            anthropic_message("assistant", serde_json::json!(original)),
+            anthropic_message("user", serde_json::json!("continue")),
+        ]);
+        let mut blocked = anthropic_request(vec![
+            anthropic_message(
+                "assistant",
+                serde_json::json!([
+                    {"type":"text","text":original,"cache_control":{"type":"ephemeral"}},
+                    {"type":"tool_use","id":"old-tool","name":"test","input":{"text":original}}
+                ]),
+            ),
+            anthropic_message("user", serde_json::json!("continue")),
+        ]);
+        let config = PayloadShapingConfig::default();
+        let plain_stats = apply_anthropic_payload_safety_shaping(&mut plain, config);
+        let block_stats = apply_anthropic_payload_safety_shaping(&mut blocked, config);
+        assert_eq!(plain_stats.removed_history_thinking_blocks, 1);
+        assert_eq!(block_stats.removed_history_thinking_blocks, 1);
+        assert_eq!(
+            plain_stats.removed_history_thinking_chars,
+            block_stats.removed_history_thinking_chars
+        );
+        assert_eq!(
+            plain.messages[0].content,
+            blocked.messages[0].content[0]["text"]
+        );
+        assert_eq!(
+            blocked.messages[0].content[0]["cache_control"],
+            serde_json::json!({"type":"ephemeral"})
+        );
+        assert_eq!(blocked.messages[0].content[1]["input"]["text"], original);
+        assert!(!sanitize_anthropic_messages_for_external_forwarding(
+            &mut blocked,
+            config
+        ));
+    }
+
+    #[test]
+    fn anthropic_array_thinking_shaping_preserves_active_native_user_and_tool_content() {
+        let literal = "<thinking>private reasoning</thinking>";
+        let mut request = anthropic_request(vec![
+            anthropic_message("user", serde_json::json!(literal)),
+            anthropic_message(
+                "assistant",
+                serde_json::json!([
+                    {"type":"thinking","thinking":"old signed","signature":"old-signature"},
+                    {"type":"text","text":literal},
+                    {"type":"text","text":"visible answer"}
+                ]),
+            ),
+            anthropic_message("user", serde_json::json!("next")),
+            anthropic_message(
+                "assistant",
+                serde_json::json!([
+                    {"type":"thinking","thinking":"active signed","signature":"active-signature"},
+                    {"type":"redacted_thinking","data":"opaque-redacted"},
+                    {"type":"text","text":literal},
+                    {"type":"tool_use","id":"active-tool","name":"test","input":{"text":literal}}
+                ]),
+            ),
+            anthropic_message(
+                "user",
+                serde_json::json!([
+                    {"type":"tool_result","tool_use_id":"active-tool","content":literal}
+                ]),
+            ),
+        ]);
+        let active_before = request.messages[3].content.clone();
+        let current_before = request.messages[4].content.clone();
+        let stats =
+            apply_anthropic_payload_safety_shaping(&mut request, PayloadShapingConfig::default());
+        assert_eq!(stats.removed_history_thinking_blocks, 2);
+        assert_eq!(request.messages[0].content, literal);
+        assert_eq!(request.messages[1].content[0]["text"], " ");
+        assert_eq!(request.messages[1].content[1]["text"], "visible answer");
+        assert_eq!(request.messages[3].content, active_before);
+        assert_eq!(request.messages[4].content, current_before);
+    }
+
+    #[test]
+    #[ignore = "operator full-body shaping replay; requires KIRO_ASSISTANT_THINKING_CASES"]
+    fn anthropic_array_thinking_shaping_full_body_usage_replay() {
+        let paths =
+            std::env::split_paths(&std::env::var_os("KIRO_ASSISTANT_THINKING_CASES").unwrap())
+                .collect::<Vec<_>>();
+        let mut results = Vec::new();
+        for path in paths {
+            let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let request_id = fixture["request_id"].as_str().unwrap();
+            let mut request: MessagesRequest =
+                serde_json::from_value(fixture["body"].clone()).unwrap();
+            let protected = active_anthropic_tool_turn_assistant_index(&request.messages);
+            let original_messages = request.messages.clone();
+            let stats = apply_anthropic_payload_safety_shaping(
+                &mut request,
+                PayloadShapingConfig::default(),
+            );
+            let removed = stats.removed_history_thinking_blocks;
+            for (index, message) in request.messages.iter().enumerate() {
+                if message.role != "assistant"
+                    || protected == Some(index)
+                    || index + 1 == request.messages.len()
+                {
+                    assert_eq!(message.content, original_messages[index].content);
+                }
+            }
+            assert!(!sanitize_anthropic_messages_for_external_forwarding(
+                &mut request,
+                PayloadShapingConfig::default()
+            ));
+            results.push((request_id.to_owned(), removed, protected));
+        }
+        assert_eq!(
+            results,
+            vec![
+                ("req_01AaCZVZcV4AuJBtmfGQLDSK".to_owned(), 4, None),
+                ("req_01YGWvw49nhSfgL8SiUJqZcT".to_owned(), 3, Some(135)),
+            ]
+        );
+        println!(
+            "configured pre-conversion shaping: {results:?}; 7 inactive blocks removed, protected active continuation unchanged"
+        );
     }
 
     #[test]

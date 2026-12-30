@@ -361,13 +361,26 @@ pub fn create_admin_router(state: AdminState) -> Router {
             get(get_runtime_config).put(update_runtime_config),
         )
         .route(
+            "/config/request-screening",
+            patch(super::screening_handlers::update_settings)
+                .layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route(
             "/config/request-screening/preview",
-            post(preview_request_screening),
+            post(preview_request_screening).layer(axum::extract::DefaultBodyLimit::disable()),
         )
         .route("/screening/incidents", get(super::screening_handlers::list))
         .route(
+            "/screening/incidents/search",
+            post(super::screening_handlers::search),
+        )
+        .route(
             "/screening/incidents/{id}",
             get(super::screening_handlers::detail),
+        )
+        .route(
+            "/screening/incidents/{id}/rule",
+            post(super::screening_handlers::change_rule),
         )
         .route(
             "/screening/incidents/{id}/review",
