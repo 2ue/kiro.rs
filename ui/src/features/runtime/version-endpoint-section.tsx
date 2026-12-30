@@ -19,10 +19,10 @@ type EndpointOption = {
 }
 
 const ENDPOINT_OPTIONS: EndpointOption[] = [
-  { value: 'cli', label: 'CLI 协议', desc: '按 CLI 协议版本解析（默认最新 responses）', family: 'cli' },
-  { value: 'ide', label: 'IDE 协议', desc: '按 IDE 协议版本解析（默认 legacy）', family: 'ide' },
-  { value: 'cli-responses', label: 'CLI · /v1/responses', desc: 'Kiro CLI 最新协议：KIRO_CLI 身份 + SSE', family: 'cli' },
-  { value: 'ide-responses', label: 'IDE · /v1/responses', desc: 'Kiro IDE 最新协议：AI_EDITOR 身份 + SSE', family: 'ide' },
+  { value: 'cli-responses', label: 'CLI · 最新 /v1/responses', desc: 'runtime.{region}.kiro.dev/v1/responses，KIRO_CLI 身份 + SSE', family: 'cli' },
+  { value: 'cli', label: 'CLI · 旧版', desc: 'runtime.{region}.kiro.dev 根路径，conversationState + AWS Event Stream', family: 'cli' },
+  { value: 'ide-responses', label: 'IDE · 最新 /v1/responses', desc: '同一 /v1/responses 端点，AI_EDITOR 身份 + SSE', family: 'ide' },
+  { value: 'ide', label: 'IDE · 旧版', desc: 'q.{region}.amazonaws.com/generateAssistantResponse，conversationState', family: 'ide' },
   { value: 'responses', label: 'Responses 兼容', desc: '按凭据类型自动选 CLI / IDE 身份', family: 'compat' },
   { value: 'runtime', label: 'Runtime 兼容', desc: 'runtime.{region}.kiro.dev/generateAssistantResponse', family: 'compat' },
   { value: 'codewhisperer', label: 'CodeWhisperer 兼容', desc: 'codewhisperer / q 域名 generateAssistantResponse', family: 'compat' },
@@ -31,9 +31,23 @@ const ENDPOINT_OPTIONS: EndpointOption[] = [
 
 const FALLBACK_ENDPOINTS = ENDPOINT_OPTIONS.filter((item) => item.value !== 'cli' && item.value !== 'ide')
 
-const PROTOCOL_VERSIONS = [
-  { value: 'responses', label: '最新 · /v1/responses', desc: 'OpenAI Responses 风格 SSE，kiro-cli 3.14 / IDE 1.6 协议' },
-  { value: 'legacy', label: '旧版 · generateAssistantResponse', desc: 'conversationState + AWS Event Stream' },
+const PROTOCOL_CHOICES = [
+  {
+    value: 'cli-responses', family: 'cli', versionKey: 'cliProtocolVersion', versionValue: 'responses',
+    label: 'CLI · 最新 /v1/responses', desc: 'runtime.{region}.kiro.dev/v1/responses，KIRO_CLI 身份 + SSE',
+  },
+  {
+    value: 'cli', family: 'cli', versionKey: 'cliProtocolVersion', versionValue: 'legacy',
+    label: 'CLI · 旧版', desc: 'runtime.{region}.kiro.dev 根路径，conversationState + AWS Event Stream',
+  },
+  {
+    value: 'ide-responses', family: 'ide', versionKey: 'ideProtocolVersion', versionValue: 'responses',
+    label: 'IDE · 最新 /v1/responses', desc: '同一 /v1/responses 端点，AI_EDITOR 身份 + SSE',
+  },
+  {
+    value: 'ide', family: 'ide', versionKey: 'ideProtocolVersion', versionValue: 'legacy',
+    label: 'IDE · 旧版', desc: 'q.{region}.amazonaws.com/generateAssistantResponse，conversationState',
+  },
 ] as const
 
 function sourceLabel(source: string): string {
@@ -143,64 +157,32 @@ export function VersionEndpointSection({
         <div>
           <div className="text-sm font-semibold">全局协议与端点</div>
           <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
-            决定凭据未显式指定 endpoint 时走哪套协议。默认优先 CLI 协议最新版（<code>cli-responses</code>）。凭据卡片里的「请求端点」优先于这里的全局设置。
+            决定凭据未显式指定端点时走哪套协议，四选一，选完即生效。凭据卡片里的「请求端点」优先于这里的全局设置。
           </div>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
-          {ENDPOINT_OPTIONS.map((option) => (
+          {PROTOCOL_CHOICES.map((choice) => (
             <OptionCard
-              key={option.value}
-              active={(draft.defaultEndpoint || 'cli') === option.value}
-              title={option.label}
-              desc={option.desc}
-              onClick={() => setConfig('defaultEndpoint')(option.value)}
+              key={choice.value}
+              active={resolvedEndpoint === choice.value}
+              title={choice.label}
+              desc={choice.desc}
+              onClick={() => {
+                setConfig('defaultEndpoint')(choice.family)
+                setConfig(choice.versionKey)(choice.versionValue as RuntimeConfig['cliProtocolVersion'] & RuntimeConfig['ideProtocolVersion'])
+              }}
             />
           ))}
         </div>
         <div className="rounded-md border bg-background px-3 py-2 text-xs leading-5 text-muted-foreground">
-          当前生效：<span className="font-mono text-foreground">{resolvedEndpoint}</span>
-          {resolvedEndpoint !== (draft.defaultEndpoint || 'cli') && (
-            <span>（由 {draft.defaultEndpoint} + 协议版本解析）</span>
-          )}
+          <div className="font-medium text-foreground">凭据类型与端点绑定（服务端强制校验）</div>
+          <div className="mt-1">API Key 凭据（ksk_ 开头）只能走 CLI 族：<code>cli-responses</code> 或 <code>cli</code>。OAuth 凭据（Builder ID / IDC / 外部 IdP）只能走 IDE 族：<code>ide-responses</code>、<code>ide</code>，以及 Responses/Runtime/CodeWhisperer/Amazon Q 兼容端点。</div>
+          <div className="mt-1">凭据未显式指定端点时，按上表绑定使用此处的全局默认。</div>
         </div>
       </section>
 
       <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
-        <div>
-          <div className="text-sm font-semibold">协议版本切换</div>
-          <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
-            CLI 协议和 IDE 协议各自可在旧版 <code>generateAssistantResponse</code> 与最新 <code>/v1/responses</code> 之间切换。仅在全局端点为 <code>cli</code> / <code>ide</code> 时生效。
-          </div>
-        </div>
-        <div className="space-y-2">
-          <div className="text-sm font-semibold">CLI 协议版本</div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {PROTOCOL_VERSIONS.map((version) => (
-              <OptionCard
-                key={version.value}
-                active={(draft.cliProtocolVersion || 'responses') === version.value}
-                title={version.label}
-                desc={version.desc}
-                onClick={() => setConfig('cliProtocolVersion')(version.value)}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="space-y-2">
-          <div className="text-sm font-semibold">IDE 协议版本</div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {PROTOCOL_VERSIONS.map((version) => (
-              <OptionCard
-                key={version.value}
-                active={(draft.ideProtocolVersion || 'legacy') === version.value}
-                title={version.label}
-                desc={version.desc}
-                onClick={() => setConfig('ideProtocolVersion')(version.value)}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="space-y-2 border-t pt-3">
+        <div className="space-y-2 border-t pt-3 first:border-t-0 first:pt-0">
           <div className="text-sm font-semibold">Kiro 工作模式</div>
           <Select value={draft.kiroAgentModeStrategy} onValueChange={(v) => setConfig('kiroAgentModeStrategy')(v as KiroAgentModeStrategy)}>
             <SelectTrigger size="sm" className="w-60"><SelectValue /></SelectTrigger>

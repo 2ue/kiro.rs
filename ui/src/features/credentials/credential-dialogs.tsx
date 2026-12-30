@@ -50,17 +50,26 @@ import {
 } from '@/lib/test-models'
 import { extractErrorMessage } from '@/lib/utils'
 
-const CREDENTIAL_ENDPOINT_OPTIONS = [
-  { value: '__default__', label: '跟随全局默认' },
-  { value: 'cli', label: 'CLI 协议（按 CLI 协议版本）' },
-  { value: 'ide', label: 'IDE 协议（按 IDE 协议版本）' },
-  { value: 'cli-responses', label: 'CLI · /v1/responses（最新）' },
-  { value: 'ide-responses', label: 'IDE · /v1/responses（最新）' },
-  { value: 'responses', label: 'Responses 兼容（自动身份）' },
-  { value: 'runtime', label: 'Runtime 兼容' },
-  { value: 'codewhisperer', label: 'CodeWhisperer 兼容' },
-  { value: 'amazonq', label: 'Amazon Q 兼容' },
-] as const
+const CREDENTIAL_ENDPOINT_GROUPS: { label: string; options: { value: string; label: string }[] }[] = [
+  {
+    label: 'API Key 凭据可用',
+    options: [
+      { value: 'cli-responses', label: 'CLI · 最新 /v1/responses' },
+      { value: 'cli', label: 'CLI · 旧版' },
+    ],
+  },
+  {
+    label: 'OAuth 凭据可用',
+    options: [
+      { value: 'ide-responses', label: 'IDE · 最新 /v1/responses' },
+      { value: 'ide', label: 'IDE · 旧版' },
+      { value: 'responses', label: 'Responses 兼容（自动身份）' },
+      { value: 'runtime', label: 'Runtime 兼容' },
+      { value: 'codewhisperer', label: 'CodeWhisperer 兼容' },
+      { value: 'amazonq', label: 'Amazon Q 兼容' },
+    ],
+  },
+]
 import { downloadBlob, timestampedFilename } from '@/lib/download'
 import { useAddCredential, useBatchUpdateCredentials, useCredentials, useProxyResources, useTestCredential } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
@@ -361,7 +370,13 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
             <Select value={defaults.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={disabled}>
               <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {CREDENTIAL_ENDPOINT_OPTIONS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                <SelectItem value="__default__">跟随全局默认</SelectItem>
+                {CREDENTIAL_ENDPOINT_GROUPS.map((group) => (
+                  <SelectGroup key={group.label}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.options.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                  </SelectGroup>
+                ))}
               </SelectContent>
             </Select>
           </Field>
@@ -629,7 +644,13 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
             <Select value={form.endpoint || '__default__'} onValueChange={(v) => update('endpoint', v === '__default__' ? '' : v)} disabled={add.isPending}>
               <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {CREDENTIAL_ENDPOINT_OPTIONS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                <SelectItem value="__default__">跟随全局默认</SelectItem>
+                {CREDENTIAL_ENDPOINT_GROUPS.map((group) => (
+                  <SelectGroup key={group.label}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.options.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+                  </SelectGroup>
+                ))}
               </SelectContent>
             </Select>
           </Field>
