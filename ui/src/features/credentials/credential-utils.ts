@@ -438,6 +438,8 @@ function accountErrorShortLabel(reason?: string | null, errorKind?: string, stre
 }
 
 const SYSTEM_CREDENTIAL_TAG_LABEL: Record<string, string> = {
+  NoClaudeModels: ACCOUNT_ERROR_SHORT_LABEL.NoClaudeModels,
+  api_payment_required: 'api_payment_required',
   '上游模型访问受限': '模型权限受限',
   '上游selected-model拒答': 'selected-model 拒答',
 }

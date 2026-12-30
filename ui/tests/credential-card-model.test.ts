@@ -15,6 +15,7 @@ import {
   subscriptionBadgeMeta,
   successRate,
 } from '../src/features/credentials/credential-utils.ts'
+import { credentialTagLimitReached, normalizeCredentialTags } from '../src/lib/credential-tags.ts'
 import { formatDateTime } from '../src/lib/format.ts'
 
 const healthy = {
@@ -263,6 +264,18 @@ test('account error cards lead with structured reasons and approved system risk 
     '上游selected-model拒答',
     '用户自定义库存标签',
   ]), ['模型权限受限', 'selected-model 拒答'])
+})
+
+test('a full credential keeps both payment review badges when operator tags are edited', () => {
+  const tags = Array.from({ length: 32 }, (_, i) => 'operator-' + i)
+  const markers = ['NoClaudeModels', 'api_payment_required']
+  const selected = normalizeCredentialTags([...tags, 'overflow', ...markers, ...markers])
+  assert.deepEqual(selected, [...tags, ...markers])
+  assert.deepEqual(credentialSystemTagLabels(selected), ['无 Claude 模型', 'api_payment_required'])
+  assert.equal(credentialTagLimitReached(selected), true)
+  const edited = selected.slice(1)
+  assert.equal(credentialTagLimitReached(edited), false)
+  assert.deepEqual(normalizeCredentialTags([...edited, 'new']), [...edited, 'new'])
 })
 
 test('a later success removes the stale error marker without changing scheduler counters', () => {
