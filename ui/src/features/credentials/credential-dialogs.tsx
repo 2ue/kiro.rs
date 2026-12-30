@@ -52,15 +52,15 @@ import { extractErrorMessage } from '@/lib/utils'
 
 const CREDENTIAL_ENDPOINT_GROUPS: { label: string; options: { value: string; label: string }[] }[] = [
   {
-    label: 'API Key 凭据可用',
+    label: '仅 API Key 凭据可用',
     options: [
-      { value: 'cli-responses', label: 'CLI · 最新 /v1/responses' },
       { value: 'cli', label: 'CLI · 旧版' },
     ],
   },
   {
-    label: 'OAuth 凭据可用',
+    label: 'OAuth 凭据可用（除 CLI 旧版外全部，含 CLI 最新）',
     options: [
+      { value: 'cli-responses', label: 'CLI · 最新 /v1/responses' },
       { value: 'ide-responses', label: 'IDE · 最新 /v1/responses' },
       { value: 'ide', label: 'IDE · 旧版' },
       { value: 'responses', label: 'Responses 兼容（自动身份）' },

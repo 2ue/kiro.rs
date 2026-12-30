@@ -61,6 +61,29 @@ P6 **凭据卡片的"请求端点"下拉同样 8 值平铺。**与全局页同�
 
 验收口径：任何一类型凭据，在页面上能一眼看到"它走哪个 URL 家族"；全局只做一次选择；兜底端点只出现在 fallback。
 
-## 五、范围外
+## 五、调度特征与防封（现状盘点，可开关化清单）
+
+调度侧已实现的拟真/隔离机制（全部有配置或开关）：
+
+| 机制 | 现状 | 配置 |
+|---|---|---|
+| 每账号独立出口代理 | 已有（凭据绑定代理资源） | 凭据 `proxyResourceId` |
+| 冷启动慢启动 | 新账号从低比例流量线性爬坡 | `credential_warmup_selection_percent` / `credential_warmup_requests` |
+| 会话粘性 | 会话粘住账号，不随机漂移 | `account_protection_session_sticky_enabled` |
+| 账号冷却与风控阶梯 | CYBER/额度/风控分级冷却 | token_manager 冷却体系 |
+| 429 狂暴轮换 | 按「账号 × Region × 轮次」轮换 | `localBerserkModeEnabled` |
+| Region 轮换 | us-east-1 / eu-central-1 | 狂暴与端点 fallback 内 |
+| 每账号并发/RPM | 流量上限 | 凭据 `maxConcurrentRequests` / `rpm` |
+| 流保活 | SSE 空闲期 keepalive | `stream_keepalive_interval_secs` |
+| 同账号端点 fallback | 端点/host 故障时同账号切候选 | `kiroEndpointFallbackEnabled` / `Order` |
+
+调度侧目前**没有**的防封维度（候选改造点，可做成开关）：
+
+1. **同账号协议形态轮换**：每凭据钉死单一端点；真实用户会在 CLI/IDE 客户端间切换，可加「凭据级端点轮换策略」（关闭=现状，开启=按请求数在可用端点间轮换）。
+2. **凭据级客户端画像**：`kiro_version` / `system_version` / `node_version` 目前是全局一份；改为凭据级可选覆盖（留空继承全局），使每个账号呈现独立但自洽的客户端版本/OS 串。
+3. **刷新错峰**：OAuth token 刷新时机目前跟随到期窗口；可加抖动让刷新请求在账号间错开，避免整池同时刷新的集群特征。
+4. **RPM/并发抖动**：上限是精确值，可加随机抖动带，让每账号流量包络不那么规整。
+
+## 六、范围外
 
 凭据的生成/续期/调用实测不在本方案内；如需实测 key 与 OAuth 通道调用，另行提供账号。

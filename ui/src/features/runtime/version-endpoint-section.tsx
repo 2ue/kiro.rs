@@ -176,7 +176,8 @@ export function VersionEndpointSection({
         </div>
         <div className="rounded-md border bg-background px-3 py-2 text-xs leading-5 text-muted-foreground">
           <div className="font-medium text-foreground">凭据类型与端点绑定（服务端强制校验）</div>
-          <div className="mt-1">API Key 凭据（ksk_ 开头）只能走 CLI 族：<code>cli-responses</code> 或 <code>cli</code>。OAuth 凭据（Builder ID / IDC / 外部 IdP）只能走 IDE 族：<code>ide-responses</code>、<code>ide</code>，以及 Responses/Runtime/CodeWhisperer/Amazon Q 兼容端点。</div>
+          <div className="mt-1">API Key 凭据（ksk_ 开头）只能走 <code>cli-responses</code> 和 <code>cli</code> 两个端点。</div>
+          <div className="mt-1">OAuth 凭据（Builder ID / IDC / 外部 IdP）可用除 <code>cli</code> 之外的全部端点：<code>cli-responses</code>、<code>ide-responses</code>、<code>ide</code> 和四个兼容端点。</div>
           <div className="mt-1">凭据未显式指定端点时，按上表绑定使用此处的全局默认。</div>
         </div>
       </section>
