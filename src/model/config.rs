@@ -6320,6 +6320,17 @@ pub struct Config {
     #[serde(default = "default_kiro_endpoint_fallback_order")]
     pub kiro_endpoint_fallback_order: Vec<String>,
 
+    /// 是否对 `cli`（旧 generateAssistantResponse wire）端点启用官方 CLI 3.14 的
+    /// `GetFeatureConfiguration` 旗标探测与 429 降级。
+    ///
+    /// 默认关闭，行为与引入该能力之前完全一致。开启后，`cli` 端点凭据在首个推理请求前
+    /// 会向 runtime 根路径 POST 一次 `KiroRuntimeService.GetFeatureConfiguration`（按凭据
+    /// 缓存，读失败保持 legacy 且不阻断请求）；上游命中 `create_response` 旗标时推理改走
+    /// `cli-responses`，旧 wire 收到 `USER_REQUEST_RATE_EXCEEDED` 429 时触发旗标复查并在
+    /// 同一账号内降级重发，不改变账号调度语义。
+    #[serde(default)]
+    pub kiro_cli_feature_config_probing_enabled: bool,
+
     /// 是否在响应头中暴露代理改写动作（默认 false）。
     ///
     /// 启用后，凡涉及消息合并 / 孤立 tool_use|tool_result 清理 / thinking 覆写等
@@ -7873,6 +7884,7 @@ impl Default for Config {
             ide_protocol_version: default_ide_protocol_version(),
             kiro_endpoint_fallback_enabled: false,
             kiro_endpoint_fallback_order: default_kiro_endpoint_fallback_order(),
+            kiro_cli_feature_config_probing_enabled: false,
             expose_proxy_warnings: default_expose_proxy_warnings(),
             audit_log_retention_enabled: false,
             audit_log_retention_days: default_audit_log_retention_days(),
@@ -8482,6 +8494,25 @@ mod tests {
         assert_eq!(config.effective_kiro_version(), "1.4.121");
         let serialized = serde_json::to_value(&config).expect("serialize config");
         assert!(serialized.get("kiroVersionRequestSnapshot").is_none());
+    }
+
+    /// P1：特性旗标探测开关默认关闭，且按 camelCase 序列化。
+    #[test]
+    fn cli_feature_config_probing_defaults_off_and_serializes_camel_case() {
+        let config = Config::default();
+        assert!(!config.kiro_cli_feature_config_probing_enabled);
+
+        let serialized = serde_json::to_value(&config).expect("serialize config");
+        assert_eq!(
+            serialized.get("kiroCliFeatureConfigProbingEnabled"),
+            Some(&serde_json::Value::Bool(false))
+        );
+
+        let parsed: Config = serde_json::from_value(serde_json::json!({
+            "kiroCliFeatureConfigProbingEnabled": true
+        }))
+        .expect("config without other fields");
+        assert!(parsed.kiro_cli_feature_config_probing_enabled);
     }
 
     #[test]

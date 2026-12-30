@@ -125,6 +125,9 @@ export interface CredentialParameterDefaults {
   authRegion: string
   apiRegion: string
   machineId: string
+  kiroVersion: string
+  systemVersion: string
+  nodeVersion: string
   endpoint: string
   proxyMode: ProxyAssignmentMode
   proxyResourceId: string
@@ -147,6 +150,9 @@ export function initialParameterDefaults(): CredentialParameterDefaults {
     authRegion: '',
     apiRegion: '',
     machineId: '',
+    kiroVersion: '',
+    systemVersion: '',
+    nodeVersion: '',
     endpoint: '',
     proxyMode: 'single',
     proxyResourceId: '',
@@ -160,7 +166,7 @@ export function initialParameterDefaults(): CredentialParameterDefaults {
 }
 
 function initialCredentialForm() {
-  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, tags: [] as string[] }
+  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', kiroVersion: '', systemVersion: '', nodeVersion: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, tags: [] as string[] }
 }
 
 function formFromCredential(c: AddCredentialRequest) {
@@ -175,7 +181,9 @@ function formFromCredential(c: AddCredentialRequest) {
     fast: c.fast ? String(c.fast) : '',
     maxConcurrentRequests: typeof c.maxConcurrentRequests === 'number' ? String(c.maxConcurrentRequests) : '',
     disabled: c.disabled ? 'true' : 'false',
-    machineId: c.machineId || '', proxyUrl: c.proxyUrl || '', proxyUsername: c.proxyUsername || '',
+    machineId: c.machineId || '',
+    kiroVersion: c.kiroVersion || '', systemVersion: c.systemVersion || '', nodeVersion: c.nodeVersion || '',
+    proxyUrl: c.proxyUrl || '', proxyUsername: c.proxyUsername || '',
     proxyPassword: c.proxyPassword || '', proxyResourceId: c.proxyResourceId ? String(c.proxyResourceId) : '',
     endpoint: c.endpoint || '',
     enableOverageAfterImport: c.enableOverageAfterImport === true,
@@ -241,6 +249,9 @@ export function mergeCredentialDefaults(
     authRegion: optionalTrimmed(cred.authRegion) || optionalTrimmed(defaults.authRegion),
     apiRegion: optionalTrimmed(cred.apiRegion) || optionalTrimmed(defaults.apiRegion),
     machineId: optionalTrimmed(cred.machineId) || optionalTrimmed(defaults.machineId),
+    kiroVersion: optionalTrimmed(cred.kiroVersion) || optionalTrimmed(defaults.kiroVersion),
+    systemVersion: optionalTrimmed(cred.systemVersion) || optionalTrimmed(defaults.systemVersion),
+    nodeVersion: optionalTrimmed(cred.nodeVersion) || optionalTrimmed(defaults.nodeVersion),
     endpoint: optionalTrimmed(cred.endpoint) || optionalTrimmed(defaults.endpoint),
     enableOverageAfterImport: typeof cred.enableOverageAfterImport === 'undefined' || cred.enableOverageAfterImport === null ? defaults.enableOverageAfterImport : cred.enableOverageAfterImport,
     proxyResourceId,
@@ -382,7 +393,10 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
           </Field>
           <Field label="默认账号并发" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.maxConcurrentRequests} disabled={disabled} onChange={(e) => update('maxConcurrentRequests', e.target.value)} /></Field>
           <Field label="默认账号 RPM" description="留空继承全局，0 不限"><Input type="number" min={0} value={defaults.rpm} disabled={disabled} onChange={(e) => update('rpm', e.target.value)} /></Field>
-          <Field label="Machine ID"><Input value={defaults.machineId} disabled={disabled} onChange={(e) => update('machineId', e.target.value)} /></Field>
+          <Field label="默认 Machine ID"><Input value={defaults.machineId} disabled={disabled} onChange={(e) => update('machineId', e.target.value)} /></Field>
+          <Field label="默认 Kiro 版本" description="留空继承全局"><Input className="font-mono" value={defaults.kiroVersion} disabled={disabled} onChange={(e) => update('kiroVersion', e.target.value)} placeholder="留空继承全局" /></Field>
+          <Field label="默认系统版本" description="留空继承全局"><Input className="font-mono" value={defaults.systemVersion} disabled={disabled} onChange={(e) => update('systemVersion', e.target.value)} placeholder="留空继承全局" /></Field>
+          <Field label="默认 Node 版本" description="留空继承全局"><Input className="font-mono" value={defaults.nodeVersion} disabled={disabled} onChange={(e) => update('nodeVersion', e.target.value)} placeholder="留空继承全局" /></Field>
           <Field label="Auth Region"><Input className="font-mono" value={defaults.authRegion} disabled={disabled} onChange={(e) => update('authRegion', e.target.value)} placeholder="us-east-1" /></Field>
           <Field label="API Region"><Input className="font-mono" value={defaults.apiRegion} disabled={disabled} onChange={(e) => update('apiRegion', e.target.value)} placeholder="us-east-1" /></Field>
           <Field label="Region 兼容" description="未设置 Auth Region 时的回退"><Input className="font-mono" value={defaults.region} disabled={disabled} onChange={(e) => update('region', e.target.value)} placeholder="us-east-1" /></Field>
@@ -528,6 +542,9 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
       maxConcurrentRequests,
       disabled: form.disabled === 'true',
       machineId: form.machineId.trim() || undefined,
+      kiroVersion: form.kiroVersion.trim() || undefined,
+      systemVersion: form.systemVersion.trim() || undefined,
+      nodeVersion: form.nodeVersion.trim() || undefined,
       proxyResourceId: form.proxyResourceId ? Number(form.proxyResourceId) : undefined,
       proxyUrl: form.proxyUrl.trim() || undefined,
       proxyUsername: form.proxyUsername.trim() || undefined,

@@ -155,7 +155,7 @@ export function VersionEndpointSection({
     <div className="space-y-5">
       <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
         <div>
-          <div className="text-sm font-semibold">全局协议与端点</div>
+          <div className="text-sm font-semibold">全局默认路线（未指定端点的凭据走这里）</div>
           <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
             决定凭据未显式指定端点时走哪套协议，四选一，选完即生效。凭据卡片里的「请求端点」优先于这里的全局设置。
           </div>
@@ -179,6 +179,15 @@ export function VersionEndpointSection({
           <div className="mt-1">API Key 凭据（ksk_ 开头）只能走 <code>cli-responses</code> 和 <code>cli</code> 两个端点。</div>
           <div className="mt-1">OAuth 凭据（Builder ID / IDC / 外部 IdP）可用除 <code>cli</code> 之外的全部端点：<code>cli-responses</code>、<code>ide-responses</code>、<code>ide</code> 和四个兼容端点。</div>
           <div className="mt-1">凭据未显式指定端点时，按上表绑定使用此处的全局默认。</div>
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
+        <div>
+          <div className="text-sm font-semibold">单账号覆盖说明</div>
+          <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
+            每个凭据可在凭据编辑里单独指定端点（留空跟随全局）。API Key 凭据默认 <code>cli-responses</code>；OAuth 凭据留空时跟随全局默认端点。凭据级设置优先于全局端点与协议版本。
+          </div>
         </div>
       </section>
 
@@ -214,10 +223,53 @@ export function VersionEndpointSection({
 
       <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
         <div>
-          <div className="text-sm font-semibold">请求端点（凭据级覆盖）</div>
-          <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
-            每个凭据可在凭据编辑里单独指定端点（留空跟随全局）。API Key 凭据默认 <code>cli-responses</code>；OAuth 凭据留空时跟随全局默认端点。凭据级设置优先于全局端点与协议版本。
+          <div className="text-sm font-semibold">故障兜底链（仅端点故障时同账号内切备用通道，不是选主路线）</div>
+          <div className="mt-1 text-xs leading-5 text-muted-foreground">
+            这不是选主路线：仅在确认是 endpoint 或 host 故障、且候选端点支持当前认证类型时，在同一账号内尝试下一端点。账号鉴权、额度、风控和普通 429 仍交给账号调度。
           </div>
+        </div>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="text-sm font-semibold">启用同账号端点 fallback</div>
+            <div className="mt-1 text-xs leading-5 text-muted-foreground">关闭时保持账号原端点行为。当前支持的候选由服务端 registry 校验。</div>
+          </div>
+          <Switch checked={draft.kiroEndpointFallbackEnabled} onCheckedChange={setConfig('kiroEndpointFallbackEnabled')} />
+        </div>
+        <div className="space-y-2">
+          <div className="text-sm font-semibold">候选端点顺序</div>
+          <div className="space-y-1.5">
+            {fallbackOrder.map((endpoint, index) => (
+              <div key={endpoint} className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5">
+                <span className="w-6 text-center text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+                <span className="min-w-0 flex-1 text-sm">{endpointLabelOf(endpoint)}</span>
+                <Button size="icon-xs" variant="ghost" title="上移" disabled={!draft.kiroEndpointFallbackEnabled || index === 0} onClick={() => {
+                  const order = [...fallbackOrder]
+                  ;[order[index - 1], order[index]] = [order[index]!, order[index - 1]!]
+                  setConfig('kiroEndpointFallbackOrder')(order)
+                }}><ArrowUp /></Button>
+                <Button size="icon-xs" variant="ghost" title="下移" disabled={!draft.kiroEndpointFallbackEnabled || index === fallbackOrder.length - 1} onClick={() => {
+                  const order = [...fallbackOrder]
+                  ;[order[index], order[index + 1]] = [order[index + 1]!, order[index]!]
+                  setConfig('kiroEndpointFallbackOrder')(order)
+                }}><ArrowDown /></Button>
+                <Button size="icon-xs" variant="ghost" title="移除" disabled={!draft.kiroEndpointFallbackEnabled} onClick={() => setConfig('kiroEndpointFallbackOrder')(fallbackOrder.filter((name) => name !== endpoint))}><X /></Button>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={endpointToAdd} onValueChange={setEndpointToAdd} disabled={!draft.kiroEndpointFallbackEnabled || fallbackOrder.length >= FALLBACK_ENDPOINTS.length}>
+              <SelectTrigger className="h-8 w-60"><SelectValue placeholder="添加候选端点" /></SelectTrigger>
+              <SelectContent>
+                {FALLBACK_ENDPOINTS.filter((item) => !fallbackOrder.includes(item.value)).map((item) => <SelectItem key={item.value} value={item.value}>{item.label} · {item.value}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button size="sm" variant="outline" disabled={!draft.kiroEndpointFallbackEnabled || !endpointToAdd} onClick={() => {
+              if (fallbackOrder.includes(endpointToAdd)) return
+              setConfig('kiroEndpointFallbackOrder')([...fallbackOrder, endpointToAdd])
+              setEndpointToAdd('')
+            }}>添加</Button>
+          </div>
+          <div className="text-xs leading-5 text-muted-foreground">候选必须支持当前凭据认证类型：API Key 账号只能走 CLI 族端点，OAuth 账号只能走 IDE 族与兼容端点。</div>
         </div>
       </section>
 
@@ -276,58 +328,6 @@ export function VersionEndpointSection({
             disabled={!draft.kiroUpstreamRegionRotationEnabled}
             onCheckedChange={setConfig('kiroRegionProfileArnMismatchAllowed')}
           />
-        </div>
-      </section>
-
-      <section className="space-y-4 rounded-lg border bg-muted/10 p-4">
-        <div>
-          <div className="text-sm font-semibold">协议端点 fallback</div>
-          <div className="mt-1 text-xs leading-5 text-muted-foreground">
-            仅在确认是 endpoint 或 host 故障、且候选端点支持当前认证类型时，在同一账号内尝试下一端点。账号鉴权、额度、风控和普通 429 仍交给账号调度。
-          </div>
-        </div>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <div className="text-sm font-semibold">启用同账号端点 fallback</div>
-            <div className="mt-1 text-xs leading-5 text-muted-foreground">关闭时保持账号原端点行为。当前支持的候选由服务端 registry 校验。</div>
-          </div>
-          <Switch checked={draft.kiroEndpointFallbackEnabled} onCheckedChange={setConfig('kiroEndpointFallbackEnabled')} />
-        </div>
-        <div className="space-y-2">
-          <div className="text-sm font-semibold">候选端点顺序</div>
-          <div className="space-y-1.5">
-            {fallbackOrder.map((endpoint, index) => (
-              <div key={endpoint} className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5">
-                <span className="w-6 text-center text-xs tabular-nums text-muted-foreground">{index + 1}</span>
-                <span className="min-w-0 flex-1 text-sm">{endpointLabelOf(endpoint)}</span>
-                <Button size="icon-xs" variant="ghost" title="上移" disabled={!draft.kiroEndpointFallbackEnabled || index === 0} onClick={() => {
-                  const order = [...fallbackOrder]
-                  ;[order[index - 1], order[index]] = [order[index]!, order[index - 1]!]
-                  setConfig('kiroEndpointFallbackOrder')(order)
-                }}><ArrowUp /></Button>
-                <Button size="icon-xs" variant="ghost" title="下移" disabled={!draft.kiroEndpointFallbackEnabled || index === fallbackOrder.length - 1} onClick={() => {
-                  const order = [...fallbackOrder]
-                  ;[order[index], order[index + 1]] = [order[index + 1]!, order[index]!]
-                  setConfig('kiroEndpointFallbackOrder')(order)
-                }}><ArrowDown /></Button>
-                <Button size="icon-xs" variant="ghost" title="移除" disabled={!draft.kiroEndpointFallbackEnabled} onClick={() => setConfig('kiroEndpointFallbackOrder')(fallbackOrder.filter((name) => name !== endpoint))}><X /></Button>
-              </div>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={endpointToAdd} onValueChange={setEndpointToAdd} disabled={!draft.kiroEndpointFallbackEnabled || fallbackOrder.length >= FALLBACK_ENDPOINTS.length}>
-              <SelectTrigger className="h-8 w-60"><SelectValue placeholder="添加候选端点" /></SelectTrigger>
-              <SelectContent>
-                {FALLBACK_ENDPOINTS.filter((item) => !fallbackOrder.includes(item.value)).map((item) => <SelectItem key={item.value} value={item.value}>{item.label} · {item.value}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Button size="sm" variant="outline" disabled={!draft.kiroEndpointFallbackEnabled || !endpointToAdd} onClick={() => {
-              if (fallbackOrder.includes(endpointToAdd)) return
-              setConfig('kiroEndpointFallbackOrder')([...fallbackOrder, endpointToAdd])
-              setEndpointToAdd('')
-            }}>添加</Button>
-          </div>
-          <div className="text-xs leading-5 text-muted-foreground">候选必须支持当前凭据认证类型：API Key 账号只能走 CLI 族端点，OAuth 账号只能走 IDE 族与兼容端点。</div>
         </div>
       </section>
 

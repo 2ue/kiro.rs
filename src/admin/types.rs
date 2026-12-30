@@ -871,6 +871,15 @@ pub struct UpdateCredentialAuthRequest {
     pub api_region: Option<String>,
     #[serde(default)]
     pub machine_id: Option<String>,
+    /// 凭据级 Kiro IDE 客户端版本（可选；留空继承全局）
+    #[serde(default, alias = "kiro_version")]
+    pub kiro_version: Option<String>,
+    /// 凭据级系统版本串（可选；留空继承全局）
+    #[serde(default, alias = "system_version")]
+    pub system_version: Option<String>,
+    /// 凭据级 Node 版本（可选；留空继承全局）
+    #[serde(default, alias = "node_version")]
+    pub node_version: Option<String>,
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
@@ -1126,6 +1135,18 @@ pub struct AddCredentialRequest {
     /// 未配置时回退到 config.json 的 machineId
     #[serde(alias = "machine_id")]
     pub machine_id: Option<String>,
+
+    /// 凭据级 Kiro IDE 客户端版本（可选；留空继承全局）
+    #[serde(default, alias = "kiro_version")]
+    pub kiro_version: Option<String>,
+
+    /// 凭据级系统版本串（可选；留空继承全局）
+    #[serde(default, alias = "system_version")]
+    pub system_version: Option<String>,
+
+    /// 凭据级 Node 版本（可选；留空继承全局）
+    #[serde(default, alias = "node_version")]
+    pub node_version: Option<String>,
 
     /// 用户邮箱（可选，用于前端显示）
     pub email: Option<String>,
@@ -2800,6 +2821,7 @@ mod tests {
             "auth_region": "us-west-2",
             "api_region": "eu-west-1",
             "machine_id": "fake-machine-id",
+            "kiro_version": "2.0.555",
             "max_concurrent_requests": 3
         });
 
@@ -2831,6 +2853,9 @@ mod tests {
         assert_eq!(req.auth_region.as_deref(), Some("us-west-2"));
         assert_eq!(req.api_region.as_deref(), Some("eu-west-1"));
         assert_eq!(req.machine_id.as_deref(), Some("fake-machine-id"));
+        assert_eq!(req.kiro_version.as_deref(), Some("2.0.555"));
+        assert_eq!(req.system_version, None);
+        assert_eq!(req.node_version, None);
         assert_eq!(req.max_concurrent_requests, Some(3));
         assert_eq!(req.auto_discover_supported_models, None);
     }
@@ -2852,6 +2877,9 @@ mod tests {
             "authRegion": "us-west-2",
             "apiRegion": "eu-west-1",
             "machineId": "fake-machine-id",
+            "kiroVersion": "2.0.555",
+            "systemVersion": "win32#10.0.26100",
+            "nodeVersion": "20.18.1",
             "maxConcurrentRequests": 3
         });
 
@@ -2883,6 +2911,9 @@ mod tests {
         assert_eq!(req.auth_region.as_deref(), Some("us-west-2"));
         assert_eq!(req.api_region.as_deref(), Some("eu-west-1"));
         assert_eq!(req.machine_id.as_deref(), Some("fake-machine-id"));
+        assert_eq!(req.kiro_version.as_deref(), Some("2.0.555"));
+        assert_eq!(req.system_version.as_deref(), Some("win32#10.0.26100"));
+        assert_eq!(req.node_version.as_deref(), Some("20.18.1"));
         assert_eq!(req.max_concurrent_requests, Some(3));
         assert_eq!(req.auto_discover_supported_models, None);
     }

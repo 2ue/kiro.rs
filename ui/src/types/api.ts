@@ -689,6 +689,9 @@ export interface AddCredentialRequest {
   authRegion?: string
   apiRegion?: string
   machineId?: string
+  kiroVersion?: string
+  systemVersion?: string
+  nodeVersion?: string
   proxyUrl?: string
   proxyUsername?: string
   proxyPassword?: string

@@ -268,7 +268,7 @@ mod integration_tests {
             }
             assert_eq!(
                 headers["x-amz-target"],
-                "AmazonCodeWhispererService.ListAvailableModels"
+                "KiroControlPlaneBearerService.ListAvailableModels"
             );
         } else {
             assert_eq!(origin, "AI_EDITOR");

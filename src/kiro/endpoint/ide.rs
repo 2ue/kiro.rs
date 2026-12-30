@@ -71,19 +71,19 @@ impl IdeEndpoint {
     fn x_amz_user_agent(&self, ctx: &RequestContext<'_>) -> String {
         format!(
             "aws-sdk-js/1.0.34 KiroIDE-{}-{}",
-            ctx.config.effective_kiro_version(),
+            ctx.credentials.effective_kiro_version(ctx.config),
             ctx.machine_id
         )
     }
 
     fn user_agent(&self, ctx: &RequestContext<'_>) -> String {
-        let ide_version = ctx.config.effective_kiro_version();
+        let ide_version = ctx.credentials.effective_kiro_version(ctx.config);
         let streaming_sdk_version =
             crate::kiro::kiro_version::streaming_sdk_version_for_ide(&ide_version);
         format!(
             "aws-sdk-js/1.0.34 ua/2.1 os/{} lang/js md/nodejs#{} api/codewhispererstreaming#{} m/E KiroIDE-{}-{}",
-            ctx.config.system_version,
-            ctx.config.node_version,
+            ctx.credentials.effective_system_version(ctx.config),
+            ctx.credentials.effective_node_version(ctx.config),
             streaming_sdk_version,
             ide_version,
             ctx.machine_id

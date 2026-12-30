@@ -337,6 +337,15 @@ fn apply_credential_auth_update(credential: &mut KiroCredentials, update: Creden
         credential.fingerprint_version =
             Some(machine_id::MACHINE_ID_DERIVATION_VERSION.to_string());
     }
+    if update.kiro_version.is_some() {
+        apply_optional_string(&mut credential.kiro_version, update.kiro_version);
+    }
+    if update.system_version.is_some() {
+        apply_optional_string(&mut credential.system_version, update.system_version);
+    }
+    if update.node_version.is_some() {
+        apply_optional_string(&mut credential.node_version, update.node_version);
+    }
     apply_optional_string(&mut credential.email, update.email);
     apply_optional_string(&mut credential.endpoint, update.endpoint);
 
@@ -656,7 +665,8 @@ impl RefreshAttemptIdentity {
     ) -> Self {
         let base = Self::from_credentials(credentials);
         // 与刷新请求头里实际发出的版本一致（自动同步打开后会变）。
-        let kiro_version = config.effective_kiro_version();
+        // 凭据级版本覆盖时同样跟实际 UA 走，保证不同客户端画像的凭据不共享连接池。
+        let kiro_version = credentials.effective_kiro_version(config);
         let mut hasher = Sha256::new();
         hasher.update(base.0);
         hasher.update([match config.tls_backend {
@@ -667,8 +677,8 @@ impl RefreshAttemptIdentity {
             Some(credentials.effective_auth_region(config)),
             Some(kiro_version.as_str()),
             config.machine_id.as_deref(),
-            Some(config.system_version.as_str()),
-            Some(config.node_version.as_str()),
+            Some(credentials.effective_system_version(config).as_str()),
+            Some(credentials.effective_node_version(config).as_str()),
             effective_proxy.map(|proxy| proxy.url.as_str()),
             effective_proxy.and_then(|proxy| proxy.username.as_deref()),
             effective_proxy.and_then(|proxy| proxy.password.as_deref()),

@@ -49,6 +49,10 @@ pub struct CredentialAuthUpdate {
     pub auth_region: Option<String>,
     pub api_region: Option<String>,
     pub machine_id: Option<String>,
+    /// 凭据级客户端画像覆盖（None 表示继承全局）。
+    pub kiro_version: Option<String>,
+    pub system_version: Option<String>,
+    pub node_version: Option<String>,
     pub email: Option<String>,
     pub endpoint: Option<String>,
 }

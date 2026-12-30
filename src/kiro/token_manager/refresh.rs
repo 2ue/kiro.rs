@@ -954,7 +954,7 @@ async fn refresh_social_token(
     let refresh_url = format!("https://prod.{}.auth.desktop.kiro.dev/refreshToken", region);
     let refresh_domain = format!("prod.{}.auth.desktop.kiro.dev", region);
     let machine_id = machine_id::generate_from_credentials(credentials, config);
-    let kiro_version = &config.effective_kiro_version();
+    let kiro_version = credentials.effective_kiro_version(config);
 
     let body = RefreshRequest {
         refresh_token: refresh_token.to_string(),
@@ -1066,7 +1066,7 @@ async fn refresh_external_idp_token(
         .header("Accept", "application/json")
         .header(
             "User-Agent",
-            format!("KiroIDE-{}", config.effective_kiro_version()),
+            format!("KiroIDE-{}", credentials.effective_kiro_version(config)),
         )
         .header("Connection", "close")
         .form(&form);
@@ -1159,8 +1159,8 @@ async fn refresh_idc_token(
     // 优先级：凭据.auth_region > 凭据.region > config.auth_region > config.region
     let region = credentials.effective_auth_region(config);
     let refresh_url = format!("https://oidc.{}.amazonaws.com/token", region);
-    let os_name = &config.system_version;
-    let node_version = &config.node_version;
+    let os_name = credentials.effective_system_version(config);
+    let node_version = credentials.effective_node_version(config);
 
     let x_amz_user_agent = "aws-sdk-js/3.980.0 KiroIDE";
     let user_agent = format!(
@@ -1317,13 +1317,13 @@ pub(crate) async fn get_usage_limits(
     let usage_profile_arn = resolve_usage_limits_profile_arn(credentials, config);
     let regions = auxiliary_region_candidates(config, primary_region, usage_profile_arn.as_deref());
     let machine_id = machine_id::generate_from_credentials(credentials, config);
-    let kiro_version = &config.effective_kiro_version();
-    let os_name = &config.system_version;
-    let node_version = &config.node_version;
+    let kiro_version = credentials.effective_kiro_version(config);
+    let os_name = credentials.effective_system_version(config);
+    let node_version = credentials.effective_node_version(config);
 
     // 构建 User-Agent headers
-    let user_agent = usage_limits_user_agent(os_name, node_version, kiro_version, &machine_id);
-    let amz_user_agent = usage_limits_amz_user_agent(kiro_version, &machine_id);
+    let user_agent = usage_limits_user_agent(&os_name, &node_version, &kiro_version, &machine_id);
+    let amz_user_agent = usage_limits_amz_user_agent(&kiro_version, &machine_id);
 
     let client = build_client(proxy, 60, config.tls_backend)?;
 
@@ -1548,17 +1548,17 @@ pub(crate) async fn set_overage_status(
     let region = credentials.effective_api_region(config);
     let host = format!("q.{}.amazonaws.com", region);
     let machine_id = machine_id::generate_from_credentials(credentials, config);
-    let kiro_version = &config.effective_kiro_version();
-    let os_name = &config.system_version;
-    let node_version = &config.node_version;
+    let kiro_version = credentials.effective_kiro_version(config);
+    let os_name = credentials.effective_system_version(config);
+    let node_version = credentials.effective_node_version(config);
     let status = if enabled { "ENABLED" } else { "DISABLED" };
     let profile_arn = resolve_profile_arn(credentials, config)
         .ok_or_else(|| anyhow::anyhow!("当前凭据缺少可用于设置超额的 profileArn"))?;
 
     let url = configured_upstream_url(config, "setUserPreference")
         .unwrap_or_else(|| format!("https://{}/setUserPreference", host));
-    let user_agent = usage_limits_user_agent(os_name, node_version, kiro_version, &machine_id);
-    let amz_user_agent = usage_limits_amz_user_agent(kiro_version, &machine_id);
+    let user_agent = usage_limits_user_agent(&os_name, &node_version, &kiro_version, &machine_id);
+    let amz_user_agent = usage_limits_amz_user_agent(&kiro_version, &machine_id);
     let payload = json!({
         "overageConfiguration": {
             "overageStatus": status,

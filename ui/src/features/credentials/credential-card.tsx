@@ -1078,6 +1078,9 @@ export function CredentialCard({
             </DetailSection>
 
             <DetailSection title="网络">
+              <DetailRow label="端点">
+                <span className="font-mono" title={epLabel ? credential.endpoint : '未单独指定，跟随全局默认路线'}>{epLabel || '跟随全局'}</span>
+              </DetailRow>
               <DetailRow label="Auth Region" onEdit={() => setEditingRegions(true)} editLabel="修改 Region">
                 <span className="font-mono">{credential.effectiveAuthRegion || '-'}</span>
               </DetailRow>

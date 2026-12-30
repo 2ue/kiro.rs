@@ -35,10 +35,14 @@ use crate::kiro::call_trace::{
     KiroCallError, KiroCallFailureKind, KiroCredentialAttempt, McpCallAttributionSink,
     SelectionFailureSummary, summarize_attempts,
 };
-use crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME;
+use crate::kiro::endpoint::cli::{
+    CLI_ENDPOINT_NAME, CliEndpoint, is_user_request_rate_exceeded,
+    parse_feature_config_create_response,
+};
+use crate::kiro::endpoint::responses::{CLI_RESPONSES_ENDPOINT_NAME, RESPONSES_ENDPOINT_NAME};
 use crate::kiro::endpoint::{
     EndpointOperation, EndpointRoutingPlan, KiroEndpoint, RequestContext, configured_upstream_url,
-    resolve_endpoint_candidates,
+    endpoint_auth_kind, resolve_endpoint_candidates,
 };
 use crate::kiro::machine_id;
 use crate::kiro::model::available_models::{
@@ -175,6 +179,17 @@ const PROFILE_ARN_DISCOVERY_SUCCESS_HANDOFF_TTL: Duration = Duration::from_secs(
 /// This is process-local coordination state, not a credential registry. Bound it independently
 /// from malformed imports or repeated credential replacement.
 const PROFILE_ARN_DISCOVERY_MAX_ENTRIES: usize = 2_048;
+
+/// `GetFeatureConfiguration` 旗标缓存 TTL。对齐 cli2api 的 15 分钟会话级缓存：
+/// 上游把账号分批迁移到 CreateResponse，旗标在分钟级变化，但没必要每个请求都握手。
+const FEATURE_CONFIG_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// 探测失败后的负缓存退避（指数增长，读失败保持 legacy 且不阻断请求）。
+const FEATURE_CONFIG_NEGATIVE_BACKOFF_BASE: Duration = Duration::from_secs(30);
+const FEATURE_CONFIG_NEGATIVE_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// 旗标缓存条目上限：进程内 per-credential 协调状态，独立于凭据池规模收敛。
+const FEATURE_CONFIG_MAX_ENTRIES: usize = 2_048;
 
 /// Kiro provider 不设置 reqwest 整请求总超时：流式正文由 Anthropic SSE idle timeout 管控，
 /// 请求头和非流式 body 分别由专门的 timeout helper 管控。
@@ -621,6 +636,68 @@ impl ProfileArnDiscoveryEntry {
     }
 }
 
+/// `GetFeatureConfiguration` 握手解析出的 `create_response_api` 旗标状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FeatureConfigState {
+    /// 上游命中 `create_response` 旗标：该账号已迁移，推理必须走 `cli-responses`。
+    CreateResponseEnabled,
+    /// 旗标缺失或未启用：账号仍在旧 wire 上，保持现有路由。
+    Legacy,
+}
+
+impl FeatureConfigState {
+    fn from_parsed(enabled: bool) -> Self {
+        if enabled {
+            Self::CreateResponseEnabled
+        } else {
+            Self::Legacy
+        }
+    }
+}
+
+enum FeatureConfigEntryState {
+    Idle {
+        previous_failures: u32,
+    },
+    InFlight {
+        previous_failures: u32,
+    },
+    Negative {
+        failures: u32,
+        retry_at: Instant,
+    },
+    Resolved {
+        state: FeatureConfigState,
+        expires_at: Instant,
+    },
+}
+
+/// 每凭据的特性旗标探测协调状态：tokio gate 做单飞，state 做缓存。
+struct FeatureConfigEntry {
+    gate: tokio::sync::Mutex<()>,
+    state: Mutex<FeatureConfigEntryState>,
+    last_used: AtomicU64,
+}
+
+impl FeatureConfigEntry {
+    fn new(last_used: u64) -> Self {
+        Self {
+            gate: tokio::sync::Mutex::new(()),
+            state: Mutex::new(FeatureConfigEntryState::Idle {
+                previous_failures: 0,
+            }),
+            last_used: AtomicU64::new(last_used),
+        }
+    }
+}
+
+/// 缓存键：credential_id + 身份摘要，避免凭据被替换后继承旧旗标。
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct FeatureConfigKey {
+    credential_id: u64,
+    identity: [u8; 32],
+}
+
 #[derive(Default)]
 struct ProfileArnDiscoveryMetrics {
     upstream_attempts: AtomicU64,
@@ -694,6 +771,10 @@ pub struct KiroProvider {
     profile_arn_discovery_clock: AtomicU64,
     profile_arn_discovery_policy: ProfileArnDiscoveryPolicy,
     profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics,
+    /// Per-credential `GetFeatureConfiguration` feature-flag coordination state. Process-local
+    /// and bounded; keys store only SHA-256 identities, never raw credential secrets.
+    feature_config_entries: Mutex<HashMap<FeatureConfigKey, Arc<FeatureConfigEntry>>>,
+    feature_config_clock: AtomicU64,
     /// Weak handle to this provider for background work started from `&self` paths.
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
     /// Per-tier model-list fetch state, including a failure cooldown.
@@ -1464,10 +1545,11 @@ mod tests {
 
     use super::{
         AuxiliaryConcurrencySaturated, CredentialAuthFailureDecision, CredentialRiskControlReason,
-        KIRO_CLIENT_CACHE_MAX_ENTRIES, KiroAvailableModel, KiroProvider, KiroStreamCompletion,
-        MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS, MODEL_DISCOVERY_MAX_HTTP_SENDS, McpCallCompletion,
-        McpCallFailureKind, PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES, ProfileArnDiscoveryPolicy,
-        ProviderClientCacheEntry, client_version_from_headers, is_claude_model_request,
+        FeatureConfigState, KIRO_CLIENT_CACHE_MAX_ENTRIES, KiroAvailableModel, KiroProvider,
+        KiroStreamCompletion, MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS,
+        MODEL_DISCOVERY_MAX_HTTP_SENDS, McpCallCompletion, McpCallFailureKind,
+        PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES, ProfileArnDiscoveryPolicy, ProviderClientCacheEntry,
+        client_version_from_headers, is_claude_model_request,
         preserve_explicit_default_claude_model, upstream_capture_route,
     };
     use crate::anthropic::inference_attempt_budget::{
@@ -2583,6 +2665,379 @@ mod tests {
         assert!(
             !plan.enabled(),
             "legacy default must not gain a fallback chain"
+        );
+    }
+
+    /// P1：旧 wire cli 端点只在开关开启时获得 cli-responses 隐式降级候选。
+    #[test]
+    fn cli_endpoint_gains_cli_responses_fallback_only_when_probing_enabled() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint = Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string());
+
+        let mut off = Config::default();
+        off.kiro_cli_feature_config_probing_enabled = false;
+        assert!(
+            !KiroProvider::inference_routing_plan(&credentials, &off).enabled(),
+            "开关关闭时旧端点保持零降级链"
+        );
+
+        let mut on = Config::default();
+        on.kiro_cli_feature_config_probing_enabled = true;
+        let plan = KiroProvider::inference_routing_plan(&credentials, &on);
+        assert!(plan.enabled());
+        assert_eq!(plan.preferred_endpoint(), "cli");
+        assert_eq!(plan.fallback_order(), ["cli-responses".to_string()]);
+    }
+
+    /// P1：旗标命中 create_response 时请求级换序——cli-responses 提前、旧 wire 退为
+    /// 协议级 fallback；开关关闭或旗标未知时保持既有候选顺序。
+    #[test]
+    fn inference_candidates_reorder_by_feature_flag_state() {
+        let mut credentials = degrade_test_credential();
+        credentials.endpoint = Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string());
+        let mut config = Config::default();
+        config.kiro_cli_feature_config_probing_enabled = true;
+        let manager = Arc::new(
+            MultiTokenManager::new(
+                Config::default(),
+                vec![degrade_test_credential()],
+                None,
+                None,
+                false,
+            )
+            .unwrap(),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        endpoints.insert(
+            crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            Arc::new(CliEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string(),
+            Arc::new(crate::kiro::endpoint::ResponsesEndpoint::cli()),
+        );
+        let provider =
+            KiroProvider::with_proxy(manager, direct_proxy(), endpoints, "ide".to_string());
+
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(&credentials, &config, None),
+            vec!["cli".to_string(), "cli-responses".to_string()],
+            "旗标未知时保持 cli 主端点 + cli-responses 降级候选"
+        );
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &config,
+                Some(FeatureConfigState::Legacy)
+            ),
+            vec!["cli".to_string(), "cli-responses".to_string()],
+        );
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &config,
+                Some(FeatureConfigState::CreateResponseEnabled)
+            ),
+            vec!["cli-responses".to_string(), "cli".to_string()],
+            "旗标命中时推理直接走 cli-responses"
+        );
+
+        // 开关关闭时即便缓存说已迁移也不换序（默认零影响）。
+        let mut off = config;
+        off.kiro_cli_feature_config_probing_enabled = false;
+        assert_eq!(
+            provider.resolve_inference_endpoint_candidates(
+                &credentials,
+                &off,
+                Some(FeatureConfigState::CreateResponseEnabled)
+            ),
+            vec!["cli".to_string()],
+        );
+    }
+
+    /// P1 专用 mock 上游：runtime 根路径按 x-amz-target 分流（GetFeatureConfiguration /
+    /// 旧 wire GenerateAssistantResponse），/v1/responses 恒返回成功 eventstream。
+    struct FeatureFlagDowngradeServer {
+        base_url: String,
+        task: tokio::task::JoinHandle<()>,
+        feature_config_hits: Arc<AtomicUsize>,
+        legacy_hits: Arc<AtomicUsize>,
+        responses_hits: Arc<AtomicUsize>,
+    }
+
+    #[derive(Clone)]
+    struct FeatureFlagDowngradeState {
+        feature_config_hits: Arc<AtomicUsize>,
+        feature_config_failures_before_success: Arc<AtomicUsize>,
+        legacy_hits: Arc<AtomicUsize>,
+    }
+
+    impl FeatureFlagDowngradeServer {
+        async fn start(failures_before_success: usize) -> Self {
+            let state = FeatureFlagDowngradeState {
+                feature_config_hits: Arc::new(AtomicUsize::new(0)),
+                feature_config_failures_before_success: Arc::new(AtomicUsize::new(
+                    failures_before_success,
+                )),
+                legacy_hits: Arc::new(AtomicUsize::new(0)),
+            };
+            let responses_hits = Arc::new(AtomicUsize::new(0));
+            let responses_counter = responses_hits.clone();
+            let app =
+                Router::new()
+                    .route(
+                        "/",
+                        post(
+                            |State(state): State<FeatureFlagDowngradeState>,
+                             headers: AxumHeaderMap| async move {
+                                let target = headers
+                                    .get("x-amz-target")
+                                    .and_then(|value| value.to_str().ok())
+                                    .unwrap_or_default();
+                                if target == "KiroRuntimeService.GetFeatureConfiguration" {
+                                    let hits =
+                                        state.feature_config_hits.fetch_add(1, Ordering::SeqCst);
+                                    if hits
+                                        < state
+                                            .feature_config_failures_before_success
+                                            .load(Ordering::SeqCst)
+                                    {
+                                        return (
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        Json(serde_json::json!({"message": "probe upstream boom"})),
+                                    )
+                                        .into_response();
+                                    }
+                                    let flag_key =
+                                        crate::kiro::endpoint::cli::feature_config_flag_key(
+                                            "create_response_api",
+                                        );
+                                    return (
+                                        StatusCode::OK,
+                                        Json(serde_json::json!({
+                                            "configuration": {flag_key: "create_response"}
+                                        })),
+                                    )
+                                        .into_response();
+                                }
+                                state.legacy_hits.fetch_add(1, Ordering::SeqCst);
+                                (
+                                    StatusCode::TOO_MANY_REQUESTS,
+                                    Json(serde_json::json!({
+                                        "message": "Too many requests",
+                                        "reason": "USER_REQUEST_RATE_EXCEEDED"
+                                    })),
+                                )
+                                    .into_response()
+                            },
+                        ),
+                    )
+                    .route(
+                        "/v1/responses",
+                        post(move || {
+                            let state = responses_counter.clone();
+                            async move {
+                                state.fetch_add(1, Ordering::SeqCst);
+                                (
+                                    StatusCode::OK,
+                                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                                    "event: response.completed\r\ndata: {}\r\n\r\n",
+                                )
+                                    .into_response()
+                            }
+                        }),
+                    )
+                    .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind feature flag downgrade upstream");
+            let address = listener
+                .local_addr()
+                .expect("feature flag upstream address");
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .await
+                    .expect("serve feature flag downgrade upstream");
+            });
+            Self {
+                base_url: format!("http://{address}"),
+                task,
+                feature_config_hits: state.feature_config_hits.clone(),
+                legacy_hits: state.legacy_hits.clone(),
+                responses_hits,
+            }
+        }
+
+        fn cli_api_key_credential(&self) -> KiroCredentials {
+            KiroCredentials {
+                id: Some(1),
+                auth_method: Some("api_key".to_string()),
+                kiro_api_key: Some("ksk_feature_flag".to_string()),
+                expires_at: Some((Utc::now() + Duration::hours(1)).to_rfc3339()),
+                endpoint: Some(crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()),
+                ..Default::default()
+            }
+        }
+
+        fn provider(&self, probing_enabled: bool) -> KiroProvider {
+            let mut config = Config::default();
+            config.kiro_upstream_base_url = Some(self.base_url.clone());
+            config.kiro_upstream_response_timeout_secs = 5;
+            config.credential_retry_max_attempts = 3;
+            config.kiro_cli_feature_config_probing_enabled = probing_enabled;
+            let manager = Arc::new(
+                MultiTokenManager::new(
+                    config,
+                    vec![self.cli_api_key_credential()],
+                    None,
+                    None,
+                    false,
+                )
+                .expect("feature flag downgrade token manager"),
+            );
+            let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+            endpoints.insert(
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+                Arc::new(CliEndpoint::new()),
+            );
+            endpoints.insert(
+                crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string(),
+                Arc::new(crate::kiro::endpoint::ResponsesEndpoint::cli()),
+            );
+            endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+            KiroProvider::with_proxy(
+                manager,
+                direct_proxy(),
+                endpoints,
+                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            )
+        }
+    }
+
+    impl Drop for FeatureFlagDowngradeServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    fn feature_flag_downgrade_request_body() -> String {
+        serde_json::json!({
+            "conversationState": {
+                "conversationId": "feature-flag-downgrade",
+                "currentMessage": {
+                    "userInputMessage": {"content": "test", "modelId": "claude-sonnet-4"}
+                }
+            }
+        })
+        .to_string()
+    }
+
+    /// P1：旗标命中 create_response 时，首个推理请求直接路由到 cli-responses，
+    /// 不再触碰旧 wire（抓包 §1.2 / cli2api route.go 同语义）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn feature_config_probe_routes_migrated_account_to_cli_responses() {
+        let server = FeatureFlagDowngradeServer::start(0).await;
+        let provider = server.provider(true);
+        let response = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-proactive"),
+            )
+            .await
+            .expect("probing must not break a migrated account");
+        let (_response, completion) = response.into_parts();
+        completion.release();
+
+        assert_eq!(server.feature_config_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 0);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 1);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot.entries.iter().all(|entry| !entry.cooled_down),
+            "successful downgrade flow must not cool the account down"
+        );
+    }
+
+    /// P1：探测失败时保持 legacy；旧 wire 收到 USER_REQUEST_RATE_EXCEEDED 429 后
+    /// 触发旗标复查并降级到 cli-responses（同账号重发，不换号、不冷却）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn legacy_429_downgrades_to_cli_responses_after_flag_recheck() {
+        let server = FeatureFlagDowngradeServer::start(1).await;
+        let provider = server.provider(true);
+        let response = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-downgrade"),
+            )
+            .await
+            .expect("downgrade must rescue a migrated account");
+        let (_response, completion) = response.into_parts();
+        completion.release();
+
+        assert_eq!(
+            server.feature_config_hits.load(Ordering::SeqCst),
+            2,
+            "首个探测失败一次，429 触发的复查必须再握手一次"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 1);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot.entries.iter().all(|entry| !entry.cooled_down),
+            "migration 429 must not enter account cooldown"
+        );
+    }
+
+    /// P1：复查仍然失败时按普通限流处理，不降级（读失败保持 legacy）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_flag_recheck_falls_back_to_normal_rate_limit_handling() {
+        let server = FeatureFlagDowngradeServer::start(usize::MAX).await;
+        let provider = server.provider(true);
+        let result = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-recheck-failure"),
+            )
+            .await;
+        assert!(
+            result.is_err(),
+            "recheck failure keeps the legacy 429 error"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            server.responses_hits.load(Ordering::SeqCst),
+            0,
+            "unconfirmed migration must not downgrade"
+        );
+    }
+
+    /// P1：开关关闭（默认）时完全不探测，429 维持既有普通限流处理。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probing_disabled_keeps_legacy_rate_limit_handling() {
+        let server = FeatureFlagDowngradeServer::start(0).await;
+        let provider = server.provider(false);
+        let result = provider
+            .call_api_with_context_with_request_id(
+                &feature_flag_downgrade_request_body(),
+                Some("feature-flag-off"),
+            )
+            .await;
+        assert!(result.is_err(), "legacy 429 without probing stays an error");
+        assert_eq!(
+            server.feature_config_hits.load(Ordering::SeqCst),
+            0,
+            "the switch off must not send GetFeatureConfiguration"
+        );
+        assert_eq!(server.legacy_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(server.responses_hits.load(Ordering::SeqCst), 0);
+        let snapshot = provider.token_manager.snapshot();
+        assert!(
+            snapshot
+                .entries
+                .iter()
+                .any(|entry| entry.cooled_down || !entry.cooldowns.is_empty()),
+            "普通限流路径保持既有冷却语义"
         );
     }
 
@@ -12419,6 +12874,8 @@ impl KiroProvider {
             profile_arn_discovery_clock: AtomicU64::new(0),
             profile_arn_discovery_policy: ProfileArnDiscoveryPolicy::default(),
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
+            feature_config_entries: Mutex::new(HashMap::new()),
+            feature_config_clock: AtomicU64::new(0),
             self_handle: std::sync::OnceLock::new(),
             tier_list_fetches: Mutex::new(HashMap::new()),
             model_access_reviews: Mutex::new(HashMap::new()),
@@ -13437,6 +13894,43 @@ impl KiroProvider {
             )
     }
 
+    /// P1：旧 wire 429 降级重发的资格判断。
+    ///
+    /// 仅当总开关开启、当前端点是旧 wire `cli`、且下一个候选是 `cli-responses` 时成立；
+    /// 其余端点/状态维持既有回退语义。
+    fn feature_config_downgrade_eligible(
+        &self,
+        endpoint_name: &str,
+        next_endpoint_name: &str,
+        config: &Config,
+    ) -> bool {
+        config.kiro_cli_feature_config_probing_enabled
+            && endpoint_name == CLI_ENDPOINT_NAME
+            && next_endpoint_name == CLI_RESPONSES_ENDPOINT_NAME
+    }
+
+    /// 重建一个已经读过正文的响应：状态与响应头保持原样，正文用已读字节重建。
+    ///
+    /// 降级判定需要先读 429 正文；未命中的响应必须能回到既有 429 分类路径，
+    /// 因此用 `http::Response` 原样重建（`reqwest::Response::from`）。
+    fn rebuild_response_with_body(
+        status: reqwest::StatusCode,
+        headers: HeaderMap,
+        body: impl Into<reqwest::Body>,
+    ) -> reqwest::Response {
+        let mut builder = http::Response::builder().status(status);
+        {
+            let headers_mut = builder.headers_mut().expect("fresh http response builder");
+            for (name, value) in headers.iter() {
+                headers_mut.append(name, value.clone());
+            }
+        }
+        let rebuilt = builder
+            .body(body)
+            .expect("rebuild drained upstream response");
+        reqwest::Response::from(rebuilt)
+    }
+
     /// `responses` 端点与旧端点共用同一账号配额，只有请求层面的不兼容才值得换端点重发。
     /// 鉴权、额度、限流、风控都是账号状态，换端点只会白烧一次配额并拖慢失败路径。
     fn endpoint_route_fallback_eligible(
@@ -13498,6 +13992,9 @@ impl KiroProvider {
         if plan.enabled() {
             return plan;
         }
+        // P1：旧 wire `cli` 在旗标探测开启时把 `cli-responses` 接为隐式降级候选，
+        // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发；认证过滤由
+        // `resolve_endpoint_candidates` 继续把关（cli-responses 支持 ApiKey）。
         let fallback = match primary {
             RESPONSES_ENDPOINT_NAME => vec![
                 crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
@@ -13511,9 +14008,57 @@ impl KiroProvider {
                 crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
                 crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
             ],
+            CLI_ENDPOINT_NAME if config.kiro_cli_feature_config_probing_enabled => {
+                vec![CLI_RESPONSES_ENDPOINT_NAME.to_string()]
+            }
             _ => return plan,
         };
         EndpointRoutingPlan::new(primary.to_string(), true, fallback)
+    }
+
+    /// 解析推理请求的端点候选，并按缓存的特性旗标执行请求级降级。
+    ///
+    /// 旗标命中 `create_response` 时把旧 wire `cli` 主端点换到 `cli-responses`
+    /// （`cli` 退为协议级 fallback）；其余情况保持既有候选顺序。
+    fn resolve_inference_endpoint_candidates(
+        &self,
+        credentials: &KiroCredentials,
+        config: &Config,
+        feature_config_state: Option<FeatureConfigState>,
+    ) -> Vec<String> {
+        let names = resolve_endpoint_candidates(
+            credentials,
+            self.endpoints.values().map(Arc::as_ref),
+            &Self::inference_routing_plan(credentials, config),
+            EndpointOperation::Inference,
+        );
+        let Some(FeatureConfigState::CreateResponseEnabled) = feature_config_state else {
+            return names;
+        };
+        if !config.kiro_cli_feature_config_probing_enabled {
+            return names;
+        }
+        if names.first().map(String::as_str) != Some(CLI_ENDPOINT_NAME) {
+            return names;
+        }
+        let auth_kind = endpoint_auth_kind(credentials);
+        let cli_responses_eligible =
+            self.endpoints
+                .get(CLI_RESPONSES_ENDPOINT_NAME)
+                .is_some_and(|endpoint| {
+                    endpoint.supports_auth_kind(auth_kind)
+                        && endpoint.supports_operation(EndpointOperation::Inference)
+                });
+        if !cli_responses_eligible {
+            return names;
+        }
+        let mut reordered = vec![CLI_RESPONSES_ENDPOINT_NAME.to_string()];
+        reordered.extend(
+            names
+                .into_iter()
+                .filter(|name| name != CLI_RESPONSES_ENDPOINT_NAME),
+        );
+        reordered
     }
 
     fn update_profile_arn_identity_field(hasher: &mut Sha256, label: &str, value: Option<&str>) {
@@ -13529,17 +14074,15 @@ impl KiroProvider {
         }
     }
 
-    fn profile_arn_discovery_key(
-        ctx: &CallContext,
-        config: &Config,
-        machine_id: &str,
-    ) -> ProfileArnDiscoveryKey {
+    /// Per-credential probe identity shared by auxiliary caches (feature flags, profile ARN).
+    ///
+    /// Prefer a refresh credential so a routine access-token rotation does not split the
+    /// singleflight domain. Access-token-only imports still get an identity that changes when
+    /// the credential is replaced, preventing numeric ID reuse from inheriting stale state.
+    fn credential_probe_identity(ctx: &CallContext, config: &Config, machine_id: &str) -> [u8; 32] {
         let mut hasher = Sha256::new();
         hasher.update(ctx.id.to_be_bytes());
 
-        // Prefer a refresh credential so a routine access-token rotation does not split the
-        // singleflight domain. Access-token-only imports still get an identity that changes when
-        // the credential is replaced, preventing numeric ID reuse from inheriting stale backoff.
         let (secret_kind, secret) = if let Some(refresh_token) = ctx
             .credentials
             .refresh_token
@@ -13599,9 +14142,28 @@ impl KiroProvider {
         let digest = hasher.finalize();
         let mut identity = [0_u8; 32];
         identity.copy_from_slice(&digest);
+        identity
+    }
+
+    fn profile_arn_discovery_key(
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> ProfileArnDiscoveryKey {
         ProfileArnDiscoveryKey {
             credential_id: ctx.id,
-            identity,
+            identity: Self::credential_probe_identity(ctx, config, machine_id),
+        }
+    }
+
+    fn feature_config_key(
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> FeatureConfigKey {
+        FeatureConfigKey {
+            credential_id: ctx.id,
+            identity: Self::credential_probe_identity(ctx, config, machine_id),
         }
     }
 
@@ -14128,6 +14690,276 @@ impl KiroProvider {
                 );
             }
         }
+    }
+
+    /// `cli` 端点凭据是否需要特性旗标探测（P1 前提条件集合）。
+    ///
+    /// 仅当总开关开启、凭据 primary 端点是旧 wire `cli`、且 `cli-responses`
+    /// 已注册并接受该凭据认证类型时探测；否则该账号没有可降级目标。
+    fn feature_config_probe_applies(&self, credentials: &KiroCredentials, config: &Config) -> bool {
+        if !config.kiro_cli_feature_config_probing_enabled {
+            return false;
+        }
+        if config.resolve_endpoint_for_credentials(credentials) != CLI_ENDPOINT_NAME {
+            return false;
+        }
+        let auth_kind = endpoint_auth_kind(credentials);
+        self.endpoints
+            .get(CLI_RESPONSES_ENDPOINT_NAME)
+            .is_some_and(|endpoint| {
+                endpoint.supports_auth_kind(auth_kind)
+                    && endpoint.supports_operation(EndpointOperation::Inference)
+            })
+    }
+
+    /// 读取（必要时执行）该凭据的 `GetFeatureConfiguration` 旗标探测。
+    ///
+    /// 返回 `None` 表示保持 legacy：开关关闭、不适用、命中负缓存、或探测失败。
+    /// 探测在首个推理请求前进行，读失败不阻断请求（cli2api 同语义）。
+    async fn ensure_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> Option<FeatureConfigState> {
+        if !self.feature_config_probe_applies(&ctx.credentials, config) {
+            return None;
+        }
+        let key = Self::feature_config_key(ctx, config, machine_id);
+        let entry = self.feature_config_entry(key)?;
+        let now = Instant::now();
+        if let Some(state) = self.feature_config_cached_state(&entry, now) {
+            return Some(state);
+        }
+
+        // 已有并发探测在跑：等它结束再读缓存，避免同账号探测风暴。
+        let _gate = match entry.gate.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => entry.gate.lock().await,
+        };
+        if let Some(state) = self.feature_config_cached_state(&entry, Instant::now()) {
+            return Some(state);
+        }
+        self.probe_feature_config_flag(ctx, config, machine_id, &entry)
+            .await
+    }
+
+    /// 旧 wire 429 触发的旗标复查：绕过 TTL 强制重新握手一次。
+    async fn recheck_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> Option<FeatureConfigState> {
+        if !self.feature_config_probe_applies(&ctx.credentials, config) {
+            return None;
+        }
+        let key = Self::feature_config_key(ctx, config, machine_id);
+        let entry = self.feature_config_entry(key)?;
+        let _gate = entry.gate.lock().await;
+        self.probe_feature_config_flag(ctx, config, machine_id, &entry)
+            .await
+    }
+
+    /// 执行一次握手并更新缓存状态。探测失败保持 legacy（返回 None）。
+    async fn probe_feature_config_flag(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+        entry: &FeatureConfigEntry,
+    ) -> Option<FeatureConfigState> {
+        let previous_failures = {
+            let mut state = entry.state.lock();
+            let previous_failures = match &*state {
+                FeatureConfigEntryState::Idle { previous_failures }
+                | FeatureConfigEntryState::InFlight { previous_failures } => *previous_failures,
+                FeatureConfigEntryState::Negative { failures, .. } => *failures,
+                FeatureConfigEntryState::Resolved { .. } => 0,
+            };
+            *state = FeatureConfigEntryState::InFlight { previous_failures };
+            previous_failures
+        };
+
+        let outcome = self
+            .fetch_feature_configuration(ctx, config, machine_id)
+            .await;
+        match outcome {
+            Ok(state) => {
+                *entry.state.lock() = FeatureConfigEntryState::Resolved {
+                    state,
+                    expires_at: Instant::now() + FEATURE_CONFIG_CACHE_TTL,
+                };
+                tracing::info!(
+                    auxiliary_channel = "feature_config",
+                    operation = "GetFeatureConfiguration",
+                    credential_id = ctx.id,
+                    state = if state == FeatureConfigState::CreateResponseEnabled {
+                        "create_response_enabled"
+                    } else {
+                        "legacy"
+                    },
+                    "feature flag handshake resolved"
+                );
+                Some(state)
+            }
+            Err(error) => {
+                let failures = previous_failures.saturating_add(1);
+                let backoff = Self::feature_config_negative_backoff(failures);
+                *entry.state.lock() = FeatureConfigEntryState::Negative {
+                    failures,
+                    retry_at: Instant::now() + backoff,
+                };
+                tracing::warn!(
+                    auxiliary_channel = "feature_config",
+                    operation = "GetFeatureConfiguration",
+                    credential_id = ctx.id,
+                    failures,
+                    retry_after_ms = backoff.as_millis() as u64,
+                    "feature flag handshake failed; keeping legacy routing: {error}"
+                );
+                None
+            }
+        }
+    }
+
+    fn feature_config_negative_backoff(failures: u32) -> Duration {
+        let exponent = failures.saturating_sub(1).min(10);
+        FEATURE_CONFIG_NEGATIVE_BACKOFF_BASE
+            .saturating_mul(1_u32 << exponent)
+            .min(FEATURE_CONFIG_NEGATIVE_BACKOFF_MAX)
+    }
+
+    /// 命中缓存返回旗标状态；负缓存窗口内返回 None（保持 legacy）。
+    fn feature_config_cached_state(
+        &self,
+        entry: &FeatureConfigEntry,
+        now: Instant,
+    ) -> Option<FeatureConfigState> {
+        let state = entry.state.lock();
+        match &*state {
+            FeatureConfigEntryState::Resolved { state, expires_at } if *expires_at > now => {
+                Some(*state)
+            }
+            FeatureConfigEntryState::Negative { retry_at, .. } if *retry_at > now => None,
+            _ => None,
+        }
+    }
+
+    fn feature_config_entry(&self, key: FeatureConfigKey) -> Option<Arc<FeatureConfigEntry>> {
+        let last_used = self
+            .feature_config_clock
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        let mut entries = self.feature_config_entries.lock();
+        if let Some(entry) = entries.get(&key) {
+            entry.last_used.store(last_used, Ordering::Relaxed);
+            return Some(entry.clone());
+        }
+        if entries.len() >= FEATURE_CONFIG_MAX_ENTRIES
+            && let Some(evict) = entries
+                .iter()
+                .filter(|(_, entry)| Arc::strong_count(entry) == 1)
+                .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+                .map(|(key, _)| *key)
+        {
+            entries.remove(&evict);
+        }
+        if entries.len() >= FEATURE_CONFIG_MAX_ENTRIES {
+            tracing::warn!(
+                auxiliary_channel = "feature_config",
+                outcome = "state_capacity_suppressed",
+                state_entries = entries.len(),
+                max_entries = FEATURE_CONFIG_MAX_ENTRIES,
+                "feature flag coordination state is saturated; keeping legacy routing"
+            );
+            return None;
+        }
+        let entry = Arc::new(FeatureConfigEntry::new(last_used));
+        entries.insert(key, entry.clone());
+        Some(entry)
+    }
+
+    /// 发送 `KiroRuntimeService.GetFeatureConfiguration` 握手（抓包 idx 38 形态）。
+    ///
+    /// 任何失败（发送、非 200、正文不可解析）都按探测失败处理，返回 Err 保持 legacy。
+    async fn fetch_feature_configuration(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+    ) -> anyhow::Result<FeatureConfigState> {
+        // CliEndpoint 无状态，直接构造即可；探测的 URL/体/头都由 ctx 决定。
+        let endpoint = CliEndpoint::new();
+        let rctx = RequestContext {
+            credentials: &ctx.credentials,
+            token: &ctx.token,
+            machine_id,
+            config,
+            region_override: None,
+        };
+        let url = endpoint.feature_config_url(&rctx);
+        let body = endpoint
+            .feature_config_body(&rctx)
+            .ok_or_else(|| anyhow::anyhow!("feature flag probe body unavailable"))?;
+        let client = self.client_for(&ctx.credentials)?;
+        let request = endpoint.decorate_feature_config(
+            client
+                .post(&url)
+                .header("content-type", endpoint.content_type())
+                .body(body.to_string()),
+            &rctx,
+        );
+        capture_upstream_request(
+            None,
+            "feature_config",
+            0,
+            ctx.id,
+            endpoint.name(),
+            rctx.effective_api_region(),
+            config,
+            &request,
+        );
+        let response =
+            send_with_response_header_timeout(request, config.kiro_upstream_response_timeout_secs)
+                .await?;
+        capture_upstream_response(
+            None,
+            "feature_config",
+            0,
+            ctx.id,
+            endpoint.name(),
+            rctx.effective_api_region(),
+            config,
+            &response,
+            Duration::ZERO,
+        );
+        let status = response.status();
+        let upstream_body = Self::read_upstream_body_strict(
+            response,
+            config.kiro_upstream_response_timeout_secs,
+            PROVIDER_AUXILIARY_BODY_MAX_BYTES,
+        )
+        .await
+        .map_err(|failure| {
+            anyhow::anyhow!(
+                "feature flag response body unreadable: {} (body_bytes={:?})",
+                failure.kind.as_error_type(),
+                failure.body_bytes
+            )
+        })?;
+        if !status.is_success() {
+            anyhow::bail!(
+                "feature flag handshake failed: status={} body_preview={:?}",
+                status,
+                upstream_body.text.chars().take(256).collect::<String>()
+            );
+        }
+        parse_feature_config_create_response(&upstream_body.text)
+            .map(FeatureConfigState::from_parsed)
+            .ok_or_else(|| {
+                anyhow::anyhow!("feature flag response missing the create_response_api key")
+            })
     }
 
     fn maybe_exclude_after_soft_failure(
@@ -17491,6 +18323,11 @@ impl KiroProvider {
                 Some(auxiliary_attempt_budget.as_ref()),
             )
             .await;
+            // P1：旧 wire cli 账号在首个推理请求前探测 GetFeatureConfiguration 旗标并缓存；
+            // 读失败保持 legacy 且不阻断请求。
+            let feature_config_state = self
+                .ensure_feature_config_flag(&ctx, &config, &machine_id)
+                .await;
 
             match self.endpoint_for(&ctx.credentials) {
                 Ok(_) => {}
@@ -17587,11 +18424,10 @@ impl KiroProvider {
                 }
             };
             let endpoint_candidates = {
-                let names = resolve_endpoint_candidates(
+                let names = self.resolve_inference_endpoint_candidates(
                     &ctx.credentials,
-                    self.endpoints.values().map(Arc::as_ref),
-                    &Self::inference_routing_plan(&ctx.credentials, &config),
-                    EndpointOperation::Inference,
+                    &config,
+                    feature_config_state,
                 );
                 let names = self.registered_endpoint_candidate_names(names);
                 if names.is_empty() {
@@ -17927,6 +18763,88 @@ impl KiroProvider {
                         ));
                         break;
                     }
+                    Ok(response)
+                        if can_fallback
+                            && response.status().as_u16() == 429
+                            && self.feature_config_downgrade_eligible(
+                                endpoint.name(),
+                                route_candidates[route_index + 1].0.as_str(),
+                                &config,
+                            ) =>
+                    {
+                        // P1：旧 wire 的 USER_REQUEST_RATE_EXCEEDED 429 是「账号已迁移」信号，
+                        // 不是普通限流：复查旗标后在同一账号内降级切 cli-responses 重发，
+                        // 不写账号冷却、不排除账号（账号调度语义不变）。
+                        let status = response.status();
+                        let headers = response.headers().clone();
+                        let drained_body = response_text_with_limit_and_body_timeout(
+                            response,
+                            config.kiro_upstream_response_timeout_secs,
+                            PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES,
+                        );
+                        let body = (drained_body.await).unwrap_or_default();
+                        let migration_signal = is_user_request_rate_exceeded(&body);
+                        let rebuilt = Self::rebuild_response_with_body(status, headers, body);
+                        let identity_source =
+                            refreshed_request_body.as_deref().unwrap_or(request_body);
+                        let downgrade_confirmed = migration_signal
+                            && self
+                                .recheck_feature_config_flag(&ctx, &config, &machine_id)
+                                .await
+                                == Some(FeatureConfigState::CreateResponseEnabled);
+                        if downgrade_confirmed
+                            && let Some(refreshed) = refresh_kiro_request_identity(identity_source)
+                        {
+                            capture_upstream_response(
+                                request_id,
+                                "api",
+                                current_send_attempt,
+                                ctx.id,
+                                endpoint.name(),
+                                route_region_override.unwrap_or(&credential_region),
+                                &config,
+                                &rebuilt,
+                                upstream_header_started_at.elapsed(),
+                            );
+                            Self::push_attempt(
+                                &mut attempts,
+                                attempt,
+                                ctx.id,
+                                &credential_label,
+                                Some(status),
+                                "retry",
+                                Some("create_response_feature_downgrade"),
+                                Some(format!(
+                                    "endpoint {} 收到 USER_REQUEST_RATE_EXCEEDED（HTTP {}），旗标命中 create_response，降级到 endpoint {} 重发",
+                                    endpoint.name(),
+                                    status.as_u16(),
+                                    route_candidates[route_index + 1].0,
+                                )),
+                                attempt_started_at,
+                                model.as_deref(),
+                            );
+                            refreshed_request_body = Some(refreshed);
+                            tracing::warn!(
+                                request_id,
+                                credential_id = ctx.id,
+                                endpoint = endpoint.name(),
+                                region = route_region_override.unwrap_or(&credential_region),
+                                next_endpoint = route_candidates[route_index + 1].0,
+                                upstream_status = status.as_u16(),
+                                "Kiro legacy 429 indicates the account migrated to CreateResponse; downgrading this request to cli-responses"
+                            );
+                            route_index += 1;
+                            continue;
+                        }
+                        // 非迁移信号（普通限流/容量/风控）或复查未确认：按普通限流处理。
+                        route_outcome = Some((
+                            Ok(rebuilt),
+                            endpoint,
+                            upstream_header_started_at,
+                            current_send_attempt,
+                        ));
+                        break;
+                    }
                     result => {
                         route_outcome = Some((
                             result,
@@ -18182,27 +19100,26 @@ impl KiroProvider {
                         .kind
                         .transient_failure_kind()
                         .filter(|_| cools_down)
-                    {
-                        if let Err(err) = self.token_manager.report_transient_failure_kind(
+                        && let Err(err) = self.token_manager.report_transient_failure_kind(
                             ctx.id,
                             model.as_deref(),
                             transient_kind,
                             retry_after,
                             read_failure.kind.scheduler_reason(),
-                        ) {
-                            let final_message = format!(
-                                "{} API 响应读取失败（{}，调度状态写入失败）: {}",
-                                api_type, credential_context, err
-                            );
-                            if let Some(last) = attempts.last_mut() {
-                                last.action = "fail".to_string();
-                                last.error_type = Some("scheduler_state_error".to_string());
-                                last.error_message = Some(final_message.clone());
-                            }
-                            Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                            self.finish_attempt(&mut ctx);
-                            return Err(Self::traced_error(final_message, &attempts));
+                        )
+                    {
+                        let final_message = format!(
+                            "{} API 响应读取失败（{}，调度状态写入失败）: {}",
+                            api_type, credential_context, err
+                        );
+                        if let Some(last) = attempts.last_mut() {
+                            last.action = "fail".to_string();
+                            last.error_type = Some("scheduler_state_error".to_string());
+                            last.error_message = Some(final_message.clone());
                         }
+                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                        self.finish_attempt(&mut ctx);
+                        return Err(Self::traced_error(final_message, &attempts));
                     }
                     self.maybe_exclude_after_soft_failure(
                         conversation_id.as_deref(),
@@ -18359,27 +19276,26 @@ impl KiroProvider {
                 }
                 if let Some(transient_kind) =
                     failure_kind.transient_failure_kind().filter(|_| cools_down)
-                {
-                    if let Err(err) = self.token_manager.report_transient_failure_kind(
+                    && let Err(err) = self.token_manager.report_transient_failure_kind(
                         ctx.id,
                         model.as_deref(),
                         transient_kind,
                         retry_after,
                         failure_kind.scheduler_reason(),
-                    ) {
-                        let final_message = format!(
-                            "{} API 非 eventstream 响应（{}，调度状态写入失败）: {}",
-                            api_type, credential_context, err
-                        );
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "fail".to_string();
-                            last.error_type = Some("scheduler_state_error".to_string());
-                            last.error_message = Some(final_message.clone());
-                        }
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error(final_message, &attempts));
+                    )
+                {
+                    let final_message = format!(
+                        "{} API 非 eventstream 响应（{}，调度状态写入失败）: {}",
+                        api_type, credential_context, err
+                    );
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "fail".to_string();
+                        last.error_type = Some("scheduler_state_error".to_string());
+                        last.error_message = Some(final_message.clone());
                     }
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error(final_message, &attempts));
                 }
                 self.finish_attempt(&mut ctx);
                 if can_retry {
@@ -18784,47 +19700,45 @@ impl KiroProvider {
                     ));
                 }
 
-                if let Some(budget) = inference_attempt_budget {
-                    if budget.available_attempts(0) == 0 {
-                        let snapshot = budget.snapshot();
-                        let rejection = if budget.policy_stopped() {
-                            InferenceAttemptRejection::PolicyBlocked
-                        } else if snapshot.downstream_committed {
-                            InferenceAttemptRejection::DownstreamCommitted
-                        } else if snapshot.consumed < snapshot.max_attempts {
-                            InferenceAttemptRejection::ReservedForFallback
-                        } else {
-                            InferenceAttemptRejection::Exhausted
-                        };
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "thinking_signature_retry_budget_rejected".to_string();
-                        }
-                        let message = Self::thinking_signature_retry_failure_diagnostic(
-                            match rejection {
-                                InferenceAttemptRejection::PolicyBlocked => {
-                                    "request_screening_blocked"
-                                }
-                                InferenceAttemptRejection::Exhausted => {
-                                    "thinking_signature_retry_budget_exhausted"
-                                }
-                                InferenceAttemptRejection::ReservedForFallback => {
-                                    "thinking_signature_retry_budget_reserved"
-                                }
-                                InferenceAttemptRejection::DownstreamCommitted => {
-                                    "thinking_signature_retry_downstream_committed"
-                                }
-                            },
-                            None,
-                            None,
-                        );
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error_with_failure_kind(
-                            message,
-                            &attempts,
-                            KiroCallFailureKind::ThinkingSignatureRetryFailed,
-                        ));
+                if let Some(budget) = inference_attempt_budget
+                    && budget.available_attempts(0) == 0
+                {
+                    let snapshot = budget.snapshot();
+                    let rejection = if budget.policy_stopped() {
+                        InferenceAttemptRejection::PolicyBlocked
+                    } else if snapshot.downstream_committed {
+                        InferenceAttemptRejection::DownstreamCommitted
+                    } else if snapshot.consumed < snapshot.max_attempts {
+                        InferenceAttemptRejection::ReservedForFallback
+                    } else {
+                        InferenceAttemptRejection::Exhausted
+                    };
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "thinking_signature_retry_budget_rejected".to_string();
                     }
+                    let message = Self::thinking_signature_retry_failure_diagnostic(
+                        match rejection {
+                            InferenceAttemptRejection::PolicyBlocked => "request_screening_blocked",
+                            InferenceAttemptRejection::Exhausted => {
+                                "thinking_signature_retry_budget_exhausted"
+                            }
+                            InferenceAttemptRejection::ReservedForFallback => {
+                                "thinking_signature_retry_budget_reserved"
+                            }
+                            InferenceAttemptRejection::DownstreamCommitted => {
+                                "thinking_signature_retry_downstream_committed"
+                            }
+                        },
+                        None,
+                        None,
+                    );
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error_with_failure_kind(
+                        message,
+                        &attempts,
+                        KiroCallFailureKind::ThinkingSignatureRetryFailed,
+                    ));
                 }
 
                 let retry_body_builder = match thinking_signature_retry_body_builder.take() {
@@ -18903,38 +19817,35 @@ impl KiroProvider {
                     next_attempt = next_attempt.saturating_sub(1);
                     continue 'credential_attempt;
                 }
-                if let Some(budget) = inference_attempt_budget {
-                    if let Err(rejection) = budget.reserve(InferenceAttemptKind::LocalCredential, 0)
-                    {
-                        if let Some(last) = attempts.last_mut() {
-                            last.action = "thinking_signature_retry_budget_rejected".to_string();
-                        }
-                        let message = Self::thinking_signature_retry_failure_diagnostic(
-                            match rejection {
-                                InferenceAttemptRejection::PolicyBlocked => {
-                                    "request_screening_blocked"
-                                }
-                                InferenceAttemptRejection::Exhausted => {
-                                    "thinking_signature_retry_budget_exhausted"
-                                }
-                                InferenceAttemptRejection::ReservedForFallback => {
-                                    "thinking_signature_retry_budget_reserved"
-                                }
-                                InferenceAttemptRejection::DownstreamCommitted => {
-                                    "thinking_signature_retry_downstream_committed"
-                                }
-                            },
-                            None,
-                            None,
-                        );
-                        Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
-                        self.finish_attempt(&mut ctx);
-                        return Err(Self::traced_error_with_failure_kind(
-                            message,
-                            &attempts,
-                            KiroCallFailureKind::ThinkingSignatureRetryFailed,
-                        ));
+                if let Some(budget) = inference_attempt_budget
+                    && let Err(rejection) = budget.reserve(InferenceAttemptKind::LocalCredential, 0)
+                {
+                    if let Some(last) = attempts.last_mut() {
+                        last.action = "thinking_signature_retry_budget_rejected".to_string();
                     }
+                    let message = Self::thinking_signature_retry_failure_diagnostic(
+                        match rejection {
+                            InferenceAttemptRejection::PolicyBlocked => "request_screening_blocked",
+                            InferenceAttemptRejection::Exhausted => {
+                                "thinking_signature_retry_budget_exhausted"
+                            }
+                            InferenceAttemptRejection::ReservedForFallback => {
+                                "thinking_signature_retry_budget_reserved"
+                            }
+                            InferenceAttemptRejection::DownstreamCommitted => {
+                                "thinking_signature_retry_downstream_committed"
+                            }
+                        },
+                        None,
+                        None,
+                    );
+                    Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
+                    self.finish_attempt(&mut ctx);
+                    return Err(Self::traced_error_with_failure_kind(
+                        message,
+                        &attempts,
+                        KiroCallFailureKind::ThinkingSignatureRetryFailed,
+                    ));
                 }
                 total_send_attempts = total_send_attempts.saturating_add(1);
 

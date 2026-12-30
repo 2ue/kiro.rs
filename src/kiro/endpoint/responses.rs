@@ -112,7 +112,7 @@ impl ResponsesEndpoint {
                 "KiroCLI/{CLI_CLIENT_VERSION} KAS/{KAS_CLI_VERSION} os/windows md/appVersion-{CLI_CLIENT_VERSION} app/AmazonQ-For-CLI acp-client/kiro-cli-non-interactive"
             )
         } else {
-            let configured = ctx.config.effective_kiro_version();
+            let configured = ctx.credentials.effective_kiro_version(ctx.config);
             let version = if configured == crate::kiro::kiro_version::VERIFIED_IDE_CLIENT_VERSION {
                 IDE_CLIENT_VERSION
             } else {
