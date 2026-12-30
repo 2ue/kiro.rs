@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use crate::kiro::model::credentials::KiroCredentials;
+use crate::kiro::model::credentials::{KiroCredentials, NO_CLAUDE_MODELS};
 use crate::storage::postgres::ProxyResourceRow;
 use crate::storage::redis_cache::SchedulerHealthState;
 
@@ -188,7 +188,7 @@ impl DisabledReason {
             DisabledReason::TemporarilySuspended => "TemporarilySuspended",
             DisabledReason::AccountSuspended => "AccountSuspended",
             DisabledReason::AccountLocked => "AccountLocked",
-            DisabledReason::NoClaudeModels => "NoClaudeModels",
+            DisabledReason::NoClaudeModels => NO_CLAUDE_MODELS,
             DisabledReason::SelectedModelRefusal => "SelectedModelRefusal",
             DisabledReason::ModelAccessRestricted => "ModelAccessRestricted",
         }
@@ -205,7 +205,7 @@ impl DisabledReason {
             "TemporarilySuspended" => Some(DisabledReason::TemporarilySuspended),
             "AccountSuspended" => Some(DisabledReason::AccountSuspended),
             "AccountLocked" => Some(DisabledReason::AccountLocked),
-            "NoClaudeModels" => Some(DisabledReason::NoClaudeModels),
+            NO_CLAUDE_MODELS => Some(DisabledReason::NoClaudeModels),
             "SelectedModelRefusal" => Some(DisabledReason::SelectedModelRefusal),
             "ModelAccessRestricted" => Some(DisabledReason::ModelAccessRestricted),
             _ => None,

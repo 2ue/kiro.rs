@@ -22,6 +22,8 @@ use crate::model::model_support::{model_is_supported_by_list, normalize_supporte
 /// 误带 IDE/profile 语义。
 pub const KIRO_API_KEY_DEFAULT_ENDPOINT: &str = "cli-responses";
 pub const MAX_CREDENTIAL_TAGS: usize = 32;
+pub(crate) const API_PAYMENT_REQUIRED: &str = "api_payment_required";
+pub(crate) const NO_CLAUDE_MODELS: &str = "NoClaudeModels";
 pub const MAX_CREDENTIAL_TAG_LENGTH: usize = 64;
 pub const MAX_CREDENTIAL_TAGS_TOTAL_CHARS: usize = 1024;
 
@@ -917,6 +919,7 @@ pub fn normalize_credential_tags(tags: &mut Vec<String>) -> Result<(), String> {
     let mut normalized = Vec::with_capacity(tags.len().min(MAX_CREDENTIAL_TAGS));
     let mut seen = HashSet::new();
     let mut total_chars = 0usize;
+    let mut user_tags = 0;
 
     for raw in tags.drain(..) {
         let tag = raw.trim();
@@ -930,10 +933,15 @@ pub fn normalize_credential_tags(tags: &mut Vec<String>) -> Result<(), String> {
                 MAX_CREDENTIAL_TAG_LENGTH
             ));
         }
-        if normalized.len() >= MAX_CREDENTIAL_TAGS {
+        // Reserve room for both system markers even on a fully tagged account.
+        // Dropping an operator tag here would also lose it on the next reload.
+        if !matches!(tag, NO_CLAUDE_MODELS | API_PAYMENT_REQUIRED) {
+            user_tags += 1;
+            total_chars = total_chars.saturating_add(length);
+        }
+        if user_tags > MAX_CREDENTIAL_TAGS {
             return Err(format!("单个账号最多保存 {} 个标签", MAX_CREDENTIAL_TAGS));
         }
-        total_chars = total_chars.saturating_add(length);
         if total_chars > MAX_CREDENTIAL_TAGS_TOTAL_CHARS {
             return Err(format!(
                 "账号标签总字符数不能超过 {}",
@@ -962,6 +970,23 @@ impl KiroCredentials {
 mod tests {
     use super::*;
     use crate::model::config::Config;
+
+    #[test]
+    fn payment_required_markers_do_not_displace_or_duplicate_existing_tags() {
+        let mut tags: Vec<_> = (0..MAX_CREDENTIAL_TAGS)
+            .map(|i| format!("{i:032}"))
+            .collect();
+        let existing = tags.clone();
+        for _ in 0..2 {
+            tags.extend([NO_CLAUDE_MODELS.to_owned(), API_PAYMENT_REQUIRED.to_owned()]);
+            normalize_credential_tags(&mut tags).unwrap();
+        }
+        assert_eq!(&tags[..MAX_CREDENTIAL_TAGS], &existing);
+        assert_eq!(
+            &tags[MAX_CREDENTIAL_TAGS..],
+            ["NoClaudeModels", "api_payment_required"]
+        );
+    }
 
     #[test]
     fn client_profile_overrides_take_precedence_and_blank_fields_inherit_global() {

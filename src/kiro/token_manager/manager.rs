@@ -154,6 +154,7 @@ use chrono::Duration;
 
 #[path = "refusal_health.rs"]
 mod refusal_health;
+pub(crate) use refusal_health::ModelAccessReview;
 pub use refusal_health::RefusalProtectionConfig;
 
 macro_rules! local_scheduler_bail {

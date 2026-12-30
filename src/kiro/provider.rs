@@ -5198,6 +5198,119 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn payment_required_reviews_catalog_before_disabling_and_persists_both_tags() {
+        use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
+
+        let Some(pg_url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let Some(redis_url) = crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL") else {
+            return;
+        };
+        for (models, forced, disable) in [
+            (vec!["qwen3-coder"], false, true),
+            (vec!["claude-sonnet-4.6"], false, false),
+            (vec!["qwen3-coder"], true, false),
+            (vec![], true, true),
+        ] {
+            let app = Router::new()
+                .route("/generateAssistantResponse", post(|| async {
+                    (StatusCode::PAYMENT_REQUIRED, Json(serde_json::json!({"code":"payment_required"})))
+                }))
+                .route("/ListAvailableModels", get(move || async move {
+                    Json(serde_json::json!({"models":models.iter().map(|id| serde_json::json!({"modelId":id})).collect::<Vec<_>>()}))
+                }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut config = Config::default();
+            config.kiro_upstream_base_url =
+                Some(format!("http://{}", listener.local_addr().unwrap()));
+            config.kiro_upstream_region_rotation_enabled = false;
+            config.kiro_endpoint_fallback_enabled = false;
+            config.credential_retry_max_attempts = 1;
+            config.forced_model_mapping.enabled = forced;
+            config.postgres.url = Some(pg_url.clone());
+            config.redis.url = Some(redis_url.clone());
+            config.redis.key_prefix = format!("kiro_rs:test:payment:{}", uuid::Uuid::new_v4());
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+            let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+            let mut fixture = fake_bad_request_credentials(1).remove(0);
+            fixture.id = None;
+            fixture.refresh_token = Some("payment-fixture".into());
+            fixture.profile_arn =
+                Some("arn:aws:codewhisperer:us-east-1:123456789012:profile/PAYMENT".into());
+            fixture.tags = vec!["operator".into()];
+            let credential = store.insert_credential(&fixture).await.unwrap();
+            let id = credential.id.unwrap();
+            let manager = Arc::new(
+                MultiTokenManager::new_with_stores(
+                    config,
+                    vec![credential],
+                    None,
+                    None,
+                    false,
+                    Some(store.clone()),
+                    Some(redis),
+                )
+                .unwrap(),
+            );
+            let endpoints =
+                HashMap::from([("ide".into(), Arc::new(IdeEndpoint) as Arc<dyn KiroEndpoint>)]);
+            let provider = Arc::new(KiroProvider::with_proxy(
+                manager.clone(),
+                direct_proxy(),
+                endpoints,
+                "ide".into(),
+            ));
+            provider.attach_runtime();
+            let body = serde_json::json!({"conversationState": {
+                "conversationId":"payment-required-review",
+                "currentMessage":{"userInputMessage":{"content":"test","modelId":"claude-sonnet-4"}}
+            }})
+            .to_string();
+            let result = provider
+                .call_api_with_context_with_request_id_and_attempt_budget(
+                    &body,
+                    Some("req-payment"),
+                    AcquireMode::WaitForCapacity,
+                    1,
+                    Some("claude-sonnet-4"),
+                    Arc::new(InferenceAttemptBudget::new(1)),
+                    false,
+                )
+                .await;
+            assert!(result.is_err());
+            await_model_access_review_storm_idle(&[provider]).await;
+            task.abort();
+            let saved = store.load_credential(id).await.unwrap().unwrap();
+            assert!(
+                saved.verified_model_catalog.is_some(),
+                "402 must start a catalog review"
+            );
+            let entry = &manager.snapshot().entries[0];
+            assert_eq!(saved.disabled, disable);
+            assert_eq!(entry.disabled, disable);
+            assert_eq!(entry.tags, saved.tags);
+            let runtime = store.load_credential_runtime_state().await.unwrap();
+            assert_eq!(
+                runtime[&id].disabled_reason.as_deref(),
+                disable.then_some("NoClaudeModels")
+            );
+            if disable {
+                assert_eq!(
+                    saved.tags,
+                    ["operator", "NoClaudeModels", "api_payment_required"]
+                );
+            } else {
+                assert_eq!(saved.tags, ["operator"]);
+            }
+            let source: String = sqlx::query_scalar("SELECT detail->>'source' FROM credential_events WHERE credential_id=$1 AND event_type='model_access_review'")
+                .bind(id as i64).fetch_one(store.pool()).await.unwrap();
+            assert_eq!(source, "api_payment_required");
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn model_access_review_storm_coalesces_real_redis_claims_and_positive_catalog_cache() {
         use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
@@ -12891,9 +13004,9 @@ impl KiroProvider {
         self.watch_subscription_changes();
         let weak = Arc::downgrade(self);
         self.token_manager
-            .set_model_access_observer(Box::new(move |id| {
+            .set_model_access_observer(Box::new(move |review| {
                 if let Some(provider) = weak.upgrade() {
-                    provider.spawn_model_access_review(id);
+                    provider.spawn_model_access_review(review);
                 }
             }));
     }
@@ -16050,7 +16163,10 @@ impl KiroProvider {
         true
     }
 
-    fn spawn_model_access_review(self: &Arc<Self>, id: u64) {
+    fn spawn_model_access_review(
+        self: &Arc<Self>,
+        review: crate::kiro::token_manager::ModelAccessReview,
+    ) {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
@@ -16063,7 +16179,7 @@ impl KiroProvider {
         if !config.model_discovery_enabled {
             return;
         }
-        let Some(review) = self.token_manager.model_access_review_snapshot(id) else {
+        let Some(id) = review.credential.id else {
             return;
         };
         let Some(redis) = self.token_manager.refusal_discovery_redis() else {
@@ -19615,7 +19731,7 @@ impl KiroProvider {
                     model.as_deref(),
                     TransientFailureKind::RateLimit,
                     retry_after,
-                    "api_payment_required",
+                    crate::kiro::model::credentials::API_PAYMENT_REQUIRED,
                 ) {
                     let final_message = format!(
                         "{} API 请求失败（{}，调度状态写入失败）: {}",
@@ -19625,6 +19741,7 @@ impl KiroProvider {
                     self.finish_attempt(&mut ctx);
                     return Err(Self::traced_error(final_message, &attempts));
                 }
+                self.token_manager.request_payment_required_review(ctx.id);
                 self.finish_attempt(&mut ctx);
                 continue;
             }

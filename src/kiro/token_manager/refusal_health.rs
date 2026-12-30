@@ -1,4 +1,5 @@
 use super::*;
+use crate::kiro::model::credentials::API_PAYMENT_REQUIRED;
 use serde::{Deserialize, Serialize};
 
 const MAX_TRACKED_REFUSALS: usize = 4_096;
@@ -58,9 +59,10 @@ pub(super) struct RefusalHealthState {
 pub(crate) struct ModelAccessReview {
     pub credential: KiroCredentials,
     pub runtime_generation: u64,
+    payment_required: bool,
 }
 
-pub(crate) type ModelAccessObserver = Box<dyn Fn(u64) + Send + Sync>;
+pub(crate) type ModelAccessObserver = Box<dyn Fn(ModelAccessReview) + Send + Sync>;
 
 fn bounded_detail(detail: &str, max_bytes: usize) -> String {
     let mut end = detail.len().min(max_bytes);
@@ -118,14 +120,26 @@ impl MultiTokenManager {
     }
 
     pub(crate) fn request_model_access_review(&self, id: u64) {
+        self.start_model_access_review(id, false);
+    }
+
+    pub(crate) fn request_payment_required_review(&self, id: u64) {
+        self.start_model_access_review(id, true);
+    }
+
+    fn start_model_access_review(&self, id: u64, payment_required: bool) {
         let enabled = self
             .runtime_config_snapshot()
             .refusal_protection
             .clone()
             .normalized()
             .model_discovery_enabled;
-        if enabled && let Some(observer) = self.model_access_observer.get() {
-            observer(id);
+        if enabled
+            && let Some(observer) = self.model_access_observer.get()
+            && let Some(mut review) = self.model_access_review_snapshot(id)
+        {
+            review.payment_required = payment_required;
+            observer(review);
         }
     }
 
@@ -144,6 +158,7 @@ impl MultiTokenManager {
             .map(|entry| ModelAccessReview {
                 credential: entry.credentials.clone(),
                 runtime_generation: entry.runtime_generation,
+                payment_required: false,
             })
     }
 
@@ -372,6 +387,15 @@ impl MultiTokenManager {
         credential.verified_model_catalog_expires_at_ms =
             Some(Utc::now().timestamp_millis().saturating_add(300_000));
         credential.disabled = !has_servable_models;
+        // Keep the two searchable tags, catalog and disable reason in one fenced write.
+        // A 402 alone cannot establish the absence of Claude or of a usable forced target.
+        if review.payment_required && credential.disabled {
+            credential.tags.extend([
+                DisabledReason::NoClaudeModels.as_str().to_owned(),
+                API_PAYMENT_REQUIRED.to_owned(),
+            ]);
+            credential.normalize_tags().map_err(anyhow::Error::msg)?;
+        }
         let outcome = store
             .update_credential_with_runtime_patch_cas(
                 &credential,
@@ -416,7 +440,26 @@ impl MultiTokenManager {
         self.invalidate_model_capability_cohorts();
         self.publish_credentials_changed("credential_no_claude_models");
         self.notify_dispatch_state_changed();
-        store.record_credential_event(Some(id), "model_access_review", Some(if has_claude { "claude_models_available" } else if has_servable_models { "non_claude_models_available" } else { "NoClaudeModels" }), serde_json::json!({"models":model_ids,"complete":true,"source":"model_access_restricted_review"})).await?;
+        let reason = if has_claude {
+            "claude_models_available"
+        } else if has_servable_models {
+            "non_claude_models_available"
+        } else {
+            DisabledReason::NoClaudeModels.as_str()
+        };
+        let source = if review.payment_required {
+            API_PAYMENT_REQUIRED
+        } else {
+            "model_access_restricted_review"
+        };
+        store
+            .record_credential_event(
+                Some(id),
+                "model_access_review",
+                Some(reason),
+                serde_json::json!({"models":model_ids,"complete":true,"source":source}),
+            )
+            .await?;
         Ok(true)
     }
 
@@ -505,8 +548,9 @@ mod tests {
             .unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = calls.clone();
-        manager.set_model_access_observer(Box::new(move |id| {
-            assert_eq!(id, 1);
+        manager.set_model_access_observer(Box::new(move |review| {
+            assert_eq!(review.credential.id, Some(1));
+            assert!(!review.payment_required);
             observed.fetch_add(1, Ordering::Relaxed);
         }));
         manager.request_model_access_review(1);
