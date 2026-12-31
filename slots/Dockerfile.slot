@@ -83,7 +83,7 @@ ENTRYPOINT ["/opt/kiro-slot/entrypoint-slot.sh"]
 CMD ["kiro-rs", "slot-daemon", "--slot-id", "1", "--socket", "/run/kiro-slot/slot-1.sock", "--state-dir", "/var/lib/kiro-slot", "--engine", "acp"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD-SHELL test -s /run/kiro-slot/profile.json && ls /run/kiro-slot/slot-*.sock >/dev/null 2>&1
+    CMD test -s /run/kiro-slot/profile.json && ls /run/kiro-slot/slot-*.sock >/dev/null 2>&1
 
 LABEL org.opencontainers.image.title="kiro-slot-base" \
       org.opencontainers.image.description="kiro.rs vm phase2 kiro-cli slot image (kiro-cli + kiro-rs slot-daemon)" \
