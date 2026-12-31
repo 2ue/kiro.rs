@@ -41,8 +41,9 @@
 | TypeSafe | 服务地址、API Key 和模型，默认 `jev-latest`。调用 `/v1/systemone` | 同一请求提交多项分类问题，任一 `noul` 分数达到阈值 |
 | 阿里云 AI 安全围栏 | 选择地域和输入检测服务，填写 AccessKey ID 和 Secret。使用 `MultiModalGuard` 和 ACS3-HMAC-SHA256 签名 | `pass` 放行，`watch` 仅记录，`block` 和 `mask` 按命中动作处理。服务不会改写原始输入 |
 | 自建 Qwen3Guard | 填写兼容 Chat Completions 的服务地址和实际模型名。默认示例为 `Qwen/Qwen3Guard-Gen-4B`，无需鉴权的服务可留空 API Key | 解析 `Safety` 与 `Categories` 的 Safe、Controversial、Unsafe 判定，不把三级结果伪装成分数。每个 Qwen 渠道可分别设置动作：Safe 可通过或强制复核；Controversial、Unsafe 可仅记录、强制复核或拦截。旧配置仍按原阈值兼容 |
+| Safety Gateway | 填写服务根地址或以 `/v1` 结尾的基础地址，默认示例 `http://127.0.0.1:8082`。调用 `/v1/safety/review`，发送纯文本 `text`；无需鉴权时可留空 API Key，配置后使用 `Authorization: Bearer` | `decision=block` 按命中动作处理；`decision=allow` 且 `risk_level=suspicious` 仅记录并标记可疑；`decision=allow` 且 `risk_level=none` 通过。`decision=error` 或 `decision=allow` 且 `risk_level=unavailable` 按渠道故障处理。`categories` 作为命中分类，数值 `score` 仅记录展示，不使用复核阈值 |
 
-OpenAI、TypeSafe 和 Qwen 的地址可填服务根地址或以 `/v1` 结尾的基础地址，无需填写完整接口路径。地址不能含用户名、密码、查询参数或片段。容器内的 `127.0.0.1` 指向容器自身，请填入服务端可访问的地址。
+OpenAI、TypeSafe、Qwen 和 Safety Gateway 的地址可填服务根地址或以 `/v1` 结尾的基础地址，无需填写完整接口路径。地址不能含用户名、密码、查询参数或片段。容器内的 `127.0.0.1` 指向容器自身，请填入服务端可访问的地址。Safety Gateway 不依赖模型名，渠道模型字段仅用于审计展示。
 
 阿里云可选 `query_security_check_pro`、`query_security_check` 和 `query_security_check_cb`。系统将选定范围内的完整文本一次提交给阿里云，由阿里云服务端自动分片检查长文本。系统不会按 2,000 字符自行拆分，也不会因此额外发起多次审核调用。超过本渠道配置的输入上限仍会在发送前作为审核异常处理。
 

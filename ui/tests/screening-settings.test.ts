@@ -107,6 +107,23 @@ test('provider changes clear incompatible actions and restore settings for the s
   assert.equal(restored.reviewThresholdPercent, undefined)
 })
 
+test('Safety Gateway channels need an address and allow an optional API key and model', () => {
+  const safety = changeProvider(channel.config, 'safety_gateway')
+  assert.equal(safety.provider, 'safety_gateway')
+  assert.equal(safety.baseUrl, 'http://127.0.0.1:8082')
+  assert.equal(safety.model, 'safety-gateway')
+  assert.equal(safety.clearApiKey, true)
+  assert.equal(channelProblem({ ...channel, config: safety }), undefined)
+  assert.equal(channelProblem({ ...channel, config: { ...safety, model: '' } }), undefined)
+  assert.equal(channelProblem({ ...channel, config: { ...safety, baseUrl: '' } }), '请填写正确的服务地址')
+  assert.match(channelProblem({ ...channel, config: safety, reviewThresholdPercent: 50 })!, /复核阈值/)
+  const qwen = { ...channel, config: changeProvider(channel.config, 'qwen3_guard'), qwenActions: qwenActions({ ...channel, config: channel.config }), reviewThresholdPercent: 40 }
+  const switched = { ...qwen, ...channelProviderPatch(qwen, changeProvider(qwen.config, 'safety_gateway')) }
+  assert.equal(switched.qwenActions, undefined)
+  assert.equal(switched.reviewThresholdPercent, undefined)
+  assert.equal(switched.config.apiKey, '')
+})
+
 test('each Qwen verdict can force the next enabled stage, even in global observe mode', () => {
   const qwen = { ...channel, config: changeProvider(channel.config, 'qwen3_guard') }
   const target = { ...newStage({ ...channel, id: 'target' }), samplePercent: 0, includeSuspicious: true }

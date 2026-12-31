@@ -42,6 +42,7 @@ export const providers = {
   type_safe: { name: 'TypeSafe', baseUrl: 'https://api.typesafe.ai', model: 'jev-latest' },
   aliyun_guardrails: { name: '阿里云 AI 安全围栏', baseUrl: '', model: 'query_security_check_pro' },
   qwen3_guard: { name: '自建 Qwen3Guard', baseUrl: 'http://127.0.0.1:8000/v1', model: 'Qwen/Qwen3Guard-Gen-4B' },
+  safety_gateway: { name: 'Safety Gateway', baseUrl: 'http://127.0.0.1:8082', model: 'safety-gateway' },
 }
 
 export function changeProvider(config: ThirdPartyModerationConfig, provider: ThirdPartyModerationProvider) {
@@ -269,14 +270,14 @@ export function channelConnectionProblem({ name, config: m }: ModerationChannel)
     } catch { return '请填写正确的服务地址' }
   }
   if (!m.enabled) return
-  if (!m.model.trim()) return '请填写模型名称'
+  if (!m.model.trim() && m.provider !== 'safety_gateway') return '请填写模型名称'
   if (m.apiKey && /[^!-~]/.test(m.apiKey)) return 'API Key 仅允许可见的 ASCII 字符，不能有空格'
   if (m.provider === 'aliyun_guardrails') {
     if (!m.aliyunAccessKeyId?.trim() && !m.aliyunAccessKeyConfigured) return '请填写 AccessKey ID'
     if (!m.aliyunAccessKeySecret?.trim() && !m.aliyunAccessKeySecretConfigured) return '请填写 AccessKey Secret'
     if ([m.aliyunAccessKeyId, m.aliyunAccessKeySecret].some(key => key && !/^[a-zA-Z0-9]{1,128}$/.test(key)))
       return 'AccessKey 仅允许字母和数字，最多 128 个字符'
-  } else if (m.provider !== 'qwen3_guard' && !m.apiKey?.trim() && !m.apiKeyConfigured) {
+  } else if (!['qwen3_guard', 'safety_gateway'].includes(m.provider) && !m.apiKey?.trim() && !m.apiKeyConfigured) {
     return '请填写 ' + providers[m.provider].name + ' API Key'
   }
 }

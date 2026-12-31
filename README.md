@@ -20,7 +20,7 @@
 - **流式响应**: 支持 SSE (Server-Sent Events) 流式输出
 - **Token 自动刷新**: 自动管理和刷新 OAuth Token
 - **多凭据支持**: 支持配置多个凭据，按优先级自动故障转移
-- **[请求筛查与审查记录](docs/request-screening.md)** 支持分别检查本地账号和外部池，本地规则先执行，可接入 OpenAI、TypeSafe、阿里云 AI 安全围栏或自建 Qwen3Guard。
+- **[请求筛查与审查记录](docs/request-screening.md)** 支持分别检查本地账号和外部池，本地规则先执行，可接入 OpenAI、TypeSafe、阿里云 AI 安全围栏、自建 Qwen3Guard 或 Safety Gateway。
 - **负载均衡**: 支持 `priority`（按优先级）和 `balanced`（优先级内均衡分配）两种模式
 - **智能重试**: 单凭据最多重试 3 次，单请求最多重试 9 次
 - **数据库持久化**: 运行配置、凭据、凭据运行态、usage 记录和模型价格使用 PgSQL；会话绑定、冷却、限流、并发 lease、刷新锁和余额缓存使用 Redis

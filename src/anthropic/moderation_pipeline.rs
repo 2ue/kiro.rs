@@ -295,11 +295,19 @@ fn channel_trace(stage: usize, mode: ModerationMode, channel: &ModerationChannel
         ThirdPartyModerationProvider::TypeSafe => "typesafe",
         ThirdPartyModerationProvider::Qwen3Guard => "qwen3guard",
         ThirdPartyModerationProvider::AliyunGuardrails => "aliyun_guardrails",
+        ThirdPartyModerationProvider::SafetyGateway => "safety_gateway",
+    };
+    let model = if config.provider == ThirdPartyModerationProvider::SafetyGateway
+        && config.model.trim().is_empty()
+    {
+        "safety-gateway"
+    } else {
+        config.model.as_str()
     };
     json!({
         "stage": stage, "mode": mode,
         "channelId": channel.id, "channelName": channel.name,
-        "provider": provider, "model": config.model, "scope": config.scopes,
+        "provider": provider, "model": model, "scope": config.scopes,
     })
 }
 
@@ -624,6 +632,33 @@ mod tests {
                 }
             }),
         );
+        let app = app.route(
+            "/v1/safety/review",
+            post(|Json(body): Json<Value>| async move {
+                let response = match body["text"].as_str().unwrap_or_default() {
+                    "block" => json!({
+                        "decision":"block","risk_level":"risky","blocked":true,
+                        "categories":["violence"],"score":0.91
+                    }),
+                    "suspicious" => json!({
+                        "decision":"allow","risk_level":"suspicious","blocked":false,
+                        "categories":["pii"],"score":0.42
+                    }),
+                    "unavailable" => json!({
+                        "decision":"allow","risk_level":"unavailable","blocked":false,
+                        "categories":[]
+                    }),
+                    "error" => json!({
+                        "decision":"error","risk_level":"unavailable","blocked":false,
+                        "categories":[],"code":"review_unavailable"
+                    }),
+                    _ => json!({
+                        "decision":"allow","risk_level":"none","blocked":false,"categories":[]
+                    }),
+                };
+                Json(response)
+            }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -639,6 +674,81 @@ mod tests {
         config.moderation_stages = serde_json::from_value(stages).unwrap();
         config.validate().unwrap();
         config
+    }
+
+    #[tokio::test]
+    async fn safety_gateway_decisions_drive_blocks_suspicion_and_channel_failures() {
+        let (base, _calls, task) = fixture().await;
+        let safety = json!({
+            "id":"safety","name":"Safety Gateway",
+            "config":{
+                "enabled":true,"provider":"safety_gateway","model":"",
+                "baseUrl":base,"apiKey":""
+            }
+        });
+        let config = policy(json!([
+            {"channels":[safety]},
+            {"samplePercent":0,"includeSuspicious":true,"channels":[channel(&base,"pass")]}
+        ]));
+        let body = |text: &str| {
+            serde_json::to_vec(&json!({"messages":[{"role":"user","content":text}]})).unwrap()
+        };
+        let mut hits = Vec::new();
+        let result = evaluate(&config, &body("block"), "block", &mut hits, None).await;
+        assert_eq!(result.error, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rule, "third-party-safety_gateway");
+        assert_eq!(hits[0].action, ScreeningAction::Block);
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channels"][0]["provider"], "safety_gateway");
+        assert_eq!(trace["channels"][0]["model"], "safety-gateway");
+        assert_eq!(trace["channels"][0]["status"], "blocked");
+        assert_eq!(trace["channels"][0]["flagged"], true);
+        assert_eq!(trace["channels"][0]["categories"], json!(["violence"]));
+        assert_eq!(trace["channels"][0]["scores"], json!({"score":0.91}));
+        assert_eq!(trace["channels"][1]["status"], "skipped");
+        hits.clear();
+        let result = evaluate(&config, &body("suspicious"), "suspicious", &mut hits, None).await;
+        assert_eq!(result.error, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].action, ScreeningAction::Observe);
+        assert_eq!(hits[0].matched_keywords, ["pii"]);
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channels"][0]["status"], "observed");
+        assert_eq!(trace["channels"][0]["reviewSuggested"], true);
+        assert_eq!(trace["channels"][1]["status"], "passed");
+        hits.clear();
+        let result = evaluate(
+            &config,
+            &body("unavailable"),
+            "unavailable",
+            &mut hits,
+            None,
+        )
+        .await;
+        assert_eq!(
+            result.error.as_deref(),
+            Some("第三方审核未返回有效的判定结果")
+        );
+        assert!(hits.is_empty());
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channels"][0]["status"], "failed");
+        assert_eq!(trace["channels"][1]["status"], "skipped");
+        hits.clear();
+        let result = evaluate(&config, &body("error"), "error", &mut hits, None).await;
+        assert_eq!(
+            result.error.as_deref(),
+            Some("第三方审核未返回有效的判定结果")
+        );
+        assert!(hits.is_empty());
+        hits.clear();
+        let result = evaluate(&config, &body("pass"), "pass", &mut hits, None).await;
+        assert_eq!(result.error, None);
+        assert!(hits.is_empty());
+        let trace = result.trace.unwrap();
+        assert_eq!(trace["channels"][0]["status"], "passed");
+        assert_eq!(trace["channels"][1]["status"], "skipped");
+        task.abort();
     }
 
     #[tokio::test]

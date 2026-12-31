@@ -60,6 +60,9 @@ pub(crate) async fn moderate(
                 moderate_aliyun(config, input, client, send_json).await
             }
             ThirdPartyModerationProvider::Qwen3Guard => moderate_qwen(config, input, client).await,
+            ThirdPartyModerationProvider::SafetyGateway => {
+                moderate_safety_gateway(config, input, client).await
+            }
         }
     };
     tokio::time::timeout(Duration::from_millis(config.timeout_ms), check).await?
@@ -236,6 +239,104 @@ async fn moderate_qwen(
         model: config.model.clone(),
         scores: BTreeMap::new(),
         categories,
+    })
+}
+
+async fn moderate_safety_gateway(
+    config: &ThirdPartyModerationConfig,
+    input: &str,
+    client: &reqwest::Client,
+) -> anyhow::Result<ModerationResult> {
+    let endpoint = openai_endpoint(&config.base_url, "safety/review")?;
+    let mut request = client.post(endpoint).json(&json!({"text": input}));
+    if !config.api_key.trim().is_empty() {
+        request = request.bearer_auth(&config.api_key);
+    }
+    let value = send_json(request).await?;
+    parse_safety_gateway(config, &value)
+}
+
+fn parse_safety_gateway(
+    config: &ThirdPartyModerationConfig,
+    value: &Value,
+) -> anyhow::Result<ModerationResult> {
+    let decision = value
+        .get("decision")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("safety gateway returned no decision"))?;
+    anyhow::ensure!(
+        matches!(decision, "allow" | "block" | "error"),
+        "safety gateway returned an invalid decision"
+    );
+    let risk_level = value
+        .get("risk_level")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("safety gateway returned no risk level"))?;
+    anyhow::ensure!(
+        matches!(risk_level, "none" | "suspicious" | "risky" | "unavailable"),
+        "safety gateway returned an invalid risk level"
+    );
+    let blocked = value
+        .get("blocked")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| anyhow::anyhow!("safety gateway returned no blocked flag"))?;
+    anyhow::ensure!(
+        blocked == (decision == "block"),
+        "safety gateway returned an inconsistent blocked flag"
+    );
+    let categories = value
+        .get("categories")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("safety gateway returned no categories"))?;
+    anyhow::ensure!(
+        categories.len() <= 16,
+        "safety gateway returned too many categories"
+    );
+    let mut parsed_categories = Vec::with_capacity(categories.len());
+    for category in categories {
+        let name = category
+            .as_str()
+            .filter(|name| !name.is_empty() && name.len() <= 96)
+            .ok_or_else(|| anyhow::anyhow!("safety gateway returned an invalid category"))?;
+        parsed_categories.push(name.to_string());
+    }
+    let mut scores = BTreeMap::new();
+    if let Some(score) = value.get("score").filter(|score| !score.is_null()) {
+        let score = score
+            .as_f64()
+            .filter(|score| score.is_finite() && (0.0..=1.0).contains(score))
+            .ok_or_else(|| anyhow::anyhow!("safety gateway returned an invalid score"))?;
+        scores.insert("score".to_string(), score);
+    }
+    let (flagged, review) = match decision {
+        "block" => {
+            anyhow::ensure!(
+                matches!(risk_level, "risky" | "suspicious"),
+                "safety gateway returned an invalid block risk level"
+            );
+            (true, false)
+        }
+        "allow" => match risk_level {
+            "none" => (false, false),
+            "suspicious" => (false, true),
+            "unavailable" => anyhow::bail!("safety gateway review unavailable"),
+            _ => anyhow::bail!("safety gateway returned an inconsistent allow risk level"),
+        },
+        "error" => anyhow::bail!("safety gateway returned error"),
+        _ => unreachable!("decision was validated above"),
+    };
+    Ok(ModerationResult {
+        flagged,
+        review,
+        qwen_verdict: None,
+        provider: "safety_gateway",
+        model: if config.model.trim().is_empty() {
+            "safety-gateway".into()
+        } else {
+            config.model.clone()
+        },
+        categories: parsed_categories,
+        scores,
     })
 }
 
@@ -459,6 +560,123 @@ fn parse_qwen_result(content: &str) -> anyhow::Result<(QwenVerdict, Vec<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_gateway_parser_maps_decisions_and_rejects_inconsistent_payloads() {
+        let config = ThirdPartyModerationConfig {
+            provider: ThirdPartyModerationProvider::SafetyGateway,
+            model: String::new(),
+            ..Default::default()
+        };
+        let pass = parse_safety_gateway(
+            &config,
+            &json!({"decision":"allow","risk_level":"none","blocked":false,"categories":[]}),
+        )
+        .unwrap();
+        assert!(!pass.flagged && !pass.review);
+        assert_eq!(pass.provider, "safety_gateway");
+        assert_eq!(pass.model, "safety-gateway");
+        assert!(pass.categories.is_empty());
+        assert!(pass.scores.is_empty());
+        let suspicious = parse_safety_gateway(
+            &config,
+            &json!({
+                "decision":"allow","risk_level":"suspicious","blocked":false,
+                "categories":["pii"],"score":0.42
+            }),
+        )
+        .unwrap();
+        assert!(!suspicious.flagged && suspicious.review);
+        assert_eq!(suspicious.categories, ["pii"]);
+        assert_eq!(suspicious.scores["score"], 0.42);
+        let block = parse_safety_gateway(
+            &config,
+            &json!({
+                "decision":"block","risk_level":"risky","blocked":true,
+                "categories":["violence"],"score":0.91
+            }),
+        )
+        .unwrap();
+        assert!(block.flagged && !block.review);
+        assert_eq!(block.categories, ["violence"]);
+        assert_eq!(block.scores["score"], 0.91);
+        assert!(
+            parse_safety_gateway(
+                &config,
+                &json!({"decision":"block","risk_level":"suspicious","blocked":true,"categories":[]}),
+            )
+            .unwrap()
+            .flagged
+        );
+        for invalid in [
+            json!({}),
+            json!({"decision":"allow","risk_level":"none","blocked":false}),
+            json!({"decision":"allow","risk_level":"none","blocked":false,"categories":"pii"}),
+            json!({"decision":"allow","risk_level":"none","blocked":true,"categories":[]}),
+            json!({"decision":"allow","risk_level":"risky","blocked":false,"categories":[]}),
+            json!({"decision":"allow","risk_level":"unavailable","blocked":false,"categories":[]}),
+            json!({"decision":"error","risk_level":"unavailable","blocked":false,"categories":[]}),
+            json!({"decision":"block","risk_level":"none","blocked":true,"categories":[]}),
+            json!({"decision":"allow","risk_level":"none","blocked":false,"categories":[""]}),
+            json!({"decision":"allow","risk_level":"none","blocked":false,"categories":["pii"],"score":1.2}),
+            json!({"decision":"allow","risk_level":"none","blocked":false,"categories":["pii"],"score":"0.5"}),
+            json!({"decision":"weird","risk_level":"none","blocked":false,"categories":[]}),
+        ] {
+            assert!(
+                parse_safety_gateway(&config, &invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn safety_gateway_adapter_sends_text_and_optional_bearer_token() {
+        use axum::{Json, Router, http::HeaderMap, routing::post};
+        let app = Router::new().route(
+            "/v1/safety/review",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(body, json!({"text":"example"}));
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|value| value.to_str().ok());
+                let response = if auth == Some("Bearer test-key") {
+                    json!({
+                        "decision":"block","risk_level":"risky","blocked":true,
+                        "categories":["violence"],"score":0.91
+                    })
+                } else {
+                    assert!(auth.is_none());
+                    json!({
+                        "decision":"allow","risk_level":"suspicious","blocked":false,
+                        "categories":["pii"]
+                    })
+                };
+                Json(response)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut config = ThirdPartyModerationConfig {
+            enabled: true,
+            provider: ThirdPartyModerationProvider::SafetyGateway,
+            base_url: format!("http://{addr}/v1/"),
+            api_key: "test-key".into(),
+            model: "safety-gateway".into(),
+            ..Default::default()
+        };
+        let blocked = moderate(&config, "example").await.unwrap();
+        assert!(blocked.flagged && !blocked.review);
+        assert_eq!(blocked.provider, "safety_gateway");
+        assert_eq!(blocked.categories, ["violence"]);
+        assert_eq!(blocked.scores["score"], 0.91);
+        config.api_key.clear();
+        config.base_url = format!("http://{addr}");
+        let review = moderate(&config, "example").await.unwrap();
+        assert!(!review.flagged && review.review);
+        assert_eq!(review.categories, ["pii"]);
+        task.abort();
+    }
 
     #[test]
     fn qwen_parser_rejects_ambiguous_or_missing_decisions() {
