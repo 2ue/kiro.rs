@@ -73,7 +73,7 @@ RUN useradd --uid 10001 --user-group --home-dir /home/kiro --create-home \
     chown -R kiro:kiro /home/kiro /run/kiro-slot /var/lib/kiro-slot; \
     chmod 0755 /run/kiro-slot
 
-COPY materialize-env.sh entrypoint-slot.sh /opt/kiro-slot/
+COPY slots/materialize-env.sh slots/entrypoint-slot.sh /opt/kiro-slot/
 RUN chmod 0755 /opt/kiro-slot/materialize-env.sh /opt/kiro-slot/entrypoint-slot.sh
 
 WORKDIR /home/kiro
