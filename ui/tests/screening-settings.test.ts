@@ -18,6 +18,18 @@ const current: RequestScreeningConfig = {
   globalPolicy: { enabled: true, localPoolEnabled: true, externalPoolEnabled: false, riskFallbackEnabled: true },
 }
 
+test('local rule validation can be disabled without disabling channel review', () => {
+  assert.equal(emptyRuntimeConfig.requestScreening.localRulesEnabled, true)
+  assert.equal(screeningSummary(current).localRulesEnabled, true)
+  const disabled = { ...current, localRulesEnabled: false }
+  assert.equal(screeningSummary(disabled).localRulesEnabled, false)
+  assert.match(screeningProblem(disabled)!.message, /本地规则校验已关闭/)
+  const withChannel = replaceStages(disabled, [newStage(channel)])
+  assert.equal(screeningProblem(withChannel), undefined)
+  assert.equal(screeningSummary(withChannel).localRulesEnabled, false)
+  assert.deepEqual(localPreviewConfig(withChannel), { globalPolicy: current.globalPolicy, schemaVersion: undefined, rules: [] })
+})
+
 test('legacy service migrates on edit and removing the last channel cannot reactivate it', () => {
   assert.deepEqual(moderationStages(current), [])
   const existing = { ...current, thirdPartyModeration: channel.config }

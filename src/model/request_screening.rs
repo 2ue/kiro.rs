@@ -290,6 +290,10 @@ fn default_rule_enabled() -> bool {
     true
 }
 
+fn default_local_rules_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModerationStage<T = ThirdPartyModerationConfig> {
@@ -353,6 +357,7 @@ impl ModerationStage {
 #[serde(rename_all = "camelCase")]
 pub struct RequestScreeningConfigResponse {
     pub rules: Vec<ScreeningRule>,
+    pub local_rules_enabled: bool,
     pub session_protection: SessionProtectionConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_policy: Option<GlobalScreeningPolicy>,
@@ -562,6 +567,8 @@ impl GlobalScreeningPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct RequestScreeningConfig {
     pub rules: Vec<ScreeningRule>,
+    #[serde(default = "default_local_rules_enabled")]
+    pub local_rules_enabled: bool,
     pub session_protection: SessionProtectionConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_policy: Option<GlobalScreeningPolicy>,
@@ -582,6 +589,8 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
         struct Wire {
             #[serde(default = "default_rules")]
             rules: Vec<ScreeningRule>,
+            #[serde(default = "default_local_rules_enabled")]
+            local_rules_enabled: bool,
             #[serde(default)]
             session_protection: SessionProtectionConfig,
             #[serde(default)]
@@ -632,6 +641,7 @@ impl<'de> Deserialize<'de> for RequestScreeningConfig {
         }
         Ok(Self {
             rules: wire.rules,
+            local_rules_enabled: wire.local_rules_enabled,
             session_protection: wire.session_protection,
             global_policy,
             schema_version: wire.schema_version,
@@ -1053,6 +1063,7 @@ impl Default for RequestScreeningConfig {
                 .expect("checked-in screening templates");
         Self {
             rules: templates.rules,
+            local_rules_enabled: true,
             session_protection: SessionProtectionConfig::default(),
             global_policy: None,
             schema_version: None,
@@ -1483,6 +1494,7 @@ impl RequestScreeningConfig {
     pub fn response_view(&self) -> RequestScreeningConfigResponse {
         RequestScreeningConfigResponse {
             rules: self.rules.clone(),
+            local_rules_enabled: self.local_rules_enabled,
             session_protection: self.session_protection.clone(),
             global_policy: self.global_policy,
             schema_version: self.schema_version,
@@ -2068,6 +2080,32 @@ mod tests {
                 .required_user_raw_full_match
         );
     }
+    #[test]
+    fn local_rules_toggle_defaults_true_and_round_trips() {
+        use serde_json::json;
+        let mut config = RequestScreeningConfig::default();
+        assert!(config.local_rules_enabled);
+        let mut value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["localRulesEnabled"], true);
+        value.as_object_mut().unwrap().remove("localRulesEnabled");
+        let decoded: RequestScreeningConfig = serde_json::from_value(value).unwrap();
+        assert!(decoded.local_rules_enabled);
+        config.local_rules_enabled = false;
+        let encoded = serde_json::to_value(&config).unwrap();
+        assert_eq!(encoded["localRulesEnabled"], false);
+        let decoded: RequestScreeningConfig = serde_json::from_value(encoded).unwrap();
+        assert!(!decoded.local_rules_enabled);
+        assert!(!config.response_view().local_rules_enabled);
+        let merged = RequestScreeningUpdate(json!({"localRulesEnabled": false}))
+            .merge_update(&RequestScreeningConfig::default())
+            .unwrap();
+        assert!(!merged.local_rules_enabled);
+        let restored = RequestScreeningUpdate(json!({"localRulesEnabled": true}))
+            .merge_update(&merged)
+            .unwrap();
+        assert!(restored.local_rules_enabled);
+    }
+
     #[test]
     fn request_screening_defaults_validation_and_round_trip() {
         let config = RequestScreeningConfig::default();

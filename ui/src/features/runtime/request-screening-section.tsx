@@ -98,7 +98,8 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
   const dirty = JSON.stringify(value) !== JSON.stringify(saved) || JSON.stringify(guard) !== JSON.stringify(savedGuard)
   const config = { ...value, thirdPartyModeration: { ...emptyRuntimeConfig.requestScreening.thirdPartyModeration, ...value.thirdPartyModeration } }
   const global = config.globalPolicy
-  const { scope, paused, legacy, counts, missingPool, transfer, fallback, target } = screeningSummary(config)
+  const { scope, paused, legacy, localRulesEnabled, counts, missingPool, transfer, fallback, target } = screeningSummary(config)
+  const localRulesDisabled = !localRulesEnabled
   const problem = screeningProblem(config)
   const stages = moderationStages(config)
   const stageNames = stages.map(stage => stageSummary(stage, config.observeOnly)).filter(Boolean)
@@ -195,12 +196,19 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
             summary={p.enabled ? <><span>{enabledActions} 项封禁会话 · {disableAccounts} 项禁用账号</span>
               <span>已封控会话{legacy ? '按旧策略处置' : blocker}，跳过后续审核</span></> : '可按筛查拦截或上游信号封控会话、禁用账号'} />
           <ArrowDown className="mx-1 size-5 text-primary/60" />
-          <Step index={2} title="本地规则" status={<Badge>{value.rules.length} 条</Badge>} paused={paused}
+          <Step index={2} title="本地规则" status={<Badge tone={localRulesDisabled ? 'neutral' : undefined}>{localRulesDisabled ? '已关闭' : value.rules.length + ' 条'}</Badge>} paused={paused || localRulesDisabled}
             action="管理规则" onClick={() => open('rules')}
-            summary={countsText.map(item => <span key={item}>{item}</span>)} />
+            summary={<>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <Switch aria-label="启用本地规则校验" checked={localRulesEnabled} onCheckedChange={checked => onChange({ ...value, localRulesEnabled: checked })} />
+                <span>{localRulesDisabled ? '本地规则校验已关闭，直接进入审核阶段' : '本地规则校验已开启'}</span>
+              </label>
+              {localRulesDisabled ? <span>已跳过 {value.rules.length} 条本地规则</span> : countsText.map(item => <span key={item}>{item}</span>)}
+            </>} />
           <div className="flex items-center gap-3 py-1.5 text-xs text-muted-foreground">
             <ArrowDown className="mx-1 size-5 shrink-0 text-primary/60" />
-            {activeChannels ? config.observeOnly ? '全局仅记录，本地命中后仍进入模型审核。' : '未命中或仅记录时进入模型审核。' : '模型审核已关闭，未拦截的请求直接发往上游。'}
+            {localRulesDisabled ? '本地规则校验已关闭，请求直接进入模型审核。'
+              : activeChannels ? config.observeOnly ? '全局仅记录，本地命中后仍进入模型审核。' : '未命中或仅记录时进入模型审核。' : '模型审核已关闭，未拦截的请求直接发往上游。'}
           </div>
           <Step index={3} title="审核阶段" paused={inactive}
             status={<Badge tone={inactive ? 'neutral' : problem?.panel === 'moderation' ? 'warning' : 'success'} dot>{modeText}</Badge>}
@@ -237,7 +245,7 @@ export function RequestScreeningSection({ value, saved, onChange, guard, setGuar
           status={feeSummary(fee)} onClick={() => open('fee')} />
       </div>
     </section>
-    {global && value.rules.some(r => r.action === 'external_only') && <Notice>旧版「仅外部池」规则按拦截处理，实际动作由「命中处置」决定。原动作值保留。</Notice>}
+    {global && localRulesEnabled && value.rules.some(r => r.action === 'external_only') && <Notice>旧版「仅外部池」规则按拦截处理，实际动作由「命中处置」决定。原动作值保留。</Notice>}
 
     <Sheet open={!!panel} onOpenChange={isOpen => { if (!isOpen) open() }}>
       {panel && <SheetContent width={panel === 'rules' ? 'sm:max-w-[63rem]' : 'sm:max-w-2xl'} className="h-dvh"

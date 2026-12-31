@@ -308,6 +308,9 @@ export function ruleProblem(r: ScreeningRule) {
 export type ScreeningProblem = { panel: ScreeningPanel; message: string; rule?: string; channel?: string }
 export function screeningProblem(config: RequestScreeningConfig): ScreeningProblem | undefined {
   const stages = moderationStages(config)
+  if (config.localRulesEnabled === false && config.globalPolicy?.enabled &&
+    !stages.some(stage => stage.channels.some(channel => channel.config.enabled)))
+    return { panel: 'moderation', message: '本地规则校验已关闭，请启用至少一个审核渠道' }
   if (stages.length > 8 || stages.flatMap(stage => stage.channels).length > 16)
     return { panel: 'moderation', message: '最多 8 个审核阶段，共 16 个渠道' }
   const ids = new Set<string>()
@@ -364,7 +367,7 @@ export function screeningSummary(value: RequestScreeningConfig) {
     : paused ? '当前没有受检的账号池'
       : !target ? '两个池都受检，没有免检池可转入'
         : transfer ? '路由允许时尝试转至' + target : '可选择转至' + target + '（免检）'
-  return { scope, mode, paused, legacy, missingPool, counts, target, transfer, fallback }
+  return { scope, mode, paused, legacy, missingPool, localRulesEnabled: value.localRulesEnabled !== false, counts, target, transfer, fallback }
 }
 
 export function fullRule(rule: Partial<ScreeningRule>): ScreeningRule {
