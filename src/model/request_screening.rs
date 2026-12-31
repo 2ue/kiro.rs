@@ -89,6 +89,7 @@ pub enum ThirdPartyModerationProvider {
     TypeSafe,
     AliyunGuardrails,
     Qwen3Guard,
+    SafetyGateway,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -1135,7 +1136,9 @@ impl RequestScreeningConfig {
             if self.global_policy.is_none() {
                 return Err("启用第三方审核前请先配置全局检查范围".into());
             }
-            if moderation.model.trim().is_empty() {
+            if moderation.provider != ThirdPartyModerationProvider::SafetyGateway
+                && moderation.model.trim().is_empty()
+            {
                 return Err("第三方审核须配置模型或服务名称".into());
             }
             if !moderation.api_key.is_empty()
@@ -1155,6 +1158,9 @@ impl RequestScreeningConfig {
                     if moderation.model.trim().is_empty() {
                         return Err("Qwen3Guard须配置模型名称".into());
                     }
+                }
+                ThirdPartyModerationProvider::SafetyGateway => {
+                    validate_moderation_url(&moderation.base_url)?;
                 }
                 ThirdPartyModerationProvider::AliyunGuardrails => {
                     if moderation.aliyun_access_key_id.trim().is_empty()
@@ -1691,6 +1697,63 @@ mod tests {
             RequestScreeningUpdate(view).merge_update(&old).unwrap(),
             old
         );
+    }
+
+    #[test]
+    fn safety_gateway_channel_requires_address_and_allows_optional_model_and_key() {
+        use serde_json::json;
+        let base = RequestScreeningConfig::new_install();
+        let patch = |stages: serde_json::Value| {
+            RequestScreeningUpdate(json!({"moderationStages": stages})).merge_update(&base)
+        };
+        let stage = |config: serde_json::Value| json!([{"channels":[{"id":"safety","name":"Safety Gateway","config":config}]}]);
+        let saved = patch(stage(json!({
+            "enabled": true,
+            "provider": "safety_gateway",
+            "baseUrl": "http://127.0.0.1:8082",
+            "model": "",
+            "apiKey": ""
+        })))
+        .unwrap();
+        assert_eq!(
+            saved.moderation_stages[0].channels[0].config.provider,
+            ThirdPartyModerationProvider::SafetyGateway
+        );
+        let persisted: RequestScreeningConfig = serde_json::from_value(json!(saved)).unwrap();
+        assert_eq!(persisted, saved);
+        assert_eq!(
+            json!(saved.response_view())["moderationStages"][0]["channels"][0]["config"]["provider"],
+            "safety_gateway"
+        );
+        assert!(
+            patch(stage(json!({
+                "enabled": true,
+                "provider": "safety_gateway",
+                "baseUrl": "http://127.0.0.1:8082",
+                "apiKey": "gateway-key"
+            })))
+            .is_ok()
+        );
+        assert!(
+            patch(stage(json!({
+                "enabled": true,
+                "provider": "safety_gateway",
+                "baseUrl": ""
+            })))
+            .is_err()
+        );
+        let threshold = RequestScreeningUpdate(json!({
+            "moderationStages": [{"channels": [{
+                "id": "safety", "name": "Safety Gateway", "reviewThresholdPercent": 50,
+                "config": {
+                    "enabled": true, "provider": "safety_gateway",
+                    "baseUrl": "http://127.0.0.1:8082"
+                }
+            }]}]
+        }))
+        .merge_update(&base)
+        .unwrap_err();
+        assert!(threshold.contains("复核分数"));
     }
 
     #[test]

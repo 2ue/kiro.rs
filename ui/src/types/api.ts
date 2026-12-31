@@ -3775,7 +3775,7 @@ export interface GlobalScreeningPolicy {
   transferOnCyber?: boolean
   transferOnSessionHold?: boolean
 }
-export type ThirdPartyModerationProvider = 'open_ai' | 'type_safe' | 'aliyun_guardrails' | 'qwen3_guard'
+export type ThirdPartyModerationProvider = 'open_ai' | 'type_safe' | 'aliyun_guardrails' | 'qwen3_guard' | 'safety_gateway'
 export interface ThirdPartyModerationConfig {
   enabled: boolean
   provider: ThirdPartyModerationProvider
