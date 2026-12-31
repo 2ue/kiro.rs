@@ -59,8 +59,10 @@ fn append(out: &mut String, text: &str) -> Result<(), String> {
 
 impl Content {
     fn read(raw: &RawValue, nodes: &mut usize) -> Result<Self, String> {
-        let mut out = Self::default();
-        out.tool_only = raw.get().starts_with('[');
+        let mut out = Self {
+            tool_only: raw.get().starts_with('['),
+            ..Self::default()
+        };
         out.walk(raw, 0, nodes)?;
         Ok(out)
     }
@@ -418,7 +420,7 @@ fn spans(re: &Regex, text: &str, offset: usize) -> Result<Vec<Range<usize>>, Str
 }
 fn matches_source(c: &Compiled, m: &Matcher, src: &Source, window: usize) -> Result<bool, String> {
     let all = m.mode == "all";
-    let mut views = vec![0..src.raw_len];
+    let mut views = std::iter::once(0..src.raw_len).collect::<Vec<_>>();
     if m.decode_base64 {
         views.extend(src.decoded.iter().cloned());
     }

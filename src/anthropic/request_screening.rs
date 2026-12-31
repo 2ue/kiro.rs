@@ -877,6 +877,7 @@ fn repeat_count(
     REPEATS.lock().record(fingerprint, rule, now)
 }
 
+#[cfg(test)]
 pub(crate) fn inspect(
     body: &[u8],
     config: &RequestScreeningConfig,
