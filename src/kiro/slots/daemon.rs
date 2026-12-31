@@ -173,7 +173,7 @@ pub fn build_chat_command(
     {
         command.arg("--resume-id").arg(session);
     }
-    if request.trust_all_tools {
+    if request.trust_all_tools && config.trust_all_tools {
         command.arg("--trust-all-tools");
     }
     command.arg(&request.prompt);
@@ -585,6 +585,11 @@ async fn run_chat_engine<W: AsyncWriteExt + Unpin>(
     writer: &mut W,
 ) -> Result<()> {
     let auth = read_auth_file(&state.config.auth_file)?;
+    tracing::debug!(
+        region = auth.region.as_deref(),
+        mode = %auth.mode,
+        "one-shot chat 引擎加载认证材料"
+    );
     if auth.is_oauth() && auth.api_key().is_none() {
         bail!("one-shot chat 引擎需要 API Key（ksk_）；OAuth 凭据请使用 acp 引擎");
     }
@@ -1203,6 +1208,11 @@ async fn run_acp_engine<W: AsyncWriteExt + Unpin>(
     writer: &mut W,
 ) -> Result<()> {
     let auth = read_auth_file(&state.config.auth_file)?;
+    tracing::debug!(
+        region = auth.region.as_deref(),
+        mode = %auth.mode,
+        "ACP 引擎加载认证材料"
+    );
     let mut guard = state.acp.lock().await;
     if guard.is_none() {
         *guard = Some(AcpClient::spawn(&state.config, &auth).await?);
