@@ -1,5 +1,6 @@
 use crate::model::request_screening::{
     QwenVerdict, ThirdPartyModerationConfig, ThirdPartyModerationProvider,
+    validate_aliyun_base_url, validate_aliyun_region,
 };
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
@@ -356,6 +357,24 @@ async fn moderate_aliyun(
     parse_aliyun(config, &send(request).await?)
 }
 
+fn aliyun_host(config: &ThirdPartyModerationConfig) -> anyhow::Result<String> {
+    let base_url = config.base_url.trim();
+    if base_url.is_empty() {
+        let region = config.aliyun_region.trim().to_ascii_lowercase();
+        anyhow::ensure!(
+            validate_aliyun_region(&region),
+            "aliyun moderation region is invalid"
+        );
+        return Ok(format!("green-cip.{region}.aliyuncs.com"));
+    }
+    validate_aliyun_base_url(base_url).map_err(|error| anyhow::anyhow!(error))?;
+    let parsed = Url::parse(base_url)?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("aliyun moderation endpoint is missing a host"))?;
+    Ok(host.to_ascii_lowercase())
+}
+
 fn aliyun_request(
     config: &ThirdPartyModerationConfig,
     input: &str,
@@ -363,7 +382,7 @@ fn aliyun_request(
     date: &str,
     nonce: &str,
 ) -> anyhow::Result<reqwest::RequestBuilder> {
-    let host = format!("green-cip.{}.aliyuncs.com", config.aliyun_region);
+    let host = aliyun_host(config)?;
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("Service", &config.model)
         .append_pair("ServiceParameters", &json!({"content":input}).to_string())
@@ -699,6 +718,7 @@ mod tests {
         let config = ThirdPartyModerationConfig {
             provider: ThirdPartyModerationProvider::AliyunGuardrails,
             model: "query_security_check_pro".into(),
+            base_url: String::new(),
             ..Default::default()
         };
         let text = format!("{}跨界𠮷e\u{301} 末尾", "abc ".repeat(1_100_000));
@@ -746,6 +766,7 @@ mod tests {
             aliyun_access_key_secret: "TestSecret123".into(),
             aliyun_region: "cn-beijing".into(),
             model: "query_security_check_pro".into(),
+            base_url: String::new(),
             ..Default::default()
         };
         let request = aliyun_request(
@@ -788,6 +809,86 @@ mod tests {
         }
         assert!(parse_aliyun(&config, &json!({"Code":429,"Data":{"Suggestion":"pass"}})).is_err());
         assert!(parse_aliyun(&config, &json!({"Code":200,"Data":{}})).is_err());
+    }
+
+    #[test]
+    fn aliyun_guardrail_uses_region_presets_custom_services_and_custom_endpoints() {
+        let base = ThirdPartyModerationConfig {
+            provider: ThirdPartyModerationProvider::AliyunGuardrails,
+            aliyun_access_key_id: "TestAccess123".into(),
+            aliyun_access_key_secret: "TestSecret123".into(),
+            aliyun_region: "us-east-1".into(),
+            model: "text_img_security_check".into(),
+            base_url: String::new(),
+            ..Default::default()
+        };
+        let build = |config: &ThirdPartyModerationConfig| {
+            aliyun_request(
+                config,
+                "example",
+                CLIENT.as_ref().unwrap(),
+                "2026-01-02T03:04:05Z",
+                "test-fixture",
+            )
+            .unwrap()
+            .build()
+            .unwrap()
+        };
+        let request = build(&base);
+        assert_eq!(
+            request.url().as_str(),
+            "https://green-cip.us-east-1.aliyuncs.com/"
+        );
+        assert_eq!(
+            request.headers()["host"],
+            "green-cip.us-east-1.aliyuncs.com"
+        );
+        let fields = url::form_urlencoded::parse(request.body().unwrap().as_bytes().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(fields[0].0, "Service");
+        assert_eq!(fields[0].1, "text_img_security_check");
+
+        let explicit_base_url = ThirdPartyModerationConfig {
+            base_url: "https://green-cip.cn-beijing.aliyuncs.com".into(),
+            ..base.clone()
+        };
+        let request = build(&explicit_base_url);
+        assert_eq!(
+            request.url().as_str(),
+            "https://green-cip.cn-beijing.aliyuncs.com/"
+        );
+
+        let custom = ThirdPartyModerationConfig {
+            base_url: "https://green-cip-vpc.cn-hangzhou.aliyuncs.com".into(),
+            aliyun_region: "cn-hangzhou".into(),
+            model: "custom_guard_service".into(),
+            ..base.clone()
+        };
+        let request = build(&custom);
+        assert_eq!(
+            request.url().as_str(),
+            "https://green-cip-vpc.cn-hangzhou.aliyuncs.com/"
+        );
+        assert_eq!(
+            request.headers()["host"],
+            "green-cip-vpc.cn-hangzhou.aliyuncs.com"
+        );
+        let fields = url::form_urlencoded::parse(request.body().unwrap().as_bytes().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(fields[0].0, "Service");
+        assert_eq!(fields[0].1, "custom_guard_service");
+
+        let proxy = ThirdPartyModerationConfig {
+            base_url: "https://moderation-proxy.example.com/".into(),
+            model: "custom_service_v2".into(),
+            ..base
+        };
+        let request = build(&proxy);
+        assert_eq!(
+            request.url().as_str(),
+            "https://moderation-proxy.example.com/"
+        );
+        assert_eq!(request.headers()["host"], "moderation-proxy.example.com");
     }
 
     #[test]

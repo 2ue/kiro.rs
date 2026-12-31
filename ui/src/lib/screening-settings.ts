@@ -45,6 +45,61 @@ export const providers = {
   safety_gateway: { name: 'Safety Gateway', baseUrl: 'http://127.0.0.1:8082', model: 'safety-gateway' },
 }
 
+export const aliyunRegions = {
+  'cn-beijing': '华北 2（北京）',
+  'cn-shanghai': '华东 2（上海）',
+  'cn-hangzhou': '华东 1（杭州）',
+  'cn-shenzhen': '华南 1（深圳）',
+  'cn-chengdu': '西南 1（成都）',
+  'cn-hongkong': '中国香港',
+  'ap-southeast-1': '新加坡',
+  'eu-central-1': '德国（法兰克福）',
+  'us-east-1': '美国（弗吉尼亚）',
+} as const
+
+export const aliyunServices = {
+  query_security_check_pro: '文本输入 Pro（国内）',
+  query_security_check: '文本输入（国内）',
+  query_security_check_cb: '文本输入（出海）',
+  text_img_security_check: '文本与图片（国内）',
+} as const
+
+export function validAliyunRegion(region: string) {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?$/.test(region.trim())
+}
+
+export function aliyunEndpoint(region: string) {
+  return 'https://green-cip.' + region.trim().toLowerCase() + '.aliyuncs.com'
+}
+
+export function aliyunBaseUrlProblem(value: string) {
+  if (!value) return
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || /[?#]/.test(value))
+      return '阿里云服务地址须为 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段'
+  } catch { return '请填写正确的服务地址' }
+}
+
+export function changeAliyunRegion(config: ThirdPartyModerationConfig, aliyunRegion: string) {
+  if (config.aliyunRegion === aliyunRegion) return config
+  const presetBase = /^https:\/\/green-cip\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\.aliyuncs\.com\/?$/i
+  if (presetBase.test(config.baseUrl.trim()) && validAliyunRegion(aliyunRegion))
+    return changeAliyunDestination({ ...config, aliyunRegion }, aliyunEndpoint(aliyunRegion))
+  return { ...config, aliyunRegion }
+}
+
+export function changeAliyunDestination(config: ThirdPartyModerationConfig, baseUrl: string) {
+  const next = { ...config, baseUrl }
+  if (config.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '')) return next
+  return {
+    ...next,
+    aliyunAccessKeyId: '', aliyunAccessKeySecret: '', aliyunAccessKeyIdMasked: '',
+    aliyunAccessKeyConfigured: false, aliyunAccessKeySecretConfigured: false,
+    clearAliyunAccessKey: true,
+  }
+}
+
 export function changeProvider(config: ThirdPartyModerationConfig, provider: ThirdPartyModerationProvider) {
   if (config.provider === provider) return config
   const { baseUrl, model } = providers[provider]
@@ -273,6 +328,11 @@ export function channelConnectionProblem({ name, config: m }: ModerationChannel)
   if (!m.model.trim() && m.provider !== 'safety_gateway') return '请填写模型名称'
   if (m.apiKey && /[^!-~]/.test(m.apiKey)) return 'API Key 仅允许可见的 ASCII 字符，不能有空格'
   if (m.provider === 'aliyun_guardrails') {
+    if (!validAliyunRegion(m.aliyunRegion)) return '请填写有效的阿里云地域，例如 us-east-1'
+    if (m.baseUrl) {
+      const problem = aliyunBaseUrlProblem(m.baseUrl)
+      if (problem) return problem
+    }
     if (!m.aliyunAccessKeyId?.trim() && !m.aliyunAccessKeyConfigured) return '请填写 AccessKey ID'
     if (!m.aliyunAccessKeySecret?.trim() && !m.aliyunAccessKeySecretConfigured) return '请填写 AccessKey Secret'
     if ([m.aliyunAccessKeyId, m.aliyunAccessKeySecret].some(key => key && !/^[a-zA-Z0-9]{1,128}$/.test(key)))

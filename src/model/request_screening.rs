@@ -702,9 +702,16 @@ fn merge_moderation_config(
 ) -> Result<(), String> {
     use serde_json::{Value, json};
     let fields = update.as_object_mut().ok_or("审核渠道配置必须为对象")?;
-    let changed_destination = fields
+    let provider_changed = fields
         .get("provider")
-        .is_some_and(|v| *v != json!(old.provider))
+        .is_some_and(|v| *v != json!(old.provider));
+    if provider_changed
+        && fields.get("provider") == Some(&json!(ThirdPartyModerationProvider::AliyunGuardrails))
+        && !fields.contains_key("baseUrl")
+    {
+        fields.insert("baseUrl".into(), Value::String(String::new()));
+    }
+    let changed_destination = provider_changed
         || fields
             .get("baseUrl")
             .and_then(Value::as_str)
@@ -1217,14 +1224,6 @@ impl RequestScreeningConfig {
                     {
                         return Err("阿里云审核须配置AccessKey ID和AccessKey Secret".into());
                     }
-                    if !matches!(
-                        moderation.model.as_str(),
-                        "query_security_check"
-                            | "query_security_check_pro"
-                            | "query_security_check_cb"
-                    ) {
-                        return Err("请选择阿里云 AI 安全围栏支持的输入检测服务".into());
-                    }
                     if ![
                         &moderation.aliyun_access_key_id,
                         &moderation.aliyun_access_key_secret,
@@ -1234,11 +1233,11 @@ impl RequestScreeningConfig {
                     {
                         return Err("阿里云 AccessKey 格式无效".into());
                     }
-                    if !matches!(
-                        moderation.aliyun_region.as_str(),
-                        "cn-shanghai" | "ap-southeast-1" | "cn-beijing" | "cn-shenzhen"
-                    ) {
-                        return Err("阿里云审核地域无效".into());
+                    if !validate_aliyun_region(&moderation.aliyun_region) {
+                        return Err("阿里云审核地域无效，请填写地域 ID（例如 us-east-1）".into());
+                    }
+                    if !moderation.base_url.trim().is_empty() {
+                        validate_aliyun_base_url(&moderation.base_url)?;
                     }
                 }
             }
@@ -1603,6 +1602,36 @@ fn validate_moderation_url(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn validate_aliyun_region(value: &str) -> bool {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+pub(crate) fn validate_aliyun_base_url(value: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(value).map_err(|_| "阿里云审核服务地址无效".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.port().is_some()
+        || parsed.path() != "/"
+    {
+        return Err(
+            "阿里云审核服务地址须为 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段".into(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1787,6 +1816,85 @@ mod tests {
         assert_eq!(
             RequestScreeningUpdate(view).merge_update(&old).unwrap(),
             old
+        );
+    }
+
+    #[test]
+    fn aliyun_moderation_accepts_preset_and_custom_connections() {
+        let mut config = RequestScreeningConfig::new_install();
+        let moderation = &mut config.third_party_moderation;
+        moderation.enabled = true;
+        moderation.provider = ThirdPartyModerationProvider::AliyunGuardrails;
+        moderation.aliyun_access_key_id = "ExampleAccessId".into();
+        moderation.aliyun_access_key_secret = "ExampleAccessSecret".into();
+        moderation.model = "text_img_security_check".into();
+        moderation.aliyun_region = "us-east-1".into();
+        moderation.base_url = String::new();
+        config.validate().unwrap();
+
+        for (region, model, base_url) in [
+            ("cn-hangzhou", "query_security_check_cb", ""),
+            ("us-west-1", "custom_guard_service", ""),
+            (
+                "cn-hangzhou",
+                "text_img_security_check",
+                "https://green-cip-vpc.cn-hangzhou.aliyuncs.com",
+            ),
+            (
+                "US-EAST-1",
+                "custom_guard_service_v2",
+                "https://moderation-proxy.example.com",
+            ),
+        ] {
+            config.third_party_moderation.aliyun_region = region.into();
+            config.third_party_moderation.model = model.into();
+            config.third_party_moderation.base_url = base_url.into();
+            config.validate().unwrap();
+        }
+
+        for region in ["", "us east 1", "-us-east-1", "us-east-1-", "us_east_1"] {
+            config.third_party_moderation.aliyun_region = region.into();
+            assert!(config.validate().is_err(), "region {region:?}");
+        }
+        config.third_party_moderation.aliyun_region = "us-east-1".into();
+        for base_url in [
+            "http://green-cip.us-east-1.aliyuncs.com",
+            "https://green-cip.us-east-1.aliyuncs.com/v1",
+            "https://user:pass@green-cip.us-east-1.aliyuncs.com",
+            "https://green-cip.us-east-1.aliyuncs.com:8443",
+            "https://green-cip.us-east-1.aliyuncs.com?debug=1",
+            "not-a-url",
+        ] {
+            config.third_party_moderation.base_url = base_url.into();
+            assert!(config.validate().is_err(), "base_url {base_url:?}");
+        }
+    }
+
+    #[test]
+    fn aliyun_provider_switch_defaults_to_region_derived_endpoint_unless_base_url_is_explicit() {
+        use serde_json::json;
+        let switched = RequestScreeningUpdate(json!({
+            "thirdPartyModeration": {"provider": "aliyun_guardrails"}
+        }))
+        .merge_update(&RequestScreeningConfig::new_install())
+        .unwrap();
+        assert_eq!(
+            switched.third_party_moderation.provider,
+            ThirdPartyModerationProvider::AliyunGuardrails
+        );
+        assert!(switched.third_party_moderation.base_url.is_empty());
+
+        let explicit = RequestScreeningUpdate(json!({
+            "thirdPartyModeration": {
+                "provider": "aliyun_guardrails",
+                "baseUrl": "https://green-cip-vpc.cn-hangzhou.aliyuncs.com"
+            }
+        }))
+        .merge_update(&RequestScreeningConfig::new_install())
+        .unwrap();
+        assert_eq!(
+            explicit.third_party_moderation.base_url,
+            "https://green-cip-vpc.cn-hangzhou.aliyuncs.com"
         );
     }
 
