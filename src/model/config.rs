@@ -6441,6 +6441,38 @@ pub struct Config {
     #[serde(default)]
     pub kiro_cli_feature_config_probing_enabled: bool,
 
+    /// 同账号端点轮换开关（实验性，默认关闭）。
+    ///
+    /// 关闭时每凭据仍钉死单一端点（凭据显式 endpoint 或全局默认端点解析链），
+    /// 行为与引入该开关之前完全一致。开启后，仅当凭据未显式指定 `endpoint`、
+    /// 认证类型可判定、凭据级客户端画像（`kiroVersion`/`systemVersion`/
+    /// `nodeVersion`）三项全部显式配置时，按请求数在该凭据认证类型可用的已注册
+    /// 推理端点间轮换。端点 × 认证矩阵硬绑定不受影响：API Key 凭据只在
+    /// `cli`/`cli-responses` 间轮换，OAuth 凭据在除 `cli` 外的七个端点间轮换。
+    /// 轮换首个请求仍使用现状解析端点，其后按固定候选序循环。
+    #[serde(default)]
+    pub same_account_endpoint_rotation_enabled: bool,
+
+    /// 出站请求节奏平滑开关（实验性，默认关闭）。
+    ///
+    /// 与 `requestAdmission` 的入站排队语义无关：这里只对发往上游的推理请求在
+    /// 物理发送前领取全局匀速槽位，把同时到达的突发在时间轴上摊开（微秒级间隔）。
+    /// 关闭时不添加任何延迟，行为与引入该开关之前完全一致。
+    #[serde(default)]
+    pub upstream_request_pacing_enabled: bool,
+
+    /// 节奏平滑的目标发送间隔（微秒）。开启 `upstreamRequestPacingEnabled` 后，
+    /// 相邻两次上游推理发送至少间隔该时长；默认 1000（1ms）。
+    #[serde(default = "default_upstream_request_pacing_interval_micros")]
+    pub upstream_request_pacing_interval_micros: u64,
+
+    /// 节奏平滑的单请求最大等待（微秒）。
+    ///
+    /// 需要等待超过该上限的请求直接放行（fail-open，不排队、不积压突发债务）；
+    /// 默认 100000（100ms）。
+    #[serde(default = "default_upstream_request_pacing_max_delay_micros")]
+    pub upstream_request_pacing_max_delay_micros: u64,
+
     /// 是否在响应头中暴露代理改写动作（默认 false）。
     ///
     /// 启用后，凡涉及消息合并 / 孤立 tool_use|tool_result 清理 / thinking 覆写等
@@ -6511,6 +6543,14 @@ fn default_kiro_endpoint_fallback_order() -> Vec<String> {
         "amazonq".to_string(),
         "runtime".to_string(),
     ]
+}
+
+fn default_upstream_request_pacing_interval_micros() -> u64 {
+    crate::kiro::pacing::DEFAULT_UPSTREAM_REQUEST_PACING_INTERVAL_MICROS
+}
+
+fn default_upstream_request_pacing_max_delay_micros() -> u64 {
+    crate::kiro::pacing::DEFAULT_UPSTREAM_REQUEST_PACING_MAX_DELAY_MICROS
 }
 
 const CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION: u32 = 16;
@@ -8029,6 +8069,12 @@ impl Default for Config {
             kiro_endpoint_fallback_enabled: false,
             kiro_endpoint_fallback_order: default_kiro_endpoint_fallback_order(),
             kiro_cli_feature_config_probing_enabled: false,
+            same_account_endpoint_rotation_enabled: false,
+            upstream_request_pacing_enabled: false,
+            upstream_request_pacing_interval_micros:
+                default_upstream_request_pacing_interval_micros(),
+            upstream_request_pacing_max_delay_micros:
+                default_upstream_request_pacing_max_delay_micros(),
             expose_proxy_warnings: default_expose_proxy_warnings(),
             audit_log_retention_enabled: false,
             audit_log_retention_days: default_audit_log_retention_days(),
@@ -8753,6 +8799,50 @@ mod tests {
         }))
         .expect("config without other fields");
         assert!(parsed.kiro_cli_feature_config_probing_enabled);
+    }
+
+    /// P1-3/P1-6：实验开关默认关闭、参数带默认值，且按 camelCase 序列化。
+    #[test]
+    fn endpoint_rotation_and_request_pacing_default_off_and_serialize_camel_case() {
+        let config = Config::default();
+        assert!(!config.same_account_endpoint_rotation_enabled);
+        assert!(!config.upstream_request_pacing_enabled);
+        assert_eq!(
+            config.upstream_request_pacing_interval_micros,
+            crate::kiro::pacing::DEFAULT_UPSTREAM_REQUEST_PACING_INTERVAL_MICROS
+        );
+        assert_eq!(
+            config.upstream_request_pacing_max_delay_micros,
+            crate::kiro::pacing::DEFAULT_UPSTREAM_REQUEST_PACING_MAX_DELAY_MICROS
+        );
+
+        let serialized = serde_json::to_value(&config).expect("serialize config");
+        assert_eq!(
+            serialized.get("sameAccountEndpointRotationEnabled"),
+            Some(&serde_json::Value::Bool(false))
+        );
+        assert_eq!(
+            serialized.get("upstreamRequestPacingEnabled"),
+            Some(&serde_json::Value::Bool(false))
+        );
+        assert_eq!(
+            serialized.get("upstreamRequestPacingIntervalMicros"),
+            Some(&serde_json::json!(
+                crate::kiro::pacing::DEFAULT_UPSTREAM_REQUEST_PACING_INTERVAL_MICROS
+            ))
+        );
+
+        let parsed: Config = serde_json::from_value(serde_json::json!({
+            "sameAccountEndpointRotationEnabled": true,
+            "upstreamRequestPacingEnabled": true,
+            "upstreamRequestPacingIntervalMicros": 250,
+            "upstreamRequestPacingMaxDelayMicros": 5000
+        }))
+        .expect("config without other fields");
+        assert!(parsed.same_account_endpoint_rotation_enabled);
+        assert!(parsed.upstream_request_pacing_enabled);
+        assert_eq!(parsed.upstream_request_pacing_interval_micros, 250);
+        assert_eq!(parsed.upstream_request_pacing_max_delay_micros, 5000);
     }
 
     #[test]

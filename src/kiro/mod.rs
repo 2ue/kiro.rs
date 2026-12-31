@@ -6,6 +6,7 @@ pub mod identity;
 pub mod kiro_version;
 pub mod machine_id;
 pub mod model;
+pub mod pacing;
 pub mod parser;
 pub mod portal;
 pub mod profile_consistency;

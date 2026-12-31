@@ -201,6 +201,27 @@ where
     candidates
 }
 
+/// P1-3：构造同账号端点轮换候选序。
+///
+/// `default_endpoint` 是关闭轮换时该凭据会使用的端点，恒排首位——开启轮换后的
+/// 第一次请求仍走现状端点（软启动）；其余候选按名称排序并去重，保证跨进程、
+/// 跨注册表实现顺序的确定性。可用候选不足两个时返回空表（无需轮换）。
+pub fn rotation_candidates<I>(default_endpoint: &str, eligible: I) -> Vec<String>
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    let mut names: Vec<String> = eligible
+        .into_iter()
+        .map(|name| name.as_ref().trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    names.sort_by_key(|name| name != default_endpoint);
+    if names.len() < 2 { Vec::new() } else { names }
+}
+
 /// Resolve a local/staging upstream override while preserving endpoint-specific Host headers.
 ///
 /// The override changes only the transport destination. Callers must still decorate the request
@@ -592,6 +613,31 @@ mod tests {
             Box::new(AmazonqEndpoint::new()),
             Box::new(RuntimeEndpoint::new()),
         ]
+    }
+
+    /// P1-3：候选序把现状端点排首位，其余按名称排序去重；不足两个返回空表。
+    #[test]
+    fn rotation_candidates_front_the_default_and_sort_the_rest() {
+        assert_eq!(
+            rotation_candidates(
+                "cli-responses",
+                ["runtime", "ide", "cli-responses", "amazonq", "ide", ""],
+            ),
+            vec![
+                "cli-responses".to_string(),
+                "amazonq".to_string(),
+                "ide".to_string(),
+                "runtime".to_string(),
+            ]
+        );
+        // 现状端点不在候选里时保持纯字母序。
+        assert_eq!(
+            rotation_candidates("missing", ["b", "a"]),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        // 单候选 / 空候选：无需轮换。
+        assert!(rotation_candidates("ide", ["ide"]).is_empty());
+        assert!(rotation_candidates("ide", Vec::<String>::new()).is_empty());
     }
 
     fn registered_refs(endpoints: &[Box<dyn KiroEndpoint>]) -> Vec<&dyn KiroEndpoint> {

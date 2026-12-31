@@ -775,6 +775,10 @@ pub struct KiroProvider {
     /// and bounded; keys store only SHA-256 identities, never raw credential secrets.
     feature_config_entries: Mutex<HashMap<FeatureConfigKey, Arc<FeatureConfigEntry>>>,
     feature_config_clock: AtomicU64,
+    /// P1-3：同账号端点轮换的每凭据请求计数（进程内、按凭据 id 共享游标）。
+    endpoint_rotation_counters: Mutex<HashMap<u64, u64>>,
+    /// P1-6：出站请求节奏平滑槽位（进程内全局匀速整形，默认关闭零开销）。
+    upstream_request_pacer: crate::kiro::pacing::UpstreamRequestPacer,
     /// Weak handle to this provider for background work started from `&self` paths.
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
     /// Per-tier model-list fetch state, including a failure cooldown.
@@ -2643,7 +2647,7 @@ mod tests {
         let mut credentials = degrade_test_credential();
         credentials.endpoint =
             Some(crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME.to_string());
-        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default(), None);
         assert!(plan.enabled());
         assert_eq!(
             plan.preferred_endpoint(),
@@ -2661,7 +2665,7 @@ mod tests {
         // 协议改造后全局默认是 cli-responses（自带旧端点降级链）；显式指定
         // legacy 端点的凭据仍不能被附加 fallback 链。
         credentials.endpoint = Some(crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string());
-        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default());
+        let plan = KiroProvider::inference_routing_plan(&credentials, &Config::default(), None);
         assert!(
             !plan.enabled(),
             "legacy default must not gain a fallback chain"
@@ -2677,13 +2681,13 @@ mod tests {
         let mut off = Config::default();
         off.kiro_cli_feature_config_probing_enabled = false;
         assert!(
-            !KiroProvider::inference_routing_plan(&credentials, &off).enabled(),
+            !KiroProvider::inference_routing_plan(&credentials, &off, None).enabled(),
             "开关关闭时旧端点保持零降级链"
         );
 
         let mut on = Config::default();
         on.kiro_cli_feature_config_probing_enabled = true;
-        let plan = KiroProvider::inference_routing_plan(&credentials, &on);
+        let plan = KiroProvider::inference_routing_plan(&credentials, &on, None);
         assert!(plan.enabled());
         assert_eq!(plan.preferred_endpoint(), "cli");
         assert_eq!(plan.fallback_order(), ["cli-responses".to_string()]);
@@ -2754,6 +2758,200 @@ mod tests {
             ),
             vec!["cli".to_string()],
         );
+    }
+
+    /// P1-3 测试注册表：与 main.rs 启动时注册的八个端点保持一致。
+    fn rotation_registry() -> HashMap<String, Arc<dyn KiroEndpoint>> {
+        use crate::kiro::endpoint::{
+            AmazonqEndpoint, CodewhispererEndpoint, ResponsesEndpoint, RuntimeEndpoint,
+        };
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        endpoints.insert(
+            crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
+            Arc::new(CliEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME.to_string(),
+            Arc::new(ResponsesEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string(),
+            Arc::new(ResponsesEndpoint::cli()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::responses::IDE_RESPONSES_ENDPOINT_NAME.to_string(),
+            Arc::new(ResponsesEndpoint::ide()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::codewhisperer::CODEWHISPERER_ENDPOINT_NAME.to_string(),
+            Arc::new(CodewhispererEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::amazonq::AMAZONQ_ENDPOINT_NAME.to_string(),
+            Arc::new(AmazonqEndpoint::new()),
+        );
+        endpoints.insert(
+            crate::kiro::endpoint::runtime::RUNTIME_ENDPOINT_NAME.to_string(),
+            Arc::new(RuntimeEndpoint::new()),
+        );
+        endpoints
+    }
+
+    fn rotation_provider() -> KiroProvider {
+        let manager = Arc::new(
+            MultiTokenManager::new(Config::default(), Vec::new(), None, None, false).unwrap(),
+        );
+        KiroProvider::with_proxy(
+            manager,
+            direct_proxy(),
+            rotation_registry(),
+            "cli".to_string(),
+        )
+    }
+
+    fn rotation_oauth_credential(id: u64, complete_profile: bool) -> KiroCredentials {
+        KiroCredentials {
+            id: Some(id),
+            access_token: Some("token".to_string()),
+            kiro_version: complete_profile.then(|| "1.4.154".to_string()),
+            system_version: complete_profile.then(|| "darwin#24.6.0".to_string()),
+            node_version: complete_profile.then(|| "22.22.0".to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn rotation_enabled_config() -> Config {
+        let mut config = Config::default();
+        config.same_account_endpoint_rotation_enabled = true;
+        config
+    }
+
+    fn primary_candidate(
+        provider: &KiroProvider,
+        credentials: &KiroCredentials,
+        config: &Config,
+    ) -> String {
+        provider
+            .resolve_inference_endpoint_candidates(credentials, config, None)
+            .first()
+            .cloned()
+            .unwrap()
+    }
+
+    /// P1-3：默认关闭 + 画像不全时保持现状解析链，不轮换。
+    #[test]
+    fn endpoint_rotation_off_or_incomplete_profile_keeps_pinned_resolution() {
+        let provider = rotation_provider();
+        let credential = rotation_oauth_credential(1, false);
+
+        assert_eq!(
+            primary_candidate(&provider, &credential, &Config::default()),
+            "cli-responses",
+            "开关默认关闭：仍走全局默认端点解析"
+        );
+        assert_eq!(
+            primary_candidate(&provider, &credential, &rotation_enabled_config()),
+            "cli-responses",
+            "开关开启但画像三项版本字段不全：不轮换"
+        );
+    }
+
+    /// P1-3：显式端点的凭据钉死端点，不参与轮换。
+    #[test]
+    fn endpoint_rotation_skips_credentials_with_explicit_endpoint() {
+        let provider = rotation_provider();
+        let mut credential = rotation_oauth_credential(2, true);
+        credential.endpoint = Some("ide-responses".to_string());
+
+        assert_eq!(
+            primary_candidate(&provider, &credential, &rotation_enabled_config()),
+            "ide-responses"
+        );
+        assert_eq!(
+            primary_candidate(&provider, &credential, &rotation_enabled_config()),
+            "ide-responses",
+            "重复请求也不轮换"
+        );
+    }
+
+    /// P1-3：OAuth 凭据按请求数在七个可用端点间轮换，首个请求保持现状端点，
+    /// 矩阵硬绑定（不含 `cli`）始终成立。
+    #[test]
+    fn endpoint_rotation_cycles_oauth_credentials_within_auth_matrix() {
+        let provider = rotation_provider();
+        let credential = rotation_oauth_credential(3, true);
+        let config = rotation_enabled_config();
+
+        let expected_cycle = [
+            "cli-responses",
+            "amazonq",
+            "codewhisperer",
+            "ide",
+            "ide-responses",
+            "responses",
+            "runtime",
+        ];
+        let mut seen = Vec::new();
+        for _ in 0..expected_cycle.len() * 2 {
+            seen.push(primary_candidate(&provider, &credential, &config));
+        }
+        let cycle: Vec<&str> = seen[..expected_cycle.len()]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(cycle, expected_cycle, "首轮：现状端点起步，其后固定候选序");
+        let repeat: Vec<&str> = seen[expected_cycle.len()..]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(repeat, expected_cycle, "按请求数循环轮换");
+        assert!(!cycle.contains(&crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME));
+    }
+
+    /// P1-3：API Key 凭据只能在 `cli-responses`/`cli` 两个端点间轮换。
+    #[test]
+    fn endpoint_rotation_api_key_stays_inside_cli_matrix() {
+        let provider = rotation_provider();
+        let mut credential = rotation_oauth_credential(4, true);
+        credential.kiro_api_key = Some("ksk_test".to_string());
+        credential.access_token = None;
+        let config = rotation_enabled_config();
+
+        assert_eq!(
+            primary_candidate(&provider, &credential, &config),
+            "cli-responses"
+        );
+        assert_eq!(primary_candidate(&provider, &credential, &config), "cli");
+        assert_eq!(
+            primary_candidate(&provider, &credential, &config),
+            "cli-responses",
+            "两元素候选循环"
+        );
+    }
+
+    /// P1-3：轮换游标按凭据隔离，互不推进。
+    #[test]
+    fn endpoint_rotation_cursor_is_per_credential() {
+        let provider = rotation_provider();
+        let first = rotation_oauth_credential(5, true);
+        let second = rotation_oauth_credential(6, true);
+        let config = rotation_enabled_config();
+
+        assert_eq!(
+            primary_candidate(&provider, &first, &config),
+            "cli-responses"
+        );
+        assert_eq!(
+            primary_candidate(&provider, &second, &config),
+            "cli-responses"
+        );
+        assert_eq!(
+            primary_candidate(&provider, &first, &config),
+            "amazonq",
+            "第二个凭据的请求不推进第一个凭据的游标"
+        );
+        assert_eq!(primary_candidate(&provider, &second, &config), "amazonq");
     }
 
     /// P1 专用 mock 上游：runtime 根路径按 x-amz-target 分流（GetFeatureConfiguration /
@@ -12876,6 +13074,8 @@ impl KiroProvider {
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
             feature_config_entries: Mutex::new(HashMap::new()),
             feature_config_clock: AtomicU64::new(0),
+            endpoint_rotation_counters: Mutex::new(HashMap::new()),
+            upstream_request_pacer: crate::kiro::pacing::UpstreamRequestPacer::default(),
             self_handle: std::sync::OnceLock::new(),
             tier_list_fetches: Mutex::new(HashMap::new()),
             model_access_reviews: Mutex::new(HashMap::new()),
@@ -13835,6 +14035,81 @@ impl KiroProvider {
         Err(anyhow::anyhow!("未知端点: {}", name))
     }
 
+    /// P1-3：本次凭据尝试是否改用轮换端点。
+    ///
+    /// 返回 `None` 表示保持现状解析链。开启 `sameAccountEndpointRotationEnabled`
+    /// 后，仅当凭据未显式指定 `endpoint`、认证类型可判定、凭据级客户端画像三项
+    /// 版本字段齐全，且该认证类型可用的已注册推理端点 ≥ 2 时返回轮换端点。
+    /// 端点 × 认证矩阵硬绑定由 `supports_auth_kind` 把关：API Key 凭据只在
+    /// `cli`/`cli-responses` 间轮换，OAuth 凭据在除 `cli` 外的七个端点间轮换。
+    /// 副作用：推进该凭据的轮换计数（每个凭据尝试只调用一次）。
+    fn endpoint_rotation_override(
+        &self,
+        credentials: &KiroCredentials,
+        config: &Config,
+    ) -> Option<String> {
+        if !config.same_account_endpoint_rotation_enabled {
+            return None;
+        }
+        if credentials
+            .endpoint
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|endpoint| !endpoint.is_empty())
+        {
+            // 显式端点优先级最高：钉死端点的凭据不参与轮换。
+            return None;
+        }
+        let auth_kind = endpoint_auth_kind(credentials);
+        if auth_kind == crate::kiro::endpoint::EndpointAuthKind::Unknown {
+            return None;
+        }
+        // 画像自洽门：P1-1 自洽校验落地前以"版本字段齐全"为准。
+        if !credentials.explicit_client_profile_complete() {
+            return None;
+        }
+        let default_endpoint = config.resolve_endpoint_for_credentials(credentials);
+        let eligible = self
+            .endpoints
+            .values()
+            .filter(|endpoint| {
+                endpoint.supports_auth_kind(auth_kind)
+                    && endpoint.supports_operation(EndpointOperation::Inference)
+            })
+            .map(|endpoint| endpoint.name());
+        let pool = crate::kiro::endpoint::rotation_candidates(&default_endpoint, eligible);
+        if pool.is_empty() {
+            return None;
+        }
+        let index = self.advance_endpoint_rotation_index(credentials.id);
+        Some(pool[(index % pool.len() as u64) as usize].clone())
+    }
+
+    /// P1-3：推进并返回该凭据的下一次轮换槽位（无 id 的凭据共享游标 0）。
+    fn advance_endpoint_rotation_index(&self, credential_id: Option<u64>) -> u64 {
+        let mut counters = self.endpoint_rotation_counters.lock();
+        let counter = counters.entry(credential_id.unwrap_or(0)).or_insert(0);
+        let index = *counter;
+        *counter = counter.wrapping_add(1);
+        index
+    }
+
+    /// P1-6：出站请求节奏平滑。
+    ///
+    /// 与 requestAdmission 的入站排队语义无关：这里只在物理发送前领取一个全局
+    /// 匀速槽位，把同时到达的突发请求在时间轴上摊开（微秒级间隔）。未启用时
+    /// 立即返回；需要等待超过上限的请求 fail-open 直接放行，不排队不积压。
+    async fn apply_upstream_request_pacing(&self, config: &Config) {
+        if !self.upstream_request_pacer.configure_from(config) {
+            return;
+        }
+        if let Some(delay) = self.upstream_request_pacer.claim_send_slot()
+            && !delay.is_zero()
+        {
+            sleep(delay).await;
+        }
+    }
+
     fn endpoint_candidates_for(
         &self,
         credentials: &KiroCredentials,
@@ -13981,14 +14256,26 @@ impl KiroProvider {
     fn inference_routing_plan(
         credentials: &KiroCredentials,
         config: &Config,
+        endpoint_override: Option<&str>,
     ) -> EndpointRoutingPlan {
         let plan = EndpointRoutingPlan::from_config(config);
-        let primary = credentials
+        let resolved_primary = credentials
             .endpoint
             .as_deref()
             .map(str::trim)
             .filter(|endpoint| !endpoint.is_empty())
-            .unwrap_or(plan.preferred_endpoint());
+            .map(str::to_string)
+            .unwrap_or_else(|| plan.preferred_endpoint().to_string());
+        // P1-3：轮换只替换"本次请求的主端点"，故障转移候选顺序维持全局配置；
+        // 显式端点凭据不轮换（override 恒为 None）。
+        let rotated = endpoint_override.map(str::trim);
+        let primary = rotated.unwrap_or(resolved_primary.as_str());
+        let plan = match rotated {
+            Some(rotated) => {
+                EndpointRoutingPlan::new(rotated, plan.enabled(), plan.fallback_order().to_vec())
+            }
+            None => plan,
+        };
         if plan.enabled() {
             return plan;
         }
@@ -14026,10 +14313,12 @@ impl KiroProvider {
         config: &Config,
         feature_config_state: Option<FeatureConfigState>,
     ) -> Vec<String> {
+        // P1-3：开关关闭或门槛不满足时恒为 None，解析链与引入轮换前完全一致。
+        let endpoint_override = self.endpoint_rotation_override(credentials, config);
         let names = resolve_endpoint_candidates(
             credentials,
             self.endpoints.values().map(Arc::as_ref),
-            &Self::inference_routing_plan(credentials, config),
+            &Self::inference_routing_plan(credentials, config, endpoint_override.as_deref()),
             EndpointOperation::Inference,
         );
         let Some(FeatureConfigState::CreateResponseEnabled) = feature_config_state else {
@@ -18629,6 +18918,7 @@ impl KiroProvider {
 
                 if route_index == 0 {
                     apply_account_protection_request_jitter(&config).await;
+                    self.apply_upstream_request_pacing(&config).await;
                 }
 
                 let upstream_header_started_at = Instant::now();
