@@ -1245,13 +1245,9 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 6);
         let metadata = p.metadata().unwrap();
         assert_eq!(metadata["localScreening"]["decision"], "disabled");
-        assert!(
-            metadata["hits"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|hit| hit["source"] == "third_party")
-        );
+        let hits = metadata["facts"]["hits"].as_array().unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|hit| hit["source"] == "third_party"));
         task.abort();
         store.drop_test_schema().await.unwrap();
     }
