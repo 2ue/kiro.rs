@@ -96,7 +96,7 @@ use super::degrade;
 use super::dispatch_progress::DispatchProgress;
 use super::fleet_breaker;
 use super::queue::{
-    concurrency_blocked_count, effective_concurrency_range_for_candidates,
+    DispatchWindow, concurrency_blocked_count, effective_concurrency_range_for_candidates,
     format_effective_concurrency_range, min_dispatch_wait, rate_limit_blocked_count,
 };
 use super::redis_runtime::{
@@ -8549,10 +8549,13 @@ impl MultiTokenManager {
                             let proxy_blocked = model_usable - usable;
                             let effective_concurrency_range = format_effective_concurrency_range(
                                 effective_concurrency_range_for_candidates(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &selection_excluded_ids,
+                                    &DispatchWindow {
+                                        entries: &entries,
+                                        proxy_resources: &proxy_resources,
+                                        model,
+                                        excluded_ids: &selection_excluded_ids,
+                                        now,
+                                    },
                                     max_concurrent_requests,
                                     &config.subscription_model_lists,
                                     config.scheduling_jitter.band(),
@@ -8647,12 +8650,15 @@ impl MultiTokenManager {
                                         ) && entry_cooldown_remaining(e, model, now).is_some()
                                     })
                                     .count();
-                                let wait_for = min_dispatch_wait(
-                                    &entries,
-                                    &proxy_resources,
+                                let dispatch_window = DispatchWindow {
+                                    entries: &entries,
+                                    proxy_resources: &proxy_resources,
                                     model,
-                                    &selection_excluded_ids,
+                                    excluded_ids: &selection_excluded_ids,
                                     now,
+                                };
+                                let wait_for = min_dispatch_wait(
+                                    &dispatch_window,
                                     global_rpm,
                                     &config.subscription_model_lists,
                                     config.scheduling_jitter.band(),
@@ -8688,11 +8694,7 @@ impl MultiTokenManager {
                                     }
                                 } else {
                                     let concurrency_blocked = concurrency_blocked_count(
-                                        &entries,
-                                        &proxy_resources,
-                                        model,
-                                        &selection_excluded_ids,
-                                        now,
+                                        &dispatch_window,
                                         max_concurrent_requests,
                                         global_rpm,
                                         global_has_capacity,
@@ -8701,11 +8703,7 @@ impl MultiTokenManager {
                                         config.scheduling_jitter.band(),
                                     );
                                     let rate_limit_blocked = rate_limit_blocked_count(
-                                        &entries,
-                                        &proxy_resources,
-                                        model,
-                                        &selection_excluded_ids,
-                                        now,
+                                        &dispatch_window,
                                         global_rpm,
                                         &config.subscription_model_lists,
                                         config.scheduling_jitter.band(),
@@ -9191,10 +9189,13 @@ impl MultiTokenManager {
                         let proxy_resources = self.proxy_resources.lock();
                         format_effective_concurrency_range(
                             effective_concurrency_range_for_candidates(
-                                &entries,
-                                &proxy_resources,
-                                model,
-                                &selection_excluded_ids,
+                                &DispatchWindow {
+                                    entries: &entries,
+                                    proxy_resources: &proxy_resources,
+                                    model,
+                                    excluded_ids: &selection_excluded_ids,
+                                    now: Instant::now(),
+                                },
                                 global_credential_max_concurrent_requests,
                                 &tiers,
                                 self.scheduling_jitter(),

@@ -11,25 +11,37 @@ use super::capacity::{
 use super::cooldown::entry_cooldown_remaining;
 use super::rpm::entry_rate_limit_remaining;
 
+/// Common candidate query shared by the dispatch-window helpers.
+pub(super) struct DispatchWindow<'a> {
+    pub entries: &'a [CredentialEntry],
+    pub proxy_resources: &'a HashMap<u64, ProxyResourceRuntime>,
+    pub model: Option<&'a str>,
+    pub excluded_ids: &'a HashSet<u64>,
+    pub now: Instant,
+}
+
 pub(super) fn min_dispatch_wait(
-    entries: &[CredentialEntry],
-    proxy_resources: &HashMap<u64, ProxyResourceRuntime>,
-    model: Option<&str>,
-    excluded_ids: &HashSet<u64>,
-    now: Instant,
+    window: &DispatchWindow<'_>,
     global_rpm: u32,
     tiers: &SubscriptionModelLists,
     jitter: Option<SchedulingJitterConfig>,
 ) -> Option<StdDuration> {
-    entries
+    window
+        .entries
         .iter()
         .filter(|entry| {
-            credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
+            credential_is_dispatch_candidate(
+                window.proxy_resources,
+                entry,
+                window.model,
+                window.excluded_ids,
+                tiers,
+            )
         })
         .filter_map(|entry| {
             match (
-                entry_cooldown_remaining(entry, model, now),
-                entry_rate_limit_remaining(entry, global_rpm, now, jitter),
+                entry_cooldown_remaining(entry, window.model, window.now),
+                entry_rate_limit_remaining(entry, global_rpm, window.now, jitter),
             ) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (Some(a), None) => Some(a),
@@ -41,11 +53,7 @@ pub(super) fn min_dispatch_wait(
 }
 
 pub(super) fn concurrency_blocked_count(
-    entries: &[CredentialEntry],
-    proxy_resources: &HashMap<u64, ProxyResourceRuntime>,
-    model: Option<&str>,
-    excluded_ids: &HashSet<u64>,
-    now: Instant,
+    window: &DispatchWindow<'_>,
     max_concurrent_requests: u32,
     global_rpm: u32,
     global_has_capacity: bool,
@@ -53,12 +61,18 @@ pub(super) fn concurrency_blocked_count(
     tiers: &SubscriptionModelLists,
     jitter: Option<SchedulingJitterConfig>,
 ) -> usize {
-    entries
+    window
+        .entries
         .iter()
         .filter(|entry| {
-            credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
-                && entry_cooldown_remaining(entry, model, now).is_none()
-                && entry_rate_limit_remaining(entry, global_rpm, now, jitter).is_none()
+            credential_is_dispatch_candidate(
+                window.proxy_resources,
+                entry,
+                window.model,
+                window.excluded_ids,
+                tiers,
+            ) && entry_cooldown_remaining(entry, window.model, window.now).is_none()
+                && entry_rate_limit_remaining(entry, global_rpm, window.now, jitter).is_none()
                 && (!global_has_capacity
                     || !entry_has_concurrency_capacity(
                         entry,
@@ -71,38 +85,44 @@ pub(super) fn concurrency_blocked_count(
 }
 
 pub(super) fn rate_limit_blocked_count(
-    entries: &[CredentialEntry],
-    proxy_resources: &HashMap<u64, ProxyResourceRuntime>,
-    model: Option<&str>,
-    excluded_ids: &HashSet<u64>,
-    now: Instant,
+    window: &DispatchWindow<'_>,
     global_rpm: u32,
     tiers: &SubscriptionModelLists,
     jitter: Option<SchedulingJitterConfig>,
 ) -> usize {
-    entries
+    window
+        .entries
         .iter()
         .filter(|entry| {
-            credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
-                && entry_cooldown_remaining(entry, model, now).is_none()
-                && entry_rate_limit_remaining(entry, global_rpm, now, jitter).is_some()
+            credential_is_dispatch_candidate(
+                window.proxy_resources,
+                entry,
+                window.model,
+                window.excluded_ids,
+                tiers,
+            ) && entry_cooldown_remaining(entry, window.model, window.now).is_none()
+                && entry_rate_limit_remaining(entry, global_rpm, window.now, jitter).is_some()
         })
         .count()
 }
 
 pub(super) fn effective_concurrency_range_for_candidates(
-    entries: &[CredentialEntry],
-    proxy_resources: &HashMap<u64, ProxyResourceRuntime>,
-    model: Option<&str>,
-    excluded_ids: &HashSet<u64>,
+    window: &DispatchWindow<'_>,
     global_max_concurrent_requests: u32,
     tiers: &SubscriptionModelLists,
     jitter: Option<SchedulingJitterConfig>,
 ) -> Option<(u32, u32)> {
-    entries
+    window
+        .entries
         .iter()
         .filter(|entry| {
-            credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
+            credential_is_dispatch_candidate(
+                window.proxy_resources,
+                entry,
+                window.model,
+                window.excluded_ids,
+                tiers,
+            )
         })
         .map(|entry| {
             effective_max_concurrent_requests(entry, global_max_concurrent_requests, jitter)
