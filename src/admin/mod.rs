@@ -28,6 +28,7 @@ mod router;
 mod score_profile;
 mod screening_handlers;
 mod service;
+mod slots;
 pub mod types;
 
 pub use inventory::spawn_inventory_renewal_worker;

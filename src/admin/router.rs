@@ -62,6 +62,7 @@ use super::{
     middleware::{AdminState, admin_auth_middleware},
     public_pool::{get_public_pool_config, set_public_pool_config},
     route_scenarios::http as route_scenario_http,
+    slots as slots_http,
 };
 
 /// 创建 Admin API 路由
@@ -292,6 +293,29 @@ pub fn create_admin_router(state: AdminState) -> Router {
             post(clear_external_pool_cooldown),
         )
         .route("/external-pools/{id}/test", post(test_external_pool))
+        .route("/slots", get(slots_http::list_slots))
+        .route("/slots/summary", get(slots_http::slots_summary))
+        .route("/slots/reconcile", post(slots_http::reconcile_slots))
+        .route(
+            "/slots/provision-missing",
+            post(slots_http::provision_missing_slots),
+        )
+        .route(
+            "/slots/{id}",
+            get(slots_http::get_slot_detail).delete(slots_http::destroy_slot),
+        )
+        .route("/slots/{id}/start", post(slots_http::start_slot))
+        .route("/slots/{id}/stop", post(slots_http::stop_slot))
+        .route("/slots/{id}/recreate", post(slots_http::recreate_slot))
+        .route(
+            "/slots/{id}/health-check",
+            post(slots_http::health_check_slot),
+        )
+        .route("/slots/{id}/events", get(slots_http::slot_events))
+        .route("/slots/{id}/logs", get(slots_http::slot_logs))
+        .route("/slots/{id}/mint-key", post(slots_http::mint_slot_key))
+        .route("/slots/{id}/rotate-key", post(slots_http::rotate_slot_key))
+        .route("/slots/{id}/push-auth", post(slots_http::push_slot_auth))
         .route("/usage-records", get(get_usage_records))
         .route("/usage-records-paged", get(get_usage_records_page))
         .route("/usage-records/clear", post(clear_usage_records))

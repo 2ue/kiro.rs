@@ -14,4 +14,5 @@ pub mod protocol;
 pub mod provider;
 pub(crate) mod request_head;
 pub mod retry_pipeline;
+pub mod slots;
 pub mod token_manager;

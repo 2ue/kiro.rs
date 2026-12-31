@@ -1,0 +1,47 @@
+# =============================================================================
+# kiro.rs vm 二期槽位 compose（手工调试模板）
+#
+# 生产槽位由网关 SlotPool 经 Docker Engine API 动态创建（见 slots/README.md），
+# 本模板仅用于在没有网关编排时手工起一个槽位容器验证镜像 / slot-daemon。
+#
+# 用法：
+#   docker compose -f slots/docker-compose.slot.yml config
+#   docker compose -f slots/docker-compose.slot.yml up -d --build
+#   docker compose -f slots/docker-compose.slot.yml logs -f slot-1
+#
+# 宿主端口：本模板不发布任何宿主端口（宿主 9022/9023 被现有预览服务占用，禁止映射）。
+# =============================================================================
+
+name: kiro-slot-debug
+
+services:
+  slot-1:
+    build:
+      context: ..
+      dockerfile: slots/Dockerfile.slot
+      args:
+        KIRO_CLI_VERSION: "3.14.0"
+        KIRO_RS_IMAGE: ${KIRO_RS_IMAGE:-ghcr.io/2ue/kiro-rs-vm:latest}
+    image: kiro-slot-base:3.14.0
+    hostname: kiro-slot-1
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      SLOT_NAME: slot-1
+      # 32 位 hex、非全零；正式值由网关按账号确定性派生（同一账号跨重建稳定）。
+      SLOT_MACHINE_ID: "11111111111111111111111111111101"
+      SLOT_TZ: UTC
+      SLOT_LOCALE: C.UTF-8
+      # 槽位专属出口代理（占位地址；socks5h = DNS 也走代理）
+      SLOT_EGRESS_SOCKS5: "socks5h://slot1-egress.example.internal:1080"
+      SLOT_EGRESS_PROBE: "0"
+      SLOT_DAEMON_ENGINE: acp
+      SLOT_DAEMON_MAX_CONCURRENT: "1"
+      SLOT_DAEMON_REQUEST_TIMEOUT_SECS: "300"
+    volumes:
+      # 与网关共享的 UDS 目录（宿主路径与网关配置 slots.socketDir 一致）
+      - /run/kiro/slots:/run/kiro-slot
+      # 每槽状态卷：auth.json / internal.token 由网关写入（0600），入口 root 阶段 chown
+      - ./slot-state-1:/var/lib/kiro-slot
+    # 手工调试时 entrypoint 默认 CMD 即启动 slot-daemon（--slot-id 1 ...）

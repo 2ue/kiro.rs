@@ -846,6 +846,7 @@ fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<Us
             pricing_catalog: Arc::new(PricingCatalog::new()),
             model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             external_pool_manager: None,
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -1061,6 +1062,7 @@ async fn run_local_dispatch_filters_accounts_by_resolved_upstream_model_for_five
             pricing_catalog: Arc::new(PricingCatalog::new()),
             model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             external_pool_manager: None,
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -1685,6 +1687,7 @@ fn websearch_handler_test_router_with_config(
             pricing_catalog: Arc::new(PricingCatalog::new()),
             model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             external_pool_manager: None,
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -1861,6 +1864,7 @@ fn websearch_handler_test_router_with_external_options_and_model_fallback(
             pricing_catalog: Arc::new(PricingCatalog::new()),
             model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             external_pool_manager: Some(external_pool_manager),
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -6019,6 +6023,7 @@ fn handler_eventstream_fault_router_with_store_and_pricing(
             pricing_catalog: pricing.unwrap_or_else(|| Arc::new(PricingCatalog::new())),
             model_capabilities,
             external_pool_manager,
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -24023,6 +24028,7 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
                     pricing_catalog: pricing,
                     model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
                     external_pool_manager: None,
+                    slot_pool: None,
                 },
                 AnthropicRouterConfig::from_runtime_config(&config),
             );
@@ -26083,6 +26089,7 @@ fn screening_admin_router(
             RequestAdmissionConfig::disabled(),
         )),
         external_pool_manager: external_manager.clone(),
+        slot_pool: None,
     });
     let app = create_admin_router(AdminState::new("admin-fixture", service));
     (app, manager)
@@ -29120,6 +29127,7 @@ fn multimodal_handler_test_router_with_provider(
             pricing_catalog: Arc::new(PricingCatalog::new()),
             model_capabilities,
             external_pool_manager: None,
+            slot_pool: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -29535,6 +29543,7 @@ fn forced_image_routing_does_not_validate_local_target_for_direct_external() {
                 pricing_catalog: Arc::new(PricingCatalog::new()),
                 model_capabilities: catalog,
                 external_pool_manager: Some(manager),
+                slot_pool: None,
             },
             AnthropicRouterConfig::from_runtime_config(&config),
         );

@@ -1,0 +1,60 @@
+# =============================================================================
+# kiro.rs vm 二期网关部署 compose（单机 Docker，槽位由网关动态编排）
+#
+# 形态：
+#   - 网关容器挂载宿主 docker.sock，经 Docker Engine API 创建/启停每账号槽位容器
+#     （容器名 kiro-slot-<credential_id>，网络 <networkPrefix>-<credential_id>）。
+#   - 网关与槽位共享宿主路径：
+#       /run/kiro/slots        UDS 总线目录（slots.socketDir）
+#       /var/lib/kiro-rs/slots 每槽状态卷根（slots.stateDir/<credential_id>）
+#     这三个宿主路径在网关容器内必须保持同路径挂载（编排器把宿主路径写进槽位容器 bind）。
+#   - 槽位镜像：ghcr.io/<owner>/kiro-slot-base:<version>（随 vm-v* tag 发布）。
+#
+# 前置：
+#   cp deploy/phase2/config/config.example.json deploy/phase2/config/config.json
+#   编辑 config.json：postgres/redis/adminApiKey/requestApiKeys，并把 slots.enabled 置 true，
+#   按需填写 slots.profilePepper（或设置环境变量 KIRO_SLOT_PROFILE_PEPPER）。
+#   槽位默认 requireEgressProxy=true（fail-closed）：凭据需先绑定可用的出口代理资源
+#   （proxy_resource_id），否则槽位保持 unschedulable(egress_unbound)。
+#
+# 宿主端口：默认映射 18990:8990，不占用宿主 9022/9023。
+# =============================================================================
+
+name: kiro-rs-vm-phase2
+
+services:
+  kiro-rs:
+    image: ${KIRO_RS_IMAGE:-ghcr.io/2ue/kiro-rs-vm}:${KIRO_RS_VERSION:-0.0.355}
+    container_name: kiro-rs-vm
+    restart: unless-stopped
+    ports:
+      - "${KIRO_RS_PORT:-18990}:8990"
+    volumes:
+      - ./config:/app/config
+      - ./logs:/app/logs
+      # 槽位编排：Docker Engine API
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 与槽位容器共享的宿主路径（必须同路径挂载）
+      - /run/kiro/slots:/run/kiro/slots
+      - /var/lib/kiro-rs/slots:/var/lib/kiro-rs/slots
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      KIRO_SLOT_PROFILE_PEPPER: "${KIRO_SLOT_PROFILE_PEPPER:-}"
+      KIRO_RS_HTTP_DRAIN_SECS: "${KIRO_RS_HTTP_DRAIN_SECS:-45}"
+    stop_grace_period: 60s
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:8990/readyz || exit 1"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "5"

@@ -19,6 +19,29 @@ pub enum Command {
         #[command(subcommand)]
         command: MaintenanceCommand,
     },
+    /// 槽位容器内常驻守护进程（vm 二期，不连接 PgSQL/Redis）
+    SlotDaemon {
+        #[arg(long)]
+        slot_id: u64,
+        #[arg(long)]
+        socket: String,
+        #[arg(long)]
+        state_dir: String,
+        #[arg(long)]
+        auth_file: Option<String>,
+        #[arg(long, default_value = "kiro-cli")]
+        kiro_cli_bin: String,
+        #[arg(long, default_value = "3.14.0")]
+        cli_version: String,
+        #[arg(long, default_value = "acp")]
+        engine: String,
+        #[arg(long, default_value_t = 1)]
+        max_concurrent: u32,
+        #[arg(long, default_value_t = 300)]
+        request_timeout_secs: u64,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        trust_all_tools: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

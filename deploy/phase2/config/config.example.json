@@ -1,0 +1,39 @@
+{
+  "host": "0.0.0.0",
+  "port": 8990,
+  "adminApiKey": "change-me-admin-key",
+  "requestApiKeys": [
+    "change-me-client-key"
+  ],
+  "postgres": {
+    "url": "postgres://claude_pool:claude_pool_dev_password@kiro-rs-db:5432/kiro_rs"
+  },
+  "redis": {
+    "url": "redis://kiro-rs-redis:6379/0"
+  },
+  "slots": {
+    "enabled": true,
+    "dockerSocket": "/var/run/docker.sock",
+    "socketDir": "/run/kiro/slots",
+    "stateDir": "/var/lib/kiro-rs/slots",
+    "imageRepo": "ghcr.io/2ue/kiro-slot-base",
+    "imageTag": "3.14.0",
+    "kiroCliVersion": "3.14.0",
+    "daemonEngine": "acp",
+    "autoMintApiKey": true,
+    "autoProvisionOnImport": true,
+    "autoProvisionExisting": false,
+    "keyLabel": "kiro-slot",
+    "maxSlots": 64,
+    "healthIntervalSecs": 30,
+    "healthFailureThreshold": 3,
+    "reconcileIntervalSecs": 15,
+    "startBurstLimit": 1,
+    "requestTimeoutSecs": 300,
+    "maxConcurrentPerSlot": 1,
+    "requireEgressProxy": true,
+    "networkPrefix": "kiro-slot-net",
+    "sessionTtlSecs": 21600,
+    "keyRotationDays": 30
+  }
+}

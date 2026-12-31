@@ -29,6 +29,21 @@ pub struct StoredKiroApiKey {
     pub created_at: i64,
 }
 
+impl std::fmt::Debug for StoredKiroApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredKiroApiKey")
+            .field("credential_id", &self.credential_id)
+            .field("key_id", &self.key_id)
+            .field("api_key", &"<redacted>")
+            .field("label", &self.label)
+            .field("key_prefix", &self.key_prefix)
+            .field("region", &self.region)
+            .field("profile_arn", &self.profile_arn)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
+}
+
 pub async fn save(pool: &PgPool, key: &StoredKiroApiKey) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO credential_kiro_api_keys

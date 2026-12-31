@@ -1,0 +1,90 @@
+# syntax=docker/dockerfile:1
+# =============================================================================
+# kiro.rs vm 二期槽位镜像（真 kiro-cli 进程槽位）
+#
+# 内容：
+#   - debian:bookworm-slim 基础（glibc 2.36 ≥ kiro-cli x86_64 要求的 2.34）
+#   - 官方安装脚本安装 kiro-cli，版本由 ARG KIRO_CLI_VERSION pin（stable 3.14.0）
+#   - 从已发布的网关镜像复制 kiro-rs 静态二进制，作为槽位内 slot-daemon 入口
+#   - 非 root 运行用户 kiro(uid/gid 10001)；entrypoint 以 root 物化环境后降权
+#
+# 构建参数：
+#   KIRO_CLI_VERSION   kiro-cli 版本 pin，默认 3.14.0
+#   KIRO_RS_IMAGE      提供 kiro-rs 二进制的镜像引用（默认网关发布镜像）
+#
+# 说明：本镜像由 .github/workflows/docker-build-vm.yaml 的 slot-image job 构建并推送
+# （镜像名 kiro-slot-base，随 vm-v* 独立发布）；本机无 Docker 环境未实跑构建，
+# 见 docs/vm-phase2-implementation.md 的验证边界说明。
+# =============================================================================
+
+ARG KIRO_RS_IMAGE=ghcr.io/2ue/kiro-rs-vm:latest
+FROM ${KIRO_RS_IMAGE} AS kiro-rs-bin
+
+FROM debian:bookworm-slim
+
+ARG KIRO_CLI_VERSION=3.14.0
+
+ENV KIRO_CLI_VERSION=${KIRO_CLI_VERSION} \
+    SLOT_STATE_DIR=/run/kiro-slot \
+    KIRO_NO_AUTO_UPDATE=1
+
+# 依赖：
+#   curl/unzip/sha256sum —— 官方安装脚本硬依赖
+#   ca-certificates      —— 安装器与 kiro-cli 出站 TLS
+#   tzdata               —— /etc/localtime 物化（materialize-env.sh）
+#   locales              —— 构建期预生成 en_US.UTF-8
+#   gosu                 —— 入口脚本 root 物化后降权到 kiro 用户
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl unzip tzdata locales gosu; \
+    rm -rf /var/lib/apt/lists/*; \
+    sed -i 's/^# \(en_US\.UTF-8 UTF-8\)$/\1/' /etc/locale.gen; \
+    locale-gen; \
+    locale -a | grep -qi '^en_US' || { echo "en_US.UTF-8 locale generation failed"; exit 1; }
+
+# 官方安装脚本装 kiro-cli（按 manifest 自校验 sha256）。
+RUN set -eux; \
+    curl -fsSL https://cli.kiro.dev/install -o /tmp/kiro-install.sh; \
+    Q_INSTALL_GLOBAL=1 bash /tmp/kiro-install.sh \
+        --version "${KIRO_CLI_VERSION}" --no-modify-path --force; \
+    src="$(command -v kiro-cli || true)"; \
+    if [ -n "$src" ] && [ "$src" != "/usr/local/bin/kiro-cli" ]; then \
+        install -m 0755 "$src" /usr/local/bin/kiro-cli; \
+    fi; \
+    if [ ! -x /usr/local/bin/kiro-cli ]; then \
+        src="$(find /root/.local /root/.kiro -maxdepth 4 -name kiro-cli -type f 2>/dev/null | head -n 1)"; \
+        [ -n "$src" ] || { echo "kiro-cli binary not found after install"; exit 1; }; \
+        install -m 0755 "$src" /usr/local/bin/kiro-cli; \
+    fi; \
+    /usr/local/bin/kiro-cli --version; \
+    rm -f /tmp/kiro-install.sh
+
+# 网关侧同一份 kiro-rs 二进制（含 slot-daemon 子命令）。
+COPY --from=kiro-rs-bin /app/kiro-rs /usr/local/bin/kiro-rs
+RUN chmod 0755 /usr/local/bin/kiro-rs && /usr/local/bin/kiro-rs --version
+
+# 非 root 运行用户 kiro(10001)。
+# /run/kiro-slot 为网关-容器共享 UDS 目录；/var/lib/kiro-slot 为每槽状态卷挂载点
+# （auth.json / internal.token / workspace / 隔离 HOME）。
+RUN useradd --uid 10001 --user-group --home-dir /home/kiro --create-home \
+        --shell /usr/sbin/nologin kiro; \
+    mkdir -p /run/kiro-slot /var/lib/kiro-slot /home/kiro/.kiro; \
+    chown -R kiro:kiro /home/kiro /run/kiro-slot /var/lib/kiro-slot; \
+    chmod 0755 /run/kiro-slot
+
+COPY materialize-env.sh entrypoint-slot.sh /opt/kiro-slot/
+RUN chmod 0755 /opt/kiro-slot/materialize-env.sh /opt/kiro-slot/entrypoint-slot.sh
+
+WORKDIR /home/kiro
+
+ENTRYPOINT ["/opt/kiro-slot/entrypoint-slot.sh"]
+# 默认参数：由网关编排器 ContainerSpec.cmd 覆盖（带 --slot-id 等）。
+CMD ["kiro-rs", "slot-daemon", "--slot-id", "1", "--socket", "/run/kiro-slot/slot-1.sock", "--state-dir", "/var/lib/kiro-slot", "--engine", "acp"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD-SHELL test -s /run/kiro-slot/profile.json && ls /run/kiro-slot/slot-*.sock >/dev/null 2>&1
+
+LABEL org.opencontainers.image.title="kiro-slot-base" \
+      org.opencontainers.image.description="kiro.rs vm phase2 kiro-cli slot image (kiro-cli + kiro-rs slot-daemon)" \
+      org.opencontainers.image.version="0.2.0"

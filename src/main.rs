@@ -612,6 +612,27 @@ async fn async_main() {
     );
     let kiro_provider = Arc::new(kiro_provider);
     kiro_provider.attach_runtime();
+    let (slot_pool, slot_pool_worker) = if config.slots.enabled {
+        if let Err(error) = config.slots.validate() {
+            tracing::error!(error = %error, "槽位配置无效");
+            std::process::exit(1);
+        }
+        let pool = Arc::new(kiro::slots::SlotPool::new(
+            token_manager.clone(),
+            postgres_store.clone(),
+            kiro_provider.clone(),
+            &config.slots,
+        ));
+        let worker = pool.start_background();
+        tracing::info!(
+            image = %config.slots.effective_image(),
+            engine = %config.slots.daemon_engine,
+            "vm 二期槽位池已启用"
+        );
+        (Some(pool), Some(worker))
+    } else {
+        (None, None)
+    };
     let initial_capability_cohort_keys = kiro_provider.model_capability_cohort_keys();
     let initial_contract_match = model_capabilities
         .reasoning_capability_cohort_contract_match(&initial_capability_cohort_keys);
@@ -712,6 +733,7 @@ async fn async_main() {
             pricing_catalog: pricing_catalog.clone(),
             model_capabilities: model_capabilities.clone(),
             external_pool_manager: Some(external_pool_manager.clone()),
+            slot_pool: slot_pool.clone(),
         },
         anthropic::AnthropicRouterConfig::from_runtime_config(&config),
     );
@@ -743,6 +765,7 @@ async fn async_main() {
                 request_api_key_store: request_api_key_store.clone(),
                 request_admission: request_admission.clone(),
                 external_pool_manager: external_pool_manager.clone(),
+                slot_pool: slot_pool.clone(),
             });
             match admin_service.reconcile_inventory_pushes().await {
                 Ok(0) => {}
@@ -854,6 +877,9 @@ async fn async_main() {
         abort_task_with_timeout("inventory renewal", inventory_renewal_task),
         abort_task_with_timeout("startup pricing sync", startup_pricing_sync_task),
     );
+    if let Some(worker) = slot_pool_worker {
+        abort_task_with_timeout("slot pool", worker).await;
+    }
 
     // The stages below are independent; run them together so the usage drain gets the whole
     // budget instead of what is left after the others (the budget fits docker's 10 s window).
@@ -1699,6 +1725,37 @@ fn spawn_redis_runtime_event_listener(
 async fn handle_cli_command(command: Command, config: &Config) -> anyhow::Result<()> {
     match command {
         Command::Maintenance { command } => handle_maintenance_command(command, config).await,
+        Command::SlotDaemon {
+            slot_id,
+            socket,
+            state_dir,
+            auth_file,
+            kiro_cli_bin,
+            cli_version,
+            engine,
+            max_concurrent,
+            request_timeout_secs,
+            trust_all_tools,
+        } => {
+            let state_dir = std::path::PathBuf::from(state_dir);
+            let auth_file = auth_file
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| state_dir.join("auth.json"));
+            let daemon_config = kiro::slots::daemon::SlotDaemonConfig {
+                slot_id,
+                socket_path: std::path::PathBuf::from(socket),
+                auth_file,
+                state_dir,
+                kiro_cli_bin,
+                cli_version,
+                engine: engine.trim().to_string(),
+                max_concurrent,
+                request_timeout_secs,
+                trust_all_tools,
+            };
+            let _ = config;
+            kiro::slots::daemon::run_slot_daemon(daemon_config).await
+        }
     }
 }
 

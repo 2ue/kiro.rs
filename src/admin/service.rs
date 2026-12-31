@@ -805,6 +805,8 @@ pub struct AdminService {
     model_capabilities: Arc<ModelCapabilitiesCatalog>,
     kiro_provider: Arc<KiroProvider>,
     external_pool_manager: Arc<ExternalPoolManager>,
+    /// vm 二期：槽位池（slots.enabled 时注入）。
+    slot_pool: Option<Arc<crate::kiro::slots::SlotPool>>,
     /// refreshToken / kiroApiKey 哈希 → 正在导入。同一账号同时提交两次时，第二次直接返回“凭据已存在”，
     /// 不再刷新 token 或发现模型；不同账号的导入互不等待。
     credential_imports_in_flight: Arc<Mutex<HashSet<String>>>,
@@ -826,6 +828,7 @@ pub struct AdminServiceDependencies {
     pub request_api_key_store: Arc<RequestApiKeyStore>,
     pub request_admission: Arc<RequestAdmissionController>,
     pub external_pool_manager: Arc<ExternalPoolManager>,
+    pub slot_pool: Option<Arc<crate::kiro::slots::SlotPool>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1107,6 +1110,7 @@ impl AdminService {
             request_api_key_store,
             request_admission,
             external_pool_manager,
+            slot_pool,
         } = dependencies;
         assert!(
             observability_redis_store
@@ -1128,6 +1132,7 @@ impl AdminService {
             model_capabilities,
             kiro_provider,
             external_pool_manager,
+            slot_pool,
             credential_imports_in_flight: Arc::new(Mutex::new(HashSet::new())),
             usage_cleanup: Arc::new(Mutex::new(UsageCleanupRuntime::default())),
             admin_cache_shadow: Arc::new(Mutex::new(HashMap::new())),
@@ -4404,6 +4409,14 @@ impl AdminService {
                 error
             );
         }
+        if let Some(slot_pool) = self.slot_pool.as_ref() {
+            for slot_warning in slot_pool.after_credential_import(credential_id).await {
+                warning = Some(match warning.take() {
+                    Some(existing) => format!("{}；{}", existing, slot_warning),
+                    None => slot_warning,
+                });
+            }
+        }
         self.audit(
             "add_credential",
             "credential",
@@ -4420,6 +4433,10 @@ impl AdminService {
             email,
             warning,
         })
+    }
+
+    pub(crate) fn slot_pool_handle(&self) -> Option<Arc<crate::kiro::slots::SlotPool>> {
+        self.slot_pool.clone()
     }
 
     pub fn update_credential_auth(

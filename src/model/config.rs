@@ -5424,6 +5424,155 @@ impl FleetRiskBreakerConfig {
     }
 }
 
+/// vm 二期：真 kiro-cli 进程槽位配置（总开关默认关闭）。
+///
+/// 关闭时编排器不启动、不写槽位表、Anthropic 请求不经过槽位分支，现有直连域行为不变。
+/// 打开后：导入 OAuth/JSON 凭据自动铸造 ksk_ key 并（可选）自动开槽；每账号一个容器槽位，
+/// 网关经 UDS 总线驱动容器内官方 kiro-cli（ACP 常驻或 one-shot chat）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotsConfig {
+    /// 总开关（默认 false）。
+    #[serde(default)]
+    pub enabled: bool,
+    /// Docker daemon Unix socket（Linux 宿主机）。
+    #[serde(default = "default_slots_docker_socket")]
+    pub docker_socket: String,
+    /// 网关与槽位容器共享的 UDS 目录（宿主路径，容器内挂到 /run/kiro-slot）。
+    #[serde(default = "default_slots_socket_dir")]
+    pub socket_dir: String,
+    /// 每槽位状态卷根目录（宿主路径，容器内挂到 /var/lib/kiro-slot）。
+    #[serde(default = "default_slots_state_dir")]
+    pub state_dir: String,
+    /// 槽位镜像仓库（默认 ghcr 上的 kiro-slot-base）。
+    #[serde(default = "default_slots_image_repo")]
+    pub image_repo: String,
+    /// 槽位镜像 tag（通常等于 kiro-cli 版本或发布版本）。
+    #[serde(default = "default_slots_image_tag")]
+    pub image_tag: String,
+    /// 容器内 kiro-cli 版本 pin（用于 L2 版本比对与快照清单）。
+    #[serde(default = "default_slots_kiro_cli_version")]
+    pub kiro_cli_version: String,
+    /// 槽位 daemon 引擎：`acp`（默认，常驻 ACP 桥）或 `chat`（one-shot 兜底）。
+    #[serde(default = "default_slots_daemon_engine")]
+    pub daemon_engine: String,
+    /// 画像派生 pepper（安装级密钥；缺省时读取环境变量 KIRO_SLOT_PROFILE_PEPPER，
+    /// 都没有时使用内置默认值——生产建议显式配置）。
+    #[serde(default)]
+    pub profile_pepper: Option<String>,
+    /// 导入 OAuth/JSON 凭据后自动铸造 ksk_ key（默认 true，仅在 slots.enabled 时生效）。
+    #[serde(default = "default_slots_true")]
+    pub auto_mint_api_key: bool,
+    /// 导入成功后自动开槽（默认 true，仅在 slots.enabled 时生效）。
+    #[serde(default = "default_slots_true")]
+    pub auto_provision_on_import: bool,
+    /// 启动/周期 reconcile 时为所有尚无槽位的凭据自动开槽（默认 false，显式开启）。
+    #[serde(default)]
+    pub auto_provision_existing: bool,
+    /// 自动铸造的 ksk_ key 名称前缀（最终名称 `<prefix>-<credential_id>`）。
+    #[serde(default = "default_slots_key_label")]
+    pub key_label: String,
+    /// 最大槽位数（0 表示不限制）。
+    #[serde(default = "default_slots_max_slots")]
+    pub max_slots: usize,
+    /// 健康探测周期（秒）。
+    #[serde(default = "default_slots_health_interval_secs")]
+    pub health_interval_secs: u64,
+    /// 连续健康探测失败阈值。
+    #[serde(default = "default_slots_health_failure_threshold")]
+    pub health_failure_threshold: u32,
+    /// reconcile 周期（秒）。
+    #[serde(default = "default_slots_reconcile_interval_secs")]
+    pub reconcile_interval_secs: u64,
+    /// management 启动扇出限速（每秒最多启动/铸造数）。
+    #[serde(default = "default_slots_start_burst_limit")]
+    pub start_burst_limit: u32,
+    /// 单次槽位请求超时（秒）。
+    #[serde(default = "default_slots_request_timeout_secs")]
+    pub request_timeout_secs: u64,
+    /// 单槽并发上限（默认 1）。
+    #[serde(default = "default_slots_max_concurrent_per_slot")]
+    pub max_concurrent_per_slot: u32,
+    /// 是否要求槽位必须绑定出口代理（fail-closed，默认 true：未绑代理不可调度）。
+    #[serde(default = "default_slots_true")]
+    pub require_egress_proxy: bool,
+    /// 每槽内存上限（MiB，可选）。
+    #[serde(default)]
+    pub slot_memory_mb: Option<u64>,
+    /// 每槽独立网络名前缀（实际网络名 `<prefix>-<credential_id>`）。
+    #[serde(default = "default_slots_network_prefix")]
+    pub network_prefix: String,
+    /// 会话粘性 TTL（秒，默认 6h）。
+    #[serde(default = "default_slots_session_ttl_secs")]
+    pub session_ttl_secs: u64,
+    /// ksk_ key 计划轮换周期（天；0 表示不自动轮换，保留手动轮换入口）。
+    #[serde(default = "default_slots_key_rotation_days")]
+    pub key_rotation_days: u64,
+}
+
+impl Default for SlotsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            docker_socket: default_slots_docker_socket(),
+            socket_dir: default_slots_socket_dir(),
+            state_dir: default_slots_state_dir(),
+            image_repo: default_slots_image_repo(),
+            image_tag: default_slots_image_tag(),
+            kiro_cli_version: default_slots_kiro_cli_version(),
+            daemon_engine: default_slots_daemon_engine(),
+            profile_pepper: None,
+            auto_mint_api_key: true,
+            auto_provision_on_import: true,
+            auto_provision_existing: false,
+            key_label: default_slots_key_label(),
+            max_slots: default_slots_max_slots(),
+            health_interval_secs: default_slots_health_interval_secs(),
+            health_failure_threshold: default_slots_health_failure_threshold(),
+            reconcile_interval_secs: default_slots_reconcile_interval_secs(),
+            start_burst_limit: default_slots_start_burst_limit(),
+            request_timeout_secs: default_slots_request_timeout_secs(),
+            max_concurrent_per_slot: default_slots_max_concurrent_per_slot(),
+            require_egress_proxy: true,
+            slot_memory_mb: None,
+            network_prefix: default_slots_network_prefix(),
+            session_ttl_secs: default_slots_session_ttl_secs(),
+            key_rotation_days: default_slots_key_rotation_days(),
+        }
+    }
+}
+
+impl SlotsConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.daemon_engine.trim(), "acp" | "chat") {
+            return Err(format!(
+                "slots.daemonEngine 只支持 acp 或 chat，当前值: {}",
+                self.daemon_engine
+            ));
+        }
+        if self.docker_socket.trim().is_empty() {
+            return Err("slots.dockerSocket 不能为空".to_string());
+        }
+        if self.socket_dir.trim().is_empty() || self.state_dir.trim().is_empty() {
+            return Err("slots.socketDir / slots.stateDir 不能为空".to_string());
+        }
+        if self.image_repo.trim().is_empty() || self.image_tag.trim().is_empty() {
+            return Err("slots.imageRepo / slots.imageTag 不能为空".to_string());
+        }
+        if self.max_concurrent_per_slot == 0 {
+            return Err("slots.maxConcurrentPerSlot 必须 >= 1".to_string());
+        }
+        if self.request_timeout_secs == 0 {
+            return Err("slots.requestTimeoutSecs 必须 >= 1".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn effective_image(&self) -> String {
+        format!("{}:{}", self.image_repo.trim(), self.image_tag.trim())
+    }
+}
+
 /// KNA 应用配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -6512,6 +6661,10 @@ pub struct Config {
     #[serde(default)]
     pub fleet_risk_breaker: FleetRiskBreakerConfig,
 
+    /// vm 二期：真 kiro-cli 进程槽位（默认关闭，纯新增）。
+    #[serde(default)]
+    pub slots: SlotsConfig,
+
     /// 与配置在同一行读取。新行尚未持久化时为 None，备份及文件不能指定数据库版本。
     #[serde(skip)]
     pub(crate) runtime_config_db_version: Option<i64>,
@@ -6918,6 +7071,64 @@ pub(crate) fn default_token_refresh_background_jitter_max_secs() -> u64 {
 
 pub(crate) fn default_scheduling_jitter_factor() -> f64 {
     0.1
+}
+
+fn default_slots_docker_socket() -> String {
+    "/var/run/docker.sock".to_string()
+}
+fn default_slots_socket_dir() -> String {
+    "/run/kiro/slots".to_string()
+}
+fn default_slots_state_dir() -> String {
+    "/var/lib/kiro-rs/slots".to_string()
+}
+fn default_slots_image_repo() -> String {
+    "ghcr.io/2ue/kiro-slot-base".to_string()
+}
+fn default_slots_image_tag() -> String {
+    "3.14.0".to_string()
+}
+fn default_slots_kiro_cli_version() -> String {
+    "3.14.0".to_string()
+}
+fn default_slots_daemon_engine() -> String {
+    "acp".to_string()
+}
+fn default_slots_true() -> bool {
+    true
+}
+fn default_slots_key_label() -> String {
+    "kiro-slot".to_string()
+}
+fn default_slots_max_slots() -> usize {
+    64
+}
+fn default_slots_health_interval_secs() -> u64 {
+    30
+}
+fn default_slots_health_failure_threshold() -> u32 {
+    3
+}
+fn default_slots_reconcile_interval_secs() -> u64 {
+    15
+}
+fn default_slots_start_burst_limit() -> u32 {
+    1
+}
+fn default_slots_request_timeout_secs() -> u64 {
+    300
+}
+fn default_slots_max_concurrent_per_slot() -> u32 {
+    1
+}
+fn default_slots_network_prefix() -> String {
+    "kiro-slot-net".to_string()
+}
+fn default_slots_session_ttl_secs() -> u64 {
+    21_600
+}
+fn default_slots_key_rotation_days() -> u64 {
+    30
 }
 
 pub(crate) fn default_fleet_risk_breaker_window_secs() -> u64 {
@@ -8082,6 +8293,7 @@ impl Default for Config {
             public_pool_free_accounts: PublicPoolFreeAccounts::default(),
             external_pools: ExternalPoolsConfig::default(),
             fleet_risk_breaker: FleetRiskBreakerConfig::default(),
+            slots: SlotsConfig::default(),
             runtime_config_db_version: None,
             screening_change_id: None,
             config_path: None,

@@ -1,6 +1,6 @@
 [package]
 name = "kiro-rs"
-version = "0.0.354"
+version = "0.0.355"
 edition = "2024"
 
 [features]

@@ -360,6 +360,8 @@ pub struct AppState {
     pub external_pools: Arc<ExternalPoolsConfig>,
     /// 外部备用号池管理器。
     pub external_pool_manager: Option<Arc<ExternalPoolManager>>,
+    /// vm 二期：真 kiro-cli 进程槽位池（slots.enabled 时注入，默认 None）。
+    pub slot_pool: Option<Arc<crate::kiro::slots::SlotPool>>,
 }
 
 impl AppState {
@@ -426,6 +428,7 @@ impl AppState {
             payload_shaping: PayloadShapingConfig::default(),
             external_pools: Arc::new(ExternalPoolsConfig::default()),
             external_pool_manager: None,
+            slot_pool: None,
         }
     }
 
@@ -566,6 +569,12 @@ impl AppState {
         external_pool_manager: Arc<ExternalPoolManager>,
     ) -> Self {
         self.external_pool_manager = Some(external_pool_manager);
+        self
+    }
+
+    /// 设置 vm 二期槽位池（slots.enabled 时由 main 注入）。
+    pub fn with_slot_pool(mut self, slot_pool: Arc<crate::kiro::slots::SlotPool>) -> Self {
+        self.slot_pool = Some(slot_pool);
         self
     }
 

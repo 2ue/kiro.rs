@@ -61,6 +61,7 @@ pub struct AnthropicRouterDependencies {
     pub pricing_catalog: Arc<PricingCatalog>,
     pub model_capabilities: Arc<ModelCapabilitiesCatalog>,
     pub external_pool_manager: Option<Arc<ExternalPoolManager>>,
+    pub slot_pool: Option<Arc<crate::kiro::slots::SlotPool>>,
 }
 
 pub struct AnthropicRouterConfig {
@@ -193,6 +194,7 @@ pub fn create_router_with_provider(
         pricing_catalog,
         model_capabilities,
         external_pool_manager,
+        slot_pool,
     } = dependencies;
     let AnthropicRouterConfig {
         extract_thinking,
@@ -295,6 +297,9 @@ pub fn create_router_with_provider(
     }
     if let Some(manager) = external_pool_manager {
         base_state = base_state.with_external_pool_manager(manager);
+    }
+    if let Some(slot_pool) = slot_pool {
+        base_state = base_state.with_slot_pool(slot_pool);
     }
 
     let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) = route_prompt_cache_states(base_state);
@@ -766,6 +771,7 @@ mod tests {
                     pricing_catalog: Arc::new(PricingCatalog::new()),
                     model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
                     external_pool_manager: None,
+                    slot_pool: None,
                 },
                 AnthropicRouterConfig::from_runtime_config(&config),
             );
@@ -820,6 +826,7 @@ mod tests {
                 pricing_catalog: Arc::new(PricingCatalog::new()),
                 model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
                 external_pool_manager: None,
+                slot_pool: None,
             },
             AnthropicRouterConfig::from_runtime_config(&config),
         );
@@ -897,6 +904,7 @@ mod tests {
                 pricing_catalog: Arc::new(PricingCatalog::new()),
                 model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
                 external_pool_manager: None,
+                slot_pool: None,
             },
             AnthropicRouterConfig::from_runtime_config(&config),
         )
@@ -1207,6 +1215,7 @@ mod tests {
                 pricing_catalog: Arc::new(PricingCatalog::new()),
                 model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
                 external_pool_manager: None,
+                slot_pool: None,
             },
             AnthropicRouterConfig::from_runtime_config(&config),
         );
