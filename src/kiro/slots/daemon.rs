@@ -498,9 +498,6 @@ async fn stream_chat<W: AsyncWriteExt + Unpin>(
     session_id: Option<String>,
     deadline_ms: u64,
 ) -> Result<()> {
-    use tokio::net::unix::OwnedWriteHalf;
-    let _ = std::marker::PhantomData::<OwnedWriteHalf>;
-
     writer
         .write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
@@ -532,12 +529,6 @@ async fn stream_chat<W: AsyncWriteExt + Unpin>(
             Ok(()) => Ok(()),
             Err(error) => {
                 tracing::warn!(error = %error, "ACP 引擎失败，回退 one-shot chat 引擎");
-                let frame = SlotStreamFrame::Error {
-                    kind: "acp_fallback".to_string(),
-                    message: None,
-                };
-                // 回退前不向客户端泄漏内部错误帧；直接尝试 chat 引擎。
-                let _ = frame;
                 run_chat_engine(&state, &request, &cancel_flag, deadline_ms, writer).await
             }
         }
@@ -727,7 +718,7 @@ type AcpPendingMap = Arc<parking_lot::Mutex<HashMap<i64, oneshot::Sender<Value>>
 type AcpActiveUpdates = Arc<parking_lot::Mutex<Option<(String, mpsc::UnboundedSender<Value>)>>>;
 
 struct AcpClient {
-    child: Child,
+    _child: Child,
     stdin_tx: mpsc::UnboundedSender<Vec<u8>>,
     pending: AcpPendingMap,
     next_id: AtomicI64,
@@ -814,7 +805,7 @@ impl AcpClient {
             }
         });
         Ok(Self {
-            child,
+            _child: child,
             stdin_tx,
             pending,
             next_id: AtomicI64::new(1),
@@ -1219,23 +1210,23 @@ async fn run_acp_engine<W: AsyncWriteExt + Unpin>(
     let result: Result<()> = async {
         let client = guard.as_mut().expect("acp client 已初始化");
         client.ensure_initialized().await?;
-        let acp_session = if let Some(known) = session_id
-            && let Some(mapped) = state.acp_sessions.lock().get(known).cloned()
-        {
+        let mapped = session_id.and_then(|known| state.acp_sessions.lock().get(known).cloned());
+        let acp_session = if let Some(mapped) = mapped {
             mapped
         } else {
             let created = client
                 .session_new(&request.model, request.effort.as_deref())
                 .await?;
-            let mut sessions = state.acp_sessions.lock();
-            if sessions.len() >= 4096 {
-                sessions.clear();
+            {
+                let mut sessions = state.acp_sessions.lock();
+                if sessions.len() >= 4096 {
+                    sessions.clear();
+                }
+                if let Some(known) = session_id {
+                    sessions.insert(known.to_string(), created.clone());
+                }
+                sessions.insert(created.clone(), created.clone());
             }
-            if let Some(known) = session_id {
-                sessions.insert(known.to_string(), created.clone());
-            }
-            sessions.insert(created.clone(), created.clone());
-            drop(sessions);
             write_frame(
                 writer,
                 &SlotStreamFrame::Session {
