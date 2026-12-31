@@ -16,6 +16,7 @@ import {
   getCredentialBalance,
   getCredentialCreditSummary,
   getCredentialDiagnostics,
+  getCredentialProfileSnapshot,
   getCredentialList,
   getCredentialRuntime,
   getCredentialSummary,
@@ -169,6 +170,16 @@ export function useCredentialDiagnostics(id: number | null, page = 1, enabled = 
   return useQuery({
     queryKey: ['credential-diagnostics', id, page],
     queryFn: () => getCredentialDiagnostics(id!, page),
+    enabled: enabled && id !== null,
+    retry: false,
+  })
+}
+
+/** 懒加载单个账号此刻生效的完整画像（"该账号现在看起来是哪台机器"）。 */
+export function useCredentialProfileSnapshot(id: number | null, enabled = false) {
+  return useQuery({
+    queryKey: ['credential-profile-snapshot', id],
+    queryFn: () => getCredentialProfileSnapshot(id!),
     enabled: enabled && id !== null,
     retry: false,
   })

@@ -2095,6 +2095,8 @@ pub struct RuntimeConfigResponse {
     pub kiro_version_latest: Option<String>,
     pub kiro_version_lifecycle: crate::kiro::kiro_version::LifecycleSnapshot,
     pub kiro_runtime_domain_enabled: bool,
+    /// 凭据级客户端画像自洽校验（默认关闭）。
+    pub profile_self_consistency_enabled: bool,
     pub credential_protocol_error_cooldown_secs: u64,
     pub credential_auth_error_cooldown_secs: u64,
     pub credential_cooldown_backoff_multiplier: f64,
@@ -2311,6 +2313,9 @@ pub struct UpdateRuntimeConfigRequest {
     pub kiro_version_auto_sync_enabled: Option<bool>,
     #[serde(default)]
     pub kiro_runtime_domain_enabled: Option<bool>,
+    /// 凭据级客户端画像自洽校验开关；缺省表示保持现状。
+    #[serde(default)]
+    pub profile_self_consistency_enabled: Option<bool>,
     #[serde(default)]
     pub credential_protocol_error_cooldown_secs: Option<u64>,
     #[serde(default)]

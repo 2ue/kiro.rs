@@ -63,8 +63,9 @@ use super::account_state::{
     InFlightLease, ProxyResourceAvailability, ProxyResourceRuntime, SessionBinding,
 };
 use super::admin_snapshot::{
-    ManagerAccountStateCounts, ManagerBaseSnapshot, ManagerRuntimeSnapshot, ManagerSnapshot,
-    ManagerSummarySnapshot, base_snapshot_from_entry, runtime_snapshot_from_entry,
+    CredentialProfileSnapshot, ManagerAccountStateCounts, ManagerBaseSnapshot,
+    ManagerRuntimeSnapshot, ManagerSnapshot, ManagerSummarySnapshot, base_snapshot_from_entry,
+    profile_snapshot_from_entry, runtime_snapshot_from_entry,
 };
 use super::auxiliary::{
     AuxiliaryConcurrencyController, AuxiliaryConcurrencySaturated, AuxiliaryConcurrencySnapshot,
@@ -15429,6 +15430,24 @@ impl MultiTokenManager {
             available,
             runtime_fresh,
         }
+    }
+
+    /// 单个账号的画像快照：按请求组装的同一套解析函数聚合该账号此刻生效的
+    /// 版本串 / machineId / 端点 / 区域 / 代理与派生来源（只读，不改任何状态）。
+    pub fn profile_snapshot_for_credential(
+        &self,
+        credential_id: u64,
+    ) -> Option<CredentialProfileSnapshot> {
+        let config = self.runtime_config_snapshot();
+        let entries = self.entries.lock();
+        let entry = entries.iter().find(|entry| entry.id == credential_id)?;
+        let proxy_resources = self.proxy_resources.lock();
+        Some(profile_snapshot_from_entry(
+            entry,
+            &config,
+            &proxy_resources,
+            self.proxy.as_ref(),
+        ))
     }
 
     /// 导出完整凭据快照（包含 refreshToken / kiroApiKey 等敏感字段）。

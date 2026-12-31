@@ -330,6 +330,35 @@ export interface CredentialDiagnosticsResponse {
   generatedAt: string
 }
 
+/** 账号画像快照：该账号此刻对外呈现的完整客户端画像（只读聚合）。 */
+export interface CredentialProfileSnapshot {
+  credentialId: number
+  generatedAt: string
+  /** 最终生效的端点名。 */
+  endpoint: string
+  kiroVersion: string
+  /** credential = 凭据覆盖生效；global = 继承全局（含自洽校验回退）。 */
+  kiroVersionSource: 'credential' | 'global'
+  streamingSdkVersion: string
+  systemVersion: string
+  systemVersionSource: 'credential' | 'global'
+  nodeVersion: string
+  nodeVersionSource: 'credential' | 'global'
+  /** 上游 UA 实际携带的 machineId。 */
+  machineId: string
+  machineIdHash: string
+  machineIdSource: string
+  fingerprintVersion: string
+  authRegion: string
+  apiRegion: string
+  proxySource: string
+  proxyUrl?: string
+  proxyResourceId?: number
+  selfConsistencyEnabled: boolean
+  /** 开启自洽校验后，被回退到全局的凭据覆盖字段。 */
+  rejectedOverrides: string[]
+}
+
 export type CredentialAccountInfoItem = CredentialAccountInfo & {
   id: number
 }
@@ -2802,6 +2831,8 @@ export interface RuntimeConfig {
   kiroVersionLifecycle: KiroVersionLifecycleSnapshot
   /** IDE 端点的对话和联网搜索改走 runtime.{region}.kiro.dev（默认关闭）。 */
   kiroRuntimeDomainEnabled: boolean
+  /** 凭据级客户端画像自洽校验（默认关闭）：覆盖未通过校验时回退全局并留痕。 */
+  profileSelfConsistencyEnabled: boolean
   credentialProtocolErrorCooldownSecs: number
   credentialAuthErrorCooldownSecs: number
   credentialCooldownBackoffMultiplier: number

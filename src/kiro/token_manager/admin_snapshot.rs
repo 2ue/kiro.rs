@@ -4,8 +4,13 @@ use std::collections::HashMap;
 use std::time::{Duration as StdDuration, Instant};
 
 use crate::http_client::ProxyConfig;
-use crate::kiro::identity::AccountIdentityProfile;
+use crate::kiro::identity::{AccountIdentityProfile, hash_machine_id};
+use crate::kiro::kiro_version::streaming_sdk_version_for_ide;
+use crate::kiro::machine_id::{MACHINE_ID_DERIVATION_VERSION, resolve_from_credentials};
 use crate::kiro::model::credentials::KiroCredentials;
+use crate::kiro::profile_consistency::{
+    check_kiro_version_override, check_system_version_override,
+};
 use crate::model::config::Config;
 
 use super::account_state::{CredentialEntry, ProxyResourceRuntime};
@@ -637,5 +642,301 @@ pub(super) fn runtime_snapshot_from_entry(
             selection_pressure,
             config,
         ),
+    }
+}
+
+/// 账号画像快照：该账号此刻对外呈现的完整客户端画像（只读聚合，不落库）。
+///
+/// 回答"这个账号现在看起来是哪台机器"：版本串、machineId、端点、区域、代理与
+/// 身份派生来源全部按请求组装的同一套 `effective_*` / 派生函数取值，因此快照里的
+/// 每一项都与真实上游请求一致；`profileSelfConsistencyEnabled` 触发的覆盖回退也会
+/// 如实体现在取值与 `rejectedOverrides` 里。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialProfileSnapshot {
+    pub credential_id: u64,
+    pub generated_at: String,
+    /// 最终生效的端点名（凭据显式端点优先，否则全局默认路线）。
+    pub endpoint: String,
+    /// 最终生效的 Kiro IDE 客户端版本串。
+    pub kiro_version: String,
+    /// `credential` = 凭据覆盖生效；`global` = 继承全局（含自洽校验回退）。
+    pub kiro_version_source: String,
+    /// 按 IDE 版本配对表解析出的 streaming SDK 版本。
+    pub streaming_sdk_version: String,
+    /// 最终生效的系统版本串（UA 的 `os/` 值）。
+    pub system_version: String,
+    pub system_version_source: String,
+    /// 最终生效的 Node 版本串。
+    pub node_version: String,
+    pub node_version_source: String,
+    /// 上游 UA 实际携带的 machineId。
+    pub machine_id: String,
+    /// machineId 的观测哈希（与列表页 identity 摘要同一算法）。
+    pub machine_id_hash: String,
+    /// machineId 的派生来源。
+    pub machine_id_source: String,
+    /// 身份派生规则版本。
+    pub fingerprint_version: String,
+    pub auth_region: String,
+    pub api_region: String,
+    /// 生效代理来源，取值与列表页 `effectiveProxySource` 一致。
+    pub proxy_source: String,
+    /// 生效代理 URL；直连/未绑定时为空。
+    pub proxy_url: Option<String>,
+    pub proxy_resource_id: Option<u64>,
+    /// 画像自洽校验是否开启。
+    pub self_consistency_enabled: bool,
+    /// 开启后被回退到全局的凭据覆盖字段（如 `kiroVersion`）。
+    pub rejected_overrides: Vec<String>,
+}
+
+/// 版本覆盖的来源标记：凭据覆盖生效为 `credential`，继承（含校验回退）为 `global`。
+fn version_override_source(
+    raw: Option<&str>,
+    config: &Config,
+    field: &str,
+    check: fn(&str) -> Result<(), String>,
+    rejected_overrides: &mut Vec<String>,
+) -> String {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return "global".to_string();
+    };
+    if config.profile_self_consistency_enabled && check(raw).is_err() {
+        rejected_overrides.push(field.to_string());
+        return "global".to_string();
+    }
+    "credential".to_string()
+}
+
+pub(super) fn profile_snapshot_from_entry(
+    entry: &CredentialEntry,
+    config: &Config,
+    resources: &HashMap<u64, ProxyResourceRuntime>,
+    global_proxy: Option<&ProxyConfig>,
+) -> CredentialProfileSnapshot {
+    let credentials = &entry.credentials;
+    let (effective_proxy_url, effective_proxy_source) =
+        effective_proxy_display_with_resources(credentials, resources, global_proxy);
+    let mut rejected_overrides = Vec::new();
+    let kiro_version = credentials.effective_kiro_version(config);
+    let kiro_version_source = version_override_source(
+        credentials.kiro_version.as_deref(),
+        config,
+        "kiroVersion",
+        check_kiro_version_override,
+        &mut rejected_overrides,
+    );
+    let system_version = credentials.effective_system_version(config);
+    let system_version_source = version_override_source(
+        credentials.system_version.as_deref(),
+        config,
+        "systemVersion",
+        check_system_version_override,
+        &mut rejected_overrides,
+    );
+    let node_version_source = if credentials
+        .node_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_none()
+    {
+        "global"
+    } else {
+        "credential"
+    };
+    let resolution = resolve_from_credentials(credentials, config);
+    let machine_id_hash = hash_machine_id(&resolution.machine_id);
+    let streaming_sdk_version = streaming_sdk_version_for_ide(&kiro_version);
+    CredentialProfileSnapshot {
+        credential_id: entry.id,
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        endpoint: config.resolve_endpoint_for_credentials(credentials),
+        kiro_version,
+        kiro_version_source: kiro_version_source.to_string(),
+        streaming_sdk_version: streaming_sdk_version.to_string(),
+        system_version,
+        system_version_source: system_version_source.to_string(),
+        node_version: credentials.effective_node_version(config),
+        node_version_source: node_version_source.to_string(),
+        machine_id: resolution.machine_id,
+        machine_id_hash,
+        machine_id_source: resolution.source.as_str().to_string(),
+        fingerprint_version: MACHINE_ID_DERIVATION_VERSION.to_string(),
+        auth_region: credentials.effective_auth_region(config).to_string(),
+        api_region: credentials.effective_api_region(config).to_string(),
+        proxy_source: effective_proxy_source,
+        proxy_url: effective_proxy_url,
+        proxy_resource_id: credentials.proxy_resource_id,
+        self_consistency_enabled: config.profile_self_consistency_enabled,
+        rejected_overrides,
+    }
+}
+
+#[cfg(test)]
+mod profile_snapshot_tests {
+    use super::*;
+
+    fn entry_with(credentials: KiroCredentials) -> CredentialEntry {
+        CredentialEntry {
+            id: credentials.id.unwrap_or(1),
+            credentials,
+            failure_count: 0,
+            refresh_failure_count: 0,
+            runtime_revision: 0,
+            runtime_generation: 0,
+            runtime_persistence_degraded: false,
+            runtime_persistence_quarantined: false,
+            removal_in_progress: false,
+            disabled: false,
+            disabled_reason: None,
+            account_quota_blocked: false,
+            account_quota_block_reason: None,
+            success_count: 0,
+            total_selection_count: 0,
+            last_used_at: None,
+            cooldown_until: None,
+            cooldown_reason: None,
+            model_cooldowns: HashMap::new(),
+            rate_limit_available_at: None,
+            in_flight_requests: 0,
+            in_flight_leases: Vec::new(),
+            warmup_remaining: 0,
+            health: crate::storage::redis_cache::SchedulerHealthState::default(),
+            model_health: HashMap::new(),
+            selection_events: std::collections::VecDeque::new(),
+            last_auto_heal_at: None,
+            auto_heal_consecutive_rounds: 0,
+            upstream_fault_streak: 0,
+            upstream_fault_seq: 0,
+            redis_full_until: None,
+            last_upstream_fault_concentrated: false,
+            degrade_scores: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_aggregates_effective_profile_values() {
+        let mut credentials = KiroCredentials {
+            id: Some(42),
+            refresh_token: Some("refresh-secret".to_string()),
+            endpoint: Some("ide-responses".to_string()),
+            api_region: Some("eu-central-1".to_string()),
+            proxy_url: Some("http://proxy.example.invalid:8080".to_string()),
+            ..Default::default()
+        };
+        crate::kiro::machine_id::ensure_identity_fields(&mut credentials, &Config::default());
+        let entry = entry_with(credentials);
+        let config = Config::default();
+
+        let snapshot = profile_snapshot_from_entry(&entry, &config, &HashMap::new(), None);
+
+        assert_eq!(snapshot.credential_id, 42);
+        assert_eq!(snapshot.endpoint, "ide-responses");
+        assert_eq!(snapshot.kiro_version, config.effective_kiro_version());
+        assert_eq!(snapshot.kiro_version_source, "global");
+        assert_eq!(
+            snapshot.streaming_sdk_version,
+            streaming_sdk_version_for_ide(&snapshot.kiro_version)
+        );
+        assert_eq!(snapshot.system_version, config.system_version);
+        assert_eq!(snapshot.system_version_source, "global");
+        assert_eq!(snapshot.node_version_source, "global");
+        assert_eq!(snapshot.machine_id_source, "derived_refresh_token");
+        assert_eq!(snapshot.machine_id.len(), 64);
+        assert_eq!(
+            snapshot.machine_id_hash,
+            hash_machine_id(&snapshot.machine_id)
+        );
+        assert_eq!(snapshot.fingerprint_version, "account-v2");
+        assert_eq!(snapshot.auth_region, config.effective_auth_region());
+        assert_eq!(snapshot.api_region, "eu-central-1");
+        assert_eq!(snapshot.proxy_source, "credential");
+        assert_eq!(
+            snapshot.proxy_url.as_deref(),
+            Some("http://proxy.example.invalid:8080")
+        );
+        assert!(!snapshot.self_consistency_enabled);
+        assert!(snapshot.rejected_overrides.is_empty());
+    }
+
+    #[test]
+    fn snapshot_marks_overrides_and_self_consistency_fallback() {
+        let mut config = Config::default();
+        config.profile_self_consistency_enabled = true;
+        config.pin_kiro_version_for_request("1.4.121".to_string());
+
+        // 开关开启：未核实配对的 kiroVersion 覆盖被回退并留痕，合法 systemVersion 覆盖保留。
+        let credentials = KiroCredentials {
+            id: Some(7),
+            kiro_version: Some("2.0.555".to_string()),
+            system_version: Some("win32#10.0.26100".to_string()),
+            node_version: Some("20.18.1".to_string()),
+            ..Default::default()
+        };
+        let entry = entry_with(credentials);
+        let snapshot = profile_snapshot_from_entry(&entry, &config, &HashMap::new(), None);
+        assert_eq!(snapshot.kiro_version, "1.4.121");
+        assert_eq!(snapshot.kiro_version_source, "global");
+        assert_eq!(snapshot.system_version, "win32#10.0.26100");
+        assert_eq!(snapshot.system_version_source, "credential");
+        assert_eq!(snapshot.node_version, "20.18.1");
+        assert_eq!(snapshot.node_version_source, "credential");
+        assert_eq!(snapshot.rejected_overrides, vec!["kiroVersion".to_string()]);
+        assert!(snapshot.self_consistency_enabled);
+
+        // 开关关闭：同一份覆盖全部按凭据级生效，无回退留痕。
+        let mut config_off = config.clone();
+        config_off.profile_self_consistency_enabled = false;
+        let snapshot_off = profile_snapshot_from_entry(&entry, &config_off, &HashMap::new(), None);
+        assert_eq!(snapshot_off.kiro_version, "2.0.555");
+        assert_eq!(snapshot_off.kiro_version_source, "credential");
+        assert_eq!(snapshot_off.system_version_source, "credential");
+        assert!(snapshot_off.rejected_overrides.is_empty());
+        assert!(!snapshot_off.self_consistency_enabled);
+    }
+
+    #[test]
+    fn snapshot_reports_resource_proxy_and_global_fallbacks() {
+        let credentials = KiroCredentials {
+            id: Some(9),
+            proxy_resource_id: Some(3),
+            ..Default::default()
+        };
+        let entry = entry_with(credentials);
+        let mut resources = HashMap::new();
+        resources.insert(
+            3u64,
+            ProxyResourceRuntime {
+                id: 3,
+                name: "home-line".to_string(),
+                proxy_url: "socks5://10.0.0.8:1080".to_string(),
+                proxy_username: None,
+                proxy_password: None,
+                enabled: true,
+            },
+        );
+        let config = Config::default();
+        let snapshot = profile_snapshot_from_entry(&entry, &config, &resources, None);
+        assert_eq!(snapshot.proxy_source, "resource");
+        assert_eq!(
+            snapshot.proxy_url.as_deref(),
+            Some("socks5://10.0.0.8:1080")
+        );
+        assert_eq!(snapshot.proxy_resource_id, Some(3));
+
+        // 未绑定代理资源时回退全局代理；都没有则 none。
+        let bare = entry_with(KiroCredentials {
+            id: Some(10),
+            ..Default::default()
+        });
+        let global = ProxyConfig::new("http://global.example.invalid:3128");
+        let with_global =
+            profile_snapshot_from_entry(&bare, &config, &HashMap::new(), Some(&global));
+        assert_eq!(with_global.proxy_source, "global");
+        let without_global = profile_snapshot_from_entry(&bare, &config, &HashMap::new(), None);
+        assert_eq!(without_global.proxy_source, "none");
+        assert_eq!(without_global.proxy_url, None);
     }
 }

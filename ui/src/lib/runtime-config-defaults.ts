@@ -865,6 +865,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
     autoSyncEnabled: false,
   },
   kiroRuntimeDomainEnabled: false,
+  profileSelfConsistencyEnabled: false,
   credentialProtocolErrorCooldownSecs: 10,
   credentialAuthErrorCooldownSecs: 10,
   credentialCooldownBackoffMultiplier: 2,

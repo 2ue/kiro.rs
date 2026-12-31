@@ -417,6 +417,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     emptyTurnRetryJitterPercent: Math.min(100, Math.max(0, Math.round(Number(draft.emptyTurnRetryJitterPercent) || 0))),
     kiroVersionAutoSyncEnabled: Boolean(draft.kiroVersionAutoSyncEnabled),
     kiroRuntimeDomainEnabled: Boolean(draft.kiroRuntimeDomainEnabled),
+    profileSelfConsistencyEnabled: Boolean(draft.profileSelfConsistencyEnabled),
     credentialProtocolErrorCooldownSecs: toWhole(draft.credentialProtocolErrorCooldownSecs, 1),
     credentialAuthErrorCooldownSecs: toWhole(draft.credentialAuthErrorCooldownSecs, 1),
     credentialCooldownBackoffMultiplier: Math.max(1, Number(draft.credentialCooldownBackoffMultiplier.toFixed(2))),

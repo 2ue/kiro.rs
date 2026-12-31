@@ -235,6 +235,16 @@ pub(crate) fn streaming_sdk_version_for_ide(ide_version: &str) -> &'static str {
         .unwrap_or(LEGACY_STREAMING_SDK_VERSION)
 }
 
+/// IDE 版本在已核实配对表里对应的 streaming SDK 版本；`None` 表示该 IDE 版本没有
+/// 经过安装包核实的配对，请求组装时只能回落到 legacy SDK 常量（UA 内部不一致）。
+/// 画像自洽校验（`profileSelfConsistencyEnabled`）用它判断凭据级版本覆盖是否自洽。
+pub(crate) fn verified_streaming_sdk_version_for_ide(ide_version: &str) -> Option<&'static str> {
+    let version = sanitize_version(ide_version)?;
+    VERIFIED_STREAMING_SDK_PAIRS
+        .iter()
+        .find_map(|(ide, sdk)| (*ide == version).then_some(*sdk))
+}
+
 pub(crate) fn parse_metadata(body: &[u8]) -> anyhow::Result<String> {
     let metadata: Metadata = serde_json::from_slice(body)?;
     let raw = metadata

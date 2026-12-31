@@ -71,6 +71,7 @@ import { cn, extractErrorMessage } from '@/lib/utils'
 import {
   useClearInFlight,
   useCredentialDiagnostics,
+  useCredentialProfileSnapshot,
   useDeleteCredential,
   useForceRefreshToken,
   useSyncCredentialsProfileArn,
@@ -89,7 +90,13 @@ import {
   useSetCredentialRoutePolicy,
   useSetWarmup,
 } from '@/hooks/use-credentials'
-import type { BalanceResponse, CredentialStatusItem, ExternalPoolRouteMode, UsageRecord } from '@/types/api'
+import type {
+  BalanceResponse,
+  CredentialProfileSnapshot,
+  CredentialStatusItem,
+  ExternalPoolRouteMode,
+  UsageRecord,
+} from '@/types/api'
 import {
   accountInfoValue,
   authLabel,
@@ -216,6 +223,49 @@ export function Meter({
 
 /** Detail rows colour a full account like a nearly full one. */
 const rowTone = (tone: ReturnType<typeof loadTone>) => (tone ? 'warning' : undefined)
+
+const MACHINE_ID_SOURCE_LABELS: Record<string, string> = {
+  stored_credential: '手工配置',
+  derived_api_key: 'API Key 派生',
+  derived_refresh_token: 'refreshToken 派生',
+  deterministic_fallback: '账号 ID 兜底',
+  global_fallback: '全局兼容',
+}
+
+function machineIdSourceLabel(source: string): string {
+  return MACHINE_ID_SOURCE_LABELS[source] ?? source
+}
+
+function truncatedMachineId(machineId: string): string {
+  return machineId.length > 20 ? `${machineId.slice(0, 8)}…${machineId.slice(-8)}` : machineId
+}
+
+/** 一行画像摘要：版本串 + 系统串 + Node + machineId；校验回退的覆盖字段一并标注。 */
+function machineProfileSummary(snapshot: CredentialProfileSnapshot): string {
+  const parts = [
+    `KiroIDE ${snapshot.kiroVersion}`,
+    `os ${snapshot.systemVersion}`,
+    `node ${snapshot.nodeVersion}`,
+    `机 ${truncatedMachineId(snapshot.machineId)}`,
+  ]
+  if (snapshot.rejectedOverrides.length > 0) {
+    parts.push(`覆盖回退全局: ${snapshot.rejectedOverrides.join('/')}`)
+  }
+  return parts.join(' · ')
+}
+
+/** 悬停提示里的完整画像：端点、区域、代理与派生来源逐项展开。 */
+function machineProfileDetail(snapshot: CredentialProfileSnapshot): string {
+  return [
+    `端点 ${snapshot.endpoint}`,
+    `API Region ${snapshot.apiRegion}`,
+    `Auth Region ${snapshot.authRegion}`,
+    `streaming SDK ${snapshot.streamingSdkVersion}`,
+    `machineId ${snapshot.machineId}（${machineIdSourceLabel(snapshot.machineIdSource)}）`,
+    snapshot.proxyUrl ? `代理 ${snapshot.proxyUrl}` : `代理来源 ${snapshot.proxySource}`,
+    `画像规则 ${snapshot.fingerprintVersion}`,
+  ].join('\n')
+}
 
 /** One row in the detail sheet; editable rows show a pencil and open the matching dialog. */
 function DetailRow({ label, children, onEdit, editLabel, tone }: {
@@ -433,6 +483,7 @@ export function CredentialCard({
   const syncProfileArn = useSyncCredentialsProfileArn()
   const runtimeConfig = useRuntimeConfig()
   const diagnostics = useCredentialDiagnostics(credential.id, diagnosticsPage, showDiagnostics)
+  const profileSnapshot = useCredentialProfileSnapshot(credential.id, expanded)
   const confirmDialog = useConfirm()
 
   const warmupTarget = Math.max(0, runtimeConfig.data?.credentialWarmupRequests ?? 3)
@@ -1078,6 +1129,17 @@ export function CredentialCard({
             </DetailSection>
 
             <DetailSection title="网络">
+              <DetailRow label="机器画像">
+                {profileSnapshot.isLoading ? (
+                  <span className="text-muted-foreground">加载中…</span>
+                ) : profileSnapshot.error ? (
+                  <span className="text-muted-foreground" title={extractErrorMessage(profileSnapshot.error)}>加载失败</span>
+                ) : profileSnapshot.data ? (
+                  <span className="font-mono text-xs" title={machineProfileDetail(profileSnapshot.data)}>
+                    {machineProfileSummary(profileSnapshot.data)}
+                  </span>
+                ) : null}
+              </DetailRow>
               <DetailRow label="端点">
                 <span className="font-mono" title={epLabel ? credential.endpoint : '未单独指定，跟随全局默认路线'}>{epLabel || '跟随全局'}</span>
               </DetailRow>

@@ -5447,6 +5447,15 @@ pub struct Config {
     #[serde(default = "default_node_version")]
     pub node_version: String,
 
+    /// 凭据级客户端画像自洽校验（默认关闭）。
+    ///
+    /// 打开后，凭据级 `kiroVersion` / `systemVersion` 覆盖在进入请求组装前先做自洽规则
+    /// 校验：IDE 版本必须在已核实的 streaming SDK 配对表里；系统版本串必须是
+    /// `<OS>#<OS 版本>` 的合法形态。校验失败的覆盖项回退全局值并记录一次警告日志。
+    /// 关闭时不做任何校验，保持原有行为。
+    #[serde(default)]
+    pub profile_self_consistency_enabled: bool,
+
     #[serde(default = "default_tls_backend")]
     pub tls_backend: TlsBackend,
 
@@ -7709,6 +7718,7 @@ impl Default for Config {
             api_keys: Vec::new(),
             system_version: default_system_version(),
             node_version: default_node_version(),
+            profile_self_consistency_enabled: false,
             tls_backend: default_tls_backend(),
             count_tokens_api_url: None,
             count_tokens_api_key: None,

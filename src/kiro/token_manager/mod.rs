@@ -23,8 +23,8 @@ pub use account_state::CredentialRiskControlReason;
 #[allow(unused_imports)]
 pub use admin_snapshot::{
     CredentialBaseSnapshot, CredentialCooldownSnapshot, CredentialEntrySnapshot,
-    CredentialIdentitySnapshot, ManagerAccountStateCounts, ManagerBaseSnapshot,
-    ManagerRuntimeSnapshot, ManagerSnapshot, ManagerSummarySnapshot,
+    CredentialIdentitySnapshot, CredentialProfileSnapshot, ManagerAccountStateCounts,
+    ManagerBaseSnapshot, ManagerRuntimeSnapshot, ManagerSnapshot, ManagerSummarySnapshot,
 };
 pub(crate) use auxiliary::{
     AuxiliaryConcurrencyKind, AuxiliaryConcurrencySaturated, TokenRefreshAdmissionRejected,

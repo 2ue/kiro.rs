@@ -188,6 +188,34 @@ fn update_runtime_config_request_distinguishes_missing_and_null_credit_price() {
 }
 
 #[test]
+fn profile_self_consistency_switch_defaults_off_and_round_trips() {
+    let base = serde_json::json!({
+        "credentialRpm": 0,
+        "credentialTransientCooldownSecs": 10,
+        "credentialMaxCooldownSecs": 300,
+        "credentialWarmupRequests": 0,
+        "compressionEnabled": false,
+    });
+    // 缺省 = 保持现状（开关默认关闭，不改变已有行为）。
+    let missing: UpdateRuntimeConfigRequest = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(missing.profile_self_consistency_enabled, None);
+
+    let mut on = base.clone();
+    on["profileSelfConsistencyEnabled"] = serde_json::json!(true);
+    let on: UpdateRuntimeConfigRequest = serde_json::from_value(on).unwrap();
+    assert_eq!(on.profile_self_consistency_enabled, Some(true));
+
+    // 运行配置层面同样默认关闭，且以 camelCase 字段名序列化。
+    let config = crate::model::config::Config::default();
+    assert!(!config.profile_self_consistency_enabled);
+    let encoded = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        encoded["profileSelfConsistencyEnabled"],
+        serde_json::json!(false)
+    );
+}
+
+#[test]
 fn credential_info_refresh_concurrency_defaults_and_clamps() {
     let mut config = crate::model::config::Config::default();
     assert_eq!(effective_credential_info_refresh_concurrency(&config), 3);

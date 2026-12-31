@@ -48,6 +48,7 @@ const FIELD_LABELS: Record<string, string> = {
   credentialDispatchMaxWaitSecs: '单请求最长排队等待',
   credentialSessionMaxConcurrentRequests: '单会话单账号最大并发',
   kiroRuntimeDomainEnabled: '对话改走 Kiro 新域名',
+  profileSelfConsistencyEnabled: '单账号画像自洽校验',
   kiroUpstreamResponseTimeoutSecs: '开始响应等待时间',
   kiroUpstreamStreamIdleTimeoutSecs: '流式静默超时',
   kiroUpstreamStreamMaxDurationSecs: '单次响应总时长上限',
