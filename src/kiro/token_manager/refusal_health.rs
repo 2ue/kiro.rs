@@ -203,36 +203,53 @@ impl MultiTokenManager {
             } else {
                 CredentialRiskControlReason::ModelAccessRestricted
             };
-            if let Some(entry) = self.entries.lock().iter_mut().find(|e| e.id == id)
-                && !entry.credentials.tags.iter().any(|t| t == tag)
-                && entry.credentials.tags.len()
-                    < crate::kiro::model::credentials::MAX_CREDENTIAL_TAGS
-            {
-                entry.credentials.tags.push(tag.into());
-            }
-            self.report_risk_controlled_outcome_deferred(id,reason,
+            // 舰队级风控熔断打开期间：不落隔离标签、不自动禁用，只记事故并转人工。
+            // 未打开时走原路径，事故由 report_risk_controlled_outcome_deferred 计入。
+            let fleet_breaker_paused = self.record_fleet_risk_incident(id);
+            if fleet_breaker_paused {
+                tracing::warn!(
+                    credential_id = id,
+                    reason = reason.event_reason(),
+                    "舰队级风控熔断打开期间，跳过账号保护标签与自动禁用，转人工处理"
+                );
+            } else {
+                if let Some(entry) = self.entries.lock().iter_mut().find(|e| e.id == id)
+                    && !entry.credentials.tags.iter().any(|t| t == tag)
+                    && entry.credentials.tags.len()
+                        < crate::kiro::model::credentials::MAX_CREDENTIAL_TAGS
+                {
+                    entry.credentials.tags.push(tag.into());
+                }
+                self.report_risk_controlled_outcome_deferred(id,reason,
                 serde_json::json!({"requestId":request_id,"rawDetail":raw,"policyAction":"disable_account","upstreamPermanentBanClaimed":false}).to_string());
-            if let Some(store) = self.postgres_store.clone() {
-                spawn_best_effort_storage_task("标记上游拒答或访问受限账号", async move {
-                    let tagged = if reason == CredentialRiskControlReason::SelectedModelRefusal {
-                        crate::storage::screening::tag_selected_model(store.pool(), id).await?
-                    } else {
-                        crate::storage::screening::tag_upstream_risk(store.pool(), id, tag).await?
-                    };
-                    store
-                        .record_credential_event(
-                            Some(id),
-                            if reason == CredentialRiskControlReason::SelectedModelRefusal {
-                                "selected_model_account_tag"
-                            } else {
-                                "model_access_restricted_account_tag"
-                            },
-                            Some(reason.event_reason()),
-                            serde_json::json!({"tag":tag,"tagWritten":tagged}),
-                        )
-                        .await
-                });
+                if let Some(store) = self.postgres_store.clone() {
+                    spawn_best_effort_storage_task("标记上游拒答或访问受限账号", async move {
+                        let tagged = if reason == CredentialRiskControlReason::SelectedModelRefusal
+                        {
+                            crate::storage::screening::tag_selected_model(store.pool(), id).await?
+                        } else {
+                            crate::storage::screening::tag_upstream_risk(store.pool(), id, tag)
+                                .await?
+                        };
+                        store
+                            .record_credential_event(
+                                Some(id),
+                                if reason == CredentialRiskControlReason::SelectedModelRefusal {
+                                    "selected_model_account_tag"
+                                } else {
+                                    "model_access_restricted_account_tag"
+                                },
+                                Some(reason.event_reason()),
+                                serde_json::json!({"tag":tag,"tagWritten":tagged}),
+                            )
+                            .await
+                    });
+                }
             }
+        }
+        if metadata.as_ref().is_some_and(|m| m.cyber_refusal()) {
+            // CYBER 拒答本身也是风控类事故；与保护分支重复上报同凭据时按窗口去重。
+            self.record_fleet_risk_incident(id);
         }
         let (unique, raw_count, unique_count) =
             self.record_refusal_window(id, request_id, model_access_restricted, &config, now);

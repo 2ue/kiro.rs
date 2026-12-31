@@ -17520,6 +17520,7 @@ impl KiroProvider {
                     risk_reason,
                     &ctx.credentials,
                 ) {
+                    self.token_manager.record_fleet_risk_incident(ctx.id);
                     tracing::warn!(
                         credential_id = ctx.id,
                         credential_label = %credential_label,

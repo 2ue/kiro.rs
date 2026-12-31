@@ -10,7 +10,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::kiro::model::credentials::KiroCredentials;
-use crate::model::config::Config;
+use crate::model::config::{Config, SchedulingJitterConfig};
 
 use super::account_state::CredentialEntry;
 use super::capacity::{credential_catalog_lists_model, effective_max_concurrent_requests};
@@ -187,6 +187,7 @@ pub(super) fn select_mapped_candidate<'a, 'm>(
             entry,
             config.credential_max_concurrent_requests,
             bound_sessions.get(&entry.id).copied().unwrap_or(0),
+            config.scheduling_jitter.band(),
         )
     })
 }
@@ -460,6 +461,7 @@ fn order_by_mode<'a>(
             entry,
             config.credential_max_concurrent_requests,
             bound_sessions.get(&entry.id).copied().unwrap_or(0),
+            config.scheduling_jitter.band(),
         )
     })
 }
@@ -480,8 +482,10 @@ fn spread_key(
     entry: &CredentialEntry,
     global_max_concurrent_requests: u32,
     bound_sessions: u32,
+    jitter: Option<SchedulingJitterConfig>,
 ) -> (u32, u64, u32, u32, Option<std::time::Instant>, u64) {
-    let max_concurrent = effective_max_concurrent_requests(entry, global_max_concurrent_requests);
+    let max_concurrent =
+        effective_max_concurrent_requests(entry, global_max_concurrent_requests, jitter);
     let load_per_mille = if max_concurrent > 0 {
         (entry.in_flight_requests as u64 * 1000) / max_concurrent as u64
     } else {

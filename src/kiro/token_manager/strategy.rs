@@ -42,8 +42,11 @@ pub(super) fn scheduler_score_with_config(
     selection_pressure: f64,
     config: &Config,
 ) -> f64 {
-    let max_concurrent =
-        effective_max_concurrent_requests(entry, config.credential_max_concurrent_requests);
+    let max_concurrent = effective_max_concurrent_requests(
+        entry,
+        config.credential_max_concurrent_requests,
+        config.scheduling_jitter.band(),
+    );
     let load = if max_concurrent > 0 {
         entry.in_flight_requests as f64 / max_concurrent as f64
     } else {

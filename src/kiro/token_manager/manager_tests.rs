@@ -6957,6 +6957,7 @@ fn model_identity_mixed_redis_cooldowns_keep_the_longest_hold_in_either_order() 
                     ..Default::default()
                 },
             )]),
+            None,
         );
         let entries = manager.entries.lock();
         let entry = &entries[0];
@@ -8720,7 +8721,7 @@ fn rpm_window_counts_only_the_last_minute_and_reports_the_oldest_selection() {
     for age in [240, 50, 10] {
         record_local_selection(entry, now - StdDuration::from_secs(age), 1);
     }
-    assert_eq!(entry_rate_limit_window_remaining(entry, 3, now), None);
+    assert_eq!(entry_rate_limit_window_remaining(entry, 3, now, None), None);
     assert_eq!(entry.health.recent_selection_count_60s, 2);
     assert_eq!(entry.health.recent_selection_count_10s, 1);
     // A dispatch that read its clock earlier records after a later one: still in order.
@@ -8733,7 +8734,7 @@ fn rpm_window_counts_only_the_last_minute_and_reports_the_oldest_selection() {
             .all(|(a, b)| a <= b)
     );
     // Three in the window now; the slot frees when the 50 s old one leaves it.
-    let remaining = entry_rate_limit_window_remaining(entry, 3, now).expect("RPM limited");
+    let remaining = entry_rate_limit_window_remaining(entry, 3, now, None).expect("RPM limited");
     assert!(
         remaining > StdDuration::from_secs(9) && remaining <= StdDuration::from_secs(10),
         "{remaining:?}"
@@ -18419,5 +18420,248 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
         manager
             .select_forced_target(&targets, &failed, "/cc/v1/messages", None, false)
             .is_none()
+    );
+}
+
+// ===== P1-4 后台 Token 刷新错峰抖动 =====
+
+#[test]
+fn background_refresh_jitter_offset_is_deterministic_and_bounded() {
+    for id in 1..200u64 {
+        let first = token_refresh_jitter_offset_secs(id, 540);
+        assert_eq!(
+            first,
+            token_refresh_jitter_offset_secs(id, 540),
+            "同一凭据偏移必须确定"
+        );
+        assert!(first < 540, "偏移必须落在 0..band 内");
+    }
+}
+
+#[test]
+fn background_refresh_jitter_disabled_or_zero_keeps_lead_unchanged() {
+    let lead = StdDuration::from_secs(600);
+    assert_eq!(effective_background_refresh_lead(lead, 7, None), lead);
+    assert_eq!(effective_background_refresh_lead(lead, 7, Some(0)), lead);
+}
+
+#[test]
+fn background_refresh_jitter_shrinks_lead_within_safe_band() {
+    let lead = StdDuration::from_secs(600);
+    // band = min(900, 600 - 60) = 540：偏移不会把提前量压到 60 秒地板以下。
+    for id in 1..300u64 {
+        let effective = effective_background_refresh_lead(lead, id, Some(900)).as_secs();
+        let offset = token_refresh_jitter_offset_secs(id, 540);
+        assert_eq!(effective, 600 - offset);
+        assert!(
+            (MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS..=600).contains(&effective),
+            "id {id} 收缩后提前量 {effective}s 越界"
+        );
+    }
+}
+
+#[test]
+fn background_refresh_jitter_zero_band_returns_lead_when_lead_at_floor() {
+    let lead = StdDuration::from_secs(MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS);
+    assert_eq!(
+        effective_background_refresh_lead(lead, 123, Some(900)),
+        lead
+    );
+}
+
+#[test]
+fn background_refresh_jitter_spreads_due_decisions_across_pool() {
+    // 同一时刻、同样的 token 剩余寿命（500s），抖动开启后一部分凭据仍判为到期
+    // （小偏移），另一部分被推迟到下一轮（大偏移）——整池不再同轮扎堆刷新。
+    let lead = StdDuration::from_secs(600);
+    let expiry_secs = 500u64;
+    let due =
+        |id: u64| effective_background_refresh_lead(lead, id, Some(600)).as_secs() > expiry_secs;
+    let due_id = (1..2000u64).find(|id| due(*id)).expect("应存在小偏移凭据");
+    let deferred_id = (1..2000u64).find(|id| !due(*id)).expect("应存在大偏移凭据");
+    assert_ne!(due_id, deferred_id);
+    // 默认关闭时两者都在 lead 窗口内（现状行为不变）。
+    let credentials = KiroCredentials {
+        expires_at: Some((Utc::now() + Duration::seconds(expiry_secs as i64)).to_rfc3339()),
+        ..Default::default()
+    };
+    assert!(token_needs_refresh(&credentials, Some(lead)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_token_refresh_pass_jitter_defers_large_offset_credentials() {
+    let (token_endpoint, request_received, server) = spawn_force_refresh_token_endpoint().await;
+    let mut config = Config::default();
+    config.token_refresh_background_enabled = true;
+    config.token_refresh_background_lead_secs = 600;
+    config.token_refresh_background_jitter_enabled = true;
+    config.token_refresh_background_jitter_max_secs = 600;
+    // band = min(600, 600-60) = 540；到期判定边界 500s，两端都排除恰好 500 的偏移。
+    let pick = |due: bool| {
+        (1..2000u64)
+            .find(|id| {
+                let effective =
+                    effective_background_refresh_lead(StdDuration::from_secs(600), *id, Some(600))
+                        .as_secs();
+                (effective > 500) == due
+            })
+            .expect("应存在满足偏移条件的凭据 id")
+    };
+    let mut due_credential = force_refresh_test_credential(token_endpoint.clone());
+    due_credential.id = Some(pick(true));
+    due_credential.expires_at = Some((Utc::now() + Duration::seconds(500)).to_rfc3339());
+    let mut deferred_credential = force_refresh_test_credential(token_endpoint);
+    deferred_credential.id = Some(pick(false));
+    deferred_credential.expires_at = Some((Utc::now() + Duration::seconds(500)).to_rfc3339());
+    // 不同 refreshToken 派生不同 machineId，避免重复身份检查拒绝启动。
+    deferred_credential.refresh_token = Some(format!("deferred{}", "d".repeat(142)));
+
+    let manager = MultiTokenManager::new(
+        config,
+        vec![due_credential, deferred_credential],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let report = manager.run_background_token_refresh_pass().await;
+
+    assert_eq!(report.scanned, 2);
+    assert_eq!(report.attempted, 1, "小偏移凭据本轮应主动刷新");
+    assert_eq!(report.refreshed, 1);
+    assert_eq!(report.skipped, 1, "大偏移凭据应被推迟到后续轮次");
+    tokio::time::timeout(StdDuration::from_secs(1), request_received.notified())
+        .await
+        .expect("小偏移凭据应发出一次 OAuth 刷新请求");
+    server.abort();
+}
+
+// ===== P1-8 舰队级风控熔断 =====
+
+#[tokio::test]
+async fn fleet_risk_breaker_pauses_auto_isolation_at_threshold() {
+    let mut config = Config::default();
+    config.fleet_risk_breaker.enabled = true;
+    config.fleet_risk_breaker.min_incidents = 3;
+    config.fleet_risk_breaker.account_divisor = 10;
+    let credentials = (1_u64..=8)
+        .map(|id| api_key_credential(&format!("ksk_breaker_{id}")))
+        .collect::<Vec<_>>();
+    let manager = Arc::new(MultiTokenManager::new(config, credentials, None, None, false).unwrap());
+
+    // 第 1、2 起事故未达阈值：仍按现状自动禁用。
+    assert!(
+        manager
+            .report_risk_controlled_outcome(
+                1,
+                CredentialRiskControlReason::TemporarilySuspended,
+                "x"
+            )
+            .can_retry_local()
+    );
+    assert!(
+        manager
+            .report_risk_controlled_outcome(2, CredentialRiskControlReason::AccountSuspended, "x")
+            .can_retry_local()
+    );
+    // 第 3 起不同凭据的事故达到 max(3, 8/10)=3 的阈值：熔断打开，该账号不被禁用。
+    assert!(
+        manager
+            .report_risk_controlled_outcome(3, CredentialRiskControlReason::AccountLocked, "x")
+            .can_retry_local()
+    );
+    // 打开期间第 4 起事故同样只记录、不隔离。
+    assert!(
+        manager
+            .report_risk_controlled_outcome(
+                4,
+                CredentialRiskControlReason::TemporarilySuspended,
+                "x"
+            )
+            .can_retry_local()
+    );
+
+    let snapshot = manager.snapshot();
+    for id in [1, 2] {
+        let entry = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert!(entry.disabled, "阈值前凭据 #{id} 应按现状禁用");
+    }
+    for id in [3, 4] {
+        let entry = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert!(!entry.disabled, "熔断打开后凭据 #{id} 不应被自动禁用");
+    }
+    assert_eq!(snapshot.available, 6, "8 个凭据禁用 2 个，其余保持可用");
+}
+
+#[tokio::test]
+async fn fleet_risk_breaker_disabled_keeps_auto_isolation() {
+    let config = Config::default();
+    let credentials = (1_u64..=4)
+        .map(|id| api_key_credential(&format!("ksk_nobreaker_{id}")))
+        .collect::<Vec<_>>();
+    let manager = Arc::new(MultiTokenManager::new(config, credentials, None, None, false).unwrap());
+
+    for id in 1..=3 {
+        assert!(
+            manager
+                .report_risk_controlled_outcome(
+                    id,
+                    CredentialRiskControlReason::TemporarilySuspended,
+                    "x"
+                )
+                .can_retry_local()
+        );
+    }
+    let snapshot = manager.snapshot();
+    for id in 1..=3 {
+        let entry = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert!(entry.disabled, "开关关闭时凭据 #{id} 应按现状被自动禁用");
+    }
+}
+
+#[tokio::test]
+async fn fleet_risk_breaker_dedups_per_credential_and_skips_disabled_ones() {
+    let mut config = Config::default();
+    config.fleet_risk_breaker.enabled = true;
+    config.fleet_risk_breaker.min_incidents = 3;
+    let credentials = (1_u64..=5)
+        .map(|id| api_key_credential(&format!("ksk_dedup_{id}")))
+        .collect::<Vec<_>>();
+    let manager = Arc::new(MultiTokenManager::new(config, credentials, None, None, false).unwrap());
+
+    // 同一凭据的重复上报不增加计数：#1 首报未达阈值照常禁用，后续上报不再计入。
+    assert!(!manager.record_fleet_risk_incident(1));
+    assert!(!manager.record_fleet_risk_incident(1));
+    assert!(
+        manager
+            .report_risk_controlled_outcome(
+                1,
+                CredentialRiskControlReason::TemporarilySuspended,
+                "x"
+            )
+            .can_retry_local()
+    );
+    assert!(
+        !manager.record_fleet_risk_incident(1),
+        "已禁用凭据不应计入窗口"
+    );
+    // 第 2 起不同凭据事故仍未达阈值；第 3 起触发熔断。
+    assert!(!manager.record_fleet_risk_incident(2));
+    assert!(manager.record_fleet_risk_incident(3));
+    assert!(
+        manager.record_fleet_risk_incident(3),
+        "打开状态下重复上报保持打开"
     );
 }

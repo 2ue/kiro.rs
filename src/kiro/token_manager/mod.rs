@@ -6,6 +6,7 @@ mod concurrency;
 mod cooldown;
 mod degrade;
 mod dispatch_progress;
+mod fleet_breaker;
 mod manager;
 mod queue;
 mod redis_runtime;
