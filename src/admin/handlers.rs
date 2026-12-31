@@ -595,6 +595,18 @@ pub async fn get_credential_diagnostics(
     Json(state.service.get_credential_diagnostics(id, page, limit)).into_response()
 }
 
+/// GET /api/admin/credentials/:id/profile-snapshot
+/// 单个账号此刻生效的完整客户端画像（只读聚合，回答"这个账号现在看起来是哪台机器"）。
+pub async fn get_credential_profile_snapshot(
+    State(state): State<AdminState>,
+    Path(id): Path<u64>,
+) -> impl IntoResponse {
+    match state.service.get_credential_profile_snapshot(id) {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
 pub async fn get_model_access_diagnostics(
     State(state): State<AdminState>,
     Path(id): Path<u64>,

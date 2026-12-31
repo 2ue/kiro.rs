@@ -594,21 +594,74 @@ impl KiroCredentials {
     ///
     /// 凭据配置了 `kiro_version`（非空）时使用凭据值，构成独立客户端画像；
     /// 否则继承全局（含自动同步发现的候选版本与请求级快照）。
+    /// 打开 `profileSelfConsistencyEnabled` 后，未通过自洽校验的凭据覆盖回退全局值并留痕。
     pub fn effective_kiro_version(&self, config: &Config) -> String {
-        normalized_optional(self.kiro_version.clone())
-            .unwrap_or_else(|| config.effective_kiro_version())
+        match normalized_optional(self.kiro_version.clone()) {
+            Some(override_version) => {
+                if config.profile_self_consistency_enabled
+                    && let Err(reason) =
+                        crate::kiro::profile_consistency::check_kiro_version_override(
+                            &override_version,
+                        )
+                {
+                    crate::kiro::profile_consistency::report_rejected_override(
+                        self.id,
+                        "kiroVersion",
+                        &override_version,
+                        &reason,
+                    );
+                    config.effective_kiro_version()
+                } else {
+                    override_version
+                }
+            }
+            None => config.effective_kiro_version(),
+        }
     }
 
     /// 获取有效的系统版本串（凭据覆盖 > 全局按 OS 默认）。
+    ///
+    /// 打开 `profileSelfConsistencyEnabled` 后，未通过 `<OS>#<OS 版本>` 形态校验的
+    /// 凭据覆盖回退全局值并留痕。
     pub fn effective_system_version(&self, config: &Config) -> String {
-        normalized_optional(self.system_version.clone())
-            .unwrap_or_else(|| config.system_version.clone())
+        match normalized_optional(self.system_version.clone()) {
+            Some(override_version) => {
+                if config.profile_self_consistency_enabled
+                    && let Err(reason) =
+                        crate::kiro::profile_consistency::check_system_version_override(
+                            &override_version,
+                        )
+                {
+                    crate::kiro::profile_consistency::report_rejected_override(
+                        self.id,
+                        "systemVersion",
+                        &override_version,
+                        &reason,
+                    );
+                    config.system_version.clone()
+                } else {
+                    override_version
+                }
+            }
+            None => config.system_version.clone(),
+        }
     }
 
     /// 获取有效的 Node 版本（凭据覆盖 > 全局默认）。
     pub fn effective_node_version(&self, config: &Config) -> String {
         normalized_optional(self.node_version.clone())
             .unwrap_or_else(|| config.node_version.clone())
+    }
+
+    /// 凭据级客户端画像是否"字段齐全"（三项版本覆盖全部显式配置且非空）。
+    ///
+    /// P1-1 画像自洽校验落地前的替代判据：继承全局默认的账号不构成独立画像，
+    /// 不参与依赖画像独立性的实验行为（如同账号端点轮换）。校验实现后应
+    /// 替换为校验结果。
+    pub fn explicit_client_profile_complete(&self) -> bool {
+        normalized_optional(self.kiro_version.clone()).is_some()
+            && normalized_optional(self.system_version.clone()).is_some()
+            && normalized_optional(self.node_version.clone()).is_some()
     }
 
     /// 是否走这个账号自己的线路（凭据级代理或绑定的代理资源）。这类账号的网络/传输故障
@@ -1039,6 +1092,65 @@ mod tests {
     }
 
     #[test]
+    fn self_consistency_switch_off_keeps_overrides_byte_for_byte() {
+        let mut config = Config::default();
+        config.pin_kiro_version_for_request("1.4.121".to_string());
+        assert!(!config.profile_self_consistency_enabled);
+
+        // 开关关闭时，未核实配对的版本覆盖与畸形系统串都按原行为放行。
+        let credential: KiroCredentials =
+            serde_json::from_str(r#"{"kiroVersion":"2.0.555","systemVersion":"not-an-os"}"#)
+                .unwrap();
+        assert_eq!(credential.effective_kiro_version(&config), "2.0.555");
+        assert_eq!(credential.effective_system_version(&config), "not-an-os");
+    }
+
+    #[test]
+    fn self_consistency_switch_on_falls_back_to_global_for_inconsistent_overrides() {
+        let mut config = Config::default();
+        config.profile_self_consistency_enabled = true;
+        config.pin_kiro_version_for_request("1.4.121".to_string());
+
+        // 自洽覆盖正常生效。
+        let consistent: KiroCredentials = serde_json::from_str(
+            r#"{"kiroVersion":"1.4.154","systemVersion":"win32#10.0.26100","nodeVersion":"20.18.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(consistent.effective_kiro_version(&config), "1.4.154");
+        assert_eq!(
+            consistent.effective_system_version(&config),
+            "win32#10.0.26100"
+        );
+        assert_eq!(consistent.effective_node_version(&config), "20.18.1");
+
+        // 未核实配对的 kiroVersion 覆盖回退全局，且逐字段独立：systemVersion 覆盖仍生效。
+        let inconsistent: KiroCredentials =
+            serde_json::from_str(r#"{"kiroVersion":"2.0.555","systemVersion":"darwin#24.6.0"}"#)
+                .unwrap();
+        assert_eq!(inconsistent.effective_kiro_version(&config), "1.4.121");
+        assert_eq!(
+            inconsistent.effective_system_version(&config),
+            "darwin#24.6.0"
+        );
+
+        // 畸形 systemVersion 覆盖回退全局默认串。
+        let malformed: KiroCredentials =
+            serde_json::from_str(r#"{"systemVersion":"wind32#10.0.1"}"#).unwrap();
+        assert_eq!(
+            malformed.effective_system_version(&config),
+            config.system_version
+        );
+
+        // 无覆盖的凭据不受开关影响，仍继承全局。
+        let inherited = KiroCredentials::default();
+        assert_eq!(inherited.effective_kiro_version(&config), "1.4.121");
+        assert_eq!(
+            inherited.effective_system_version(&config),
+            config.system_version
+        );
+    }
+
+    #[test]
     fn forced_target_model_roundtrips_and_empty_override_inherits_global() {
         let mut credential: KiroCredentials =
             serde_json::from_str(r#"{"forcedTargetModel":" Qwen3-Coder-Next "}"#).unwrap();
@@ -1079,6 +1191,27 @@ mod tests {
         assert!(credential.supports_model(&[Some("claude-sonnet-4.6")]));
         credential.model_filter_mode = crate::model::model_support::ModelFilterMode::Denylist;
         assert!(!credential.supports_model(&[Some("claude-sonnet-4.6")]));
+    }
+
+    /// P1-3 画像自洽门（替代判据）：三项版本覆盖齐全才算独立画像。
+    #[test]
+    fn explicit_client_profile_complete_requires_all_three_overrides() {
+        let base = KiroCredentials {
+            kiro_version: Some(" 1.4.154 ".to_string()),
+            system_version: Some("darwin#24.6.0".to_string()),
+            node_version: Some("22.22.0".to_string()),
+            ..Default::default()
+        };
+        assert!(base.explicit_client_profile_complete());
+
+        let missing_node = KiroCredentials {
+            node_version: Some("  ".to_string()),
+            ..base.clone()
+        };
+        assert!(!missing_node.explicit_client_profile_complete());
+
+        let missing_all = KiroCredentials::default();
+        assert!(!missing_all.explicit_client_profile_complete());
     }
 
     #[test]

@@ -39,6 +39,7 @@ use crate::model::config::{
     Config, MAX_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS, MAX_TOKEN_REFRESH_BACKGROUND_LEAD_SECS,
     MAX_TOKEN_REFRESH_BURST, MAX_TOKEN_REFRESH_MAX_RPM, MIN_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS,
     MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS, MIN_TOKEN_REFRESH_BURST, MIN_TOKEN_REFRESH_MAX_RPM,
+    SchedulingJitterConfig,
 };
 use crate::storage::account_events::{
     AccountEvent, AccountEventKind, AccountSource, quota_transition, record_account_event,
@@ -63,8 +64,9 @@ use super::account_state::{
     InFlightLease, ProxyResourceAvailability, ProxyResourceRuntime, SessionBinding,
 };
 use super::admin_snapshot::{
-    ManagerAccountStateCounts, ManagerBaseSnapshot, ManagerRuntimeSnapshot, ManagerSnapshot,
-    ManagerSummarySnapshot, base_snapshot_from_entry, runtime_snapshot_from_entry,
+    CredentialProfileSnapshot, ManagerAccountStateCounts, ManagerBaseSnapshot,
+    ManagerRuntimeSnapshot, ManagerSnapshot, ManagerSummarySnapshot, base_snapshot_from_entry,
+    profile_snapshot_from_entry, runtime_snapshot_from_entry,
 };
 use super::auxiliary::{
     AuxiliaryConcurrencyController, AuxiliaryConcurrencySaturated, AuxiliaryConcurrencySnapshot,
@@ -92,8 +94,9 @@ use super::cooldown::{
 };
 use super::degrade;
 use super::dispatch_progress::DispatchProgress;
+use super::fleet_breaker;
 use super::queue::{
-    concurrency_blocked_count, effective_concurrency_range_for_candidates,
+    DispatchWindow, concurrency_blocked_count, effective_concurrency_range_for_candidates,
     format_effective_concurrency_range, min_dispatch_wait, rate_limit_blocked_count,
 };
 use super::redis_runtime::{
@@ -220,6 +223,42 @@ fn token_needs_refresh(credentials: &KiroCredentials, refresh_lead: Option<StdDu
         Some(lead) => is_token_expiring_within_secs(credentials, lead.as_secs()).unwrap_or(true),
         None => is_token_expired(credentials),
     }
+}
+
+/// 后台刷新错峰抖动的混合盐，与 RPM/并发抖动带、冷却池级打散的盐互相独立。
+const TOKEN_REFRESH_JITTER_SALT: u64 = 0x517c_c1b7_2722_0a95;
+
+/// 由凭据 id 确定性派生的刷新错峰偏移（秒），范围 `0..band_secs`。
+///
+/// 整数运算保证跨重启、跨实例一致：同一凭据永远得到同一偏移，
+/// 整池的刷新时刻因此被摊开到提前量窗口内，而不是同一轮扫描里扎堆。
+fn token_refresh_jitter_offset_secs(id: u64, band_secs: u64) -> u64 {
+    (id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(TOKEN_REFRESH_JITTER_SALT)
+        >> 33)
+        % band_secs.max(1)
+}
+
+/// 后台主动刷新该凭据本轮使用的提前量。
+///
+/// 抖动关闭（`jitter_max_secs` 为 `None` 或 0）时返回原 lead；打开时把 lead 收缩
+/// `0..band` 秒，`band` 钳制到 `lead - MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS`，
+/// 保证收缩后刷新仍发生在过期前至少 60 秒。
+fn effective_background_refresh_lead(
+    lead: StdDuration,
+    id: u64,
+    jitter_max_secs: Option<u64>,
+) -> StdDuration {
+    let Some(max_secs) = jitter_max_secs.filter(|max_secs| *max_secs > 0) else {
+        return lead;
+    };
+    let lead_secs = lead.as_secs();
+    let band = max_secs.min(lead_secs.saturating_sub(MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS));
+    if band == 0 {
+        return lead;
+    }
+    let offset = token_refresh_jitter_offset_secs(id, band);
+    StdDuration::from_secs(lead_secs - offset.min(lead_secs))
 }
 
 /// 生成 API Key 脱敏展示(前 4 + ... + 后 4,长度不足或非 ASCII 回退 ***)
@@ -1123,6 +1162,10 @@ pub struct MultiTokenManager {
     /// 进程内本地账号池风控熔断。它不依赖 Redis，确保 Redis degraded 或外部池
     /// 配置异常时也能先停止继续探测剩余本地账号。
     local_pool_risk_circuit: Mutex<LocalPoolRiskCircuit>,
+    /// 舰队级风控熔断（1h 滑窗防连坐，默认关闭）。独立于冷却体系与
+    /// `local_pool_risk_circuit`：触发后暂停"自动禁用凭据"这一类动作并转人工，
+    /// 不拦请求、不写冷却状态。
+    fleet_risk_breaker: Mutex<fleet_breaker::FleetRiskBreaker>,
     /// 本进程近期已经释放的 Redis lease。Redis release 是异步写，后台同步可能先读到旧快照；
     /// 这里用短 TTL tombstone 避免旧 lease 被重新导入本地并发槽。
     released_in_flight_lease_tombstones: ReleasedInFlightLeaseTombstones,
@@ -2901,6 +2944,7 @@ impl MultiTokenManager {
             redis_single_instance: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             local_pool_risk_circuit: Mutex::new(LocalPoolRiskCircuit::default()),
+            fleet_risk_breaker: Mutex::new(fleet_breaker::FleetRiskBreaker::default()),
             released_in_flight_lease_tombstones: Arc::new(Mutex::new(Default::default())),
             next_in_flight_lease_id: AtomicU64::new(initial_lease_id),
             queued_requests: Arc::new(AtomicU32::new(0)),
@@ -3006,6 +3050,12 @@ impl MultiTokenManager {
     /// 空回是否让账号冷却（全局开关，默认关闭）。
     pub fn empty_turn_cooldown_enabled(&self) -> bool {
         self.config.read().credential_empty_turn_cooldown_enabled
+    }
+
+    /// RPM/并发抖动带：启用且 factor > 0 时返回带参数，否则 `None`。
+    /// 调用方对 `None` 走原路径，行为与未加抖动完全一致。
+    pub(crate) fn scheduling_jitter(&self) -> Option<SchedulingJitterConfig> {
+        self.config.read().scheduling_jitter.band()
     }
 
     /// 记一次与账号无关的上游故障。同一个账号连续出现 [`UPSTREAM_FAULT_STREAK_COOLDOWN`] 次
@@ -3991,7 +4041,14 @@ impl MultiTokenManager {
                 (AccountRejectReason::RiskCircuitOpen, None)
             } else if let Some(remaining) = entry_cooldown_remaining(entry, model, now) {
                 (AccountRejectReason::CooldownActive, Some(remaining))
-            } else if entry_rate_limit_remaining(entry, global_rpm, now).is_some() {
+            } else if entry_rate_limit_remaining(
+                entry,
+                global_rpm,
+                now,
+                config.scheduling_jitter.band(),
+            )
+            .is_some()
+            {
                 waitable_account_count = waitable_account_count.saturating_add(1);
                 (AccountRejectReason::RpmLimited, None)
             } else if !global_has_capacity {
@@ -4001,6 +4058,7 @@ impl MultiTokenManager {
                 entry,
                 config.credential_max_concurrent_requests,
                 1,
+                config.scheduling_jitter.band(),
             ) {
                 waitable_account_count = waitable_account_count.saturating_add(1);
                 (AccountRejectReason::AccountConcurrencyFull, None)
@@ -4035,11 +4093,16 @@ impl MultiTokenManager {
                                 .map(|endpoint| format!("#{} {}", entry.id, endpoint))
                         }),
                     reason,
-                    rpm_limit: Some(effective_rpm(entry, global_rpm)),
+                    rpm_limit: Some(effective_rpm(
+                        entry,
+                        global_rpm,
+                        config.scheduling_jitter.band(),
+                    )),
                     in_flight: Some(entry.in_flight_requests),
                     max_concurrent: Some(effective_max_concurrent_requests(
                         entry,
                         config.credential_max_concurrent_requests,
+                        config.scheduling_jitter.band(),
                     )),
                     cooldown_remaining_ms: cooldown_remaining
                         .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64),
@@ -4309,8 +4372,11 @@ impl MultiTokenManager {
             }
 
             usable += 1;
-            let effective_concurrency =
-                effective_max_concurrent_requests(entry, max_concurrent_requests);
+            let effective_concurrency = effective_max_concurrent_requests(
+                entry,
+                max_concurrent_requests,
+                config.scheduling_jitter.band(),
+            );
             effective_concurrency_range = Some(match effective_concurrency_range {
                 Some((min, max)) => (
                     min.min(effective_concurrency),
@@ -4320,7 +4386,8 @@ impl MultiTokenManager {
             });
 
             let cooldown_remaining = entry_cooldown_remaining(entry, model, now);
-            let rate_limit_remaining = entry_rate_limit_remaining(entry, global_rpm, now);
+            let rate_limit_remaining =
+                entry_rate_limit_remaining(entry, global_rpm, now, config.scheduling_jitter.band());
 
             if let Some(remaining) = cooldown_remaining {
                 cooldown_blocked += 1;
@@ -4338,7 +4405,12 @@ impl MultiTokenManager {
             }
 
             if !global_has_capacity
-                || !entry_has_concurrency_capacity(entry, max_concurrent_requests, 1)
+                || !entry_has_concurrency_capacity(
+                    entry,
+                    max_concurrent_requests,
+                    1,
+                    config.scheduling_jitter.band(),
+                )
             {
                 concurrency_blocked += 1;
                 continue;
@@ -4694,11 +4766,14 @@ impl MultiTokenManager {
         id: u64,
         global_max_concurrent_requests: u32,
     ) -> u32 {
+        let jitter = self.scheduling_jitter();
         let entries = self.entries.lock();
         entries
             .iter()
             .find(|entry| entry.id == id)
-            .map(|entry| effective_max_concurrent_requests(entry, global_max_concurrent_requests))
+            .map(|entry| {
+                effective_max_concurrent_requests(entry, global_max_concurrent_requests, jitter)
+            })
             .unwrap_or(global_max_concurrent_requests)
     }
 
@@ -4780,6 +4855,7 @@ impl MultiTokenManager {
                         config.credential_max_concurrent_requests,
                         config.credential_rpm.unwrap_or(0),
                         1,
+                        config.scheduling_jitter.band(),
                     )
                 })
             {
@@ -5619,7 +5695,12 @@ impl MultiTokenManager {
             {
                 return false;
             }
-            if !entry_has_concurrency_capacity(entry, max_concurrent_requests, lease_weight_units) {
+            if !entry_has_concurrency_capacity(
+                entry,
+                max_concurrent_requests,
+                lease_weight_units,
+                self.scheduling_jitter(),
+            ) {
                 return false;
             }
             entry.in_flight_requests = entry.in_flight_requests.saturating_add(lease_weight_units);
@@ -5670,8 +5751,11 @@ impl MultiTokenManager {
             .iter()
             .filter(|lease| lease.locally_owned)
             .fold(0u32, |sum, lease| sum.saturating_add(lease.weight_units));
-        let effective_max_concurrent_requests =
-            effective_max_concurrent_requests(entry, max_concurrent_requests);
+        let effective_max_concurrent_requests = effective_max_concurrent_requests(
+            entry,
+            max_concurrent_requests,
+            self.scheduling_jitter(),
+        );
         let mut lease_weight_units =
             effective_weight_for_limit(request_weight_units, effective_max_concurrent_requests);
         lease_weight_units =
@@ -5776,12 +5860,13 @@ impl MultiTokenManager {
 
     fn update_credential_rpm_from_config(&self) {
         let global_rpm = self.config.read().credential_rpm.unwrap_or(0);
+        let jitter = self.scheduling_jitter();
         let ids: Vec<u64> = {
             let mut entries = self.entries.lock();
             entries
                 .iter_mut()
                 .filter_map(|entry| {
-                    let rpm = effective_rpm(entry, global_rpm);
+                    let rpm = effective_rpm(entry, global_rpm, jitter);
                     if rate_limit_interval_for_rpm(rpm).is_some() {
                         return None;
                     }
@@ -5844,18 +5929,19 @@ impl MultiTokenManager {
 
     fn mark_rate_limited_at(&self, id: u64, now: Instant) -> anyhow::Result<()> {
         let global_rpm = self.config.read().credential_rpm.unwrap_or(0);
+        let jitter = self.scheduling_jitter();
         {
             let mut entries = self.entries.lock();
             let Some(entry) = entries.iter_mut().find(|e| e.id == id) else {
                 return Ok(());
             };
-            let rpm = effective_rpm(entry, global_rpm);
+            let rpm = effective_rpm(entry, global_rpm, jitter);
             if rate_limit_interval_for_rpm(rpm).is_none() {
                 entry.rate_limit_available_at = None;
                 return Ok(());
             }
             entry.rate_limit_available_at =
-                entry_rate_limit_window_remaining(entry, global_rpm, now)
+                entry_rate_limit_window_remaining(entry, global_rpm, now, jitter)
                     .and_then(|remaining| now.checked_add(remaining));
         }
         Ok(())
@@ -5870,12 +5956,13 @@ impl MultiTokenManager {
     ) -> SchedulerRedisSelectionAdmission {
         let request_weight_units = normalize_capacity_weight_units(request_weight_units);
         let global_rpm = self.config.read().credential_rpm.unwrap_or(0);
+        let jitter = self.scheduling_jitter();
         let now = Instant::now();
         let mut entries = self.entries.lock();
         let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) else {
             return SchedulerRedisSelectionAdmission::LocallyRecorded;
         };
-        let rpm = effective_rpm(entry, global_rpm);
+        let rpm = effective_rpm(entry, global_rpm, jitter);
         if rpm > 0 {
             let first = entry.selection_events.partition_point(|selected_at| {
                 now.saturating_duration_since(*selected_at) > StdDuration::from_secs(60)
@@ -5883,8 +5970,9 @@ impl MultiTokenManager {
             let in_window = entry.selection_events.len() - first;
             let weight = effective_weight_for_limit(request_weight_units, rpm) as usize;
             if in_window + weight > rpm as usize {
-                let available_at = entry_rate_limit_window_remaining(entry, global_rpm, now)
-                    .map_or(now + StdDuration::from_secs(1), |remaining| now + remaining);
+                let available_at =
+                    entry_rate_limit_window_remaining(entry, global_rpm, now, jitter)
+                        .map_or(now + StdDuration::from_secs(1), |remaining| now + remaining);
                 entry.rate_limit_available_at = Some(
                     entry
                         .rate_limit_available_at
@@ -5911,11 +5999,12 @@ impl MultiTokenManager {
         let now_ms = Utc::now().timestamp_millis();
         let rpm = {
             let global_rpm = self.config.read().credential_rpm.unwrap_or(0);
+            let jitter = self.scheduling_jitter();
             let entries = self.entries.lock();
             entries
                 .iter()
                 .find(|entry| entry.id == id)
-                .map(|entry| effective_rpm(entry, global_rpm))
+                .map(|entry| effective_rpm(entry, global_rpm, jitter))
                 .unwrap_or(global_rpm)
         };
         if rpm == 0 || self.redis_store.is_none() {
@@ -6849,11 +6938,12 @@ impl MultiTokenManager {
         }
         let mut entries = self.entries.lock();
         let now = Instant::now();
-        let (global_rpm, tiers) = {
+        let (global_rpm, tiers, jitter) = {
             let config = self.config.read();
             (
                 config.credential_rpm.unwrap_or(0),
                 config.subscription_model_lists.clone(),
+                config.scheduling_jitter.band(),
             )
         };
         if self.redis_store.is_none() {
@@ -6870,6 +6960,7 @@ impl MultiTokenManager {
                     now,
                     global_rpm,
                     &tiers,
+                    jitter,
                 )
         })
     }
@@ -7012,6 +7103,7 @@ impl MultiTokenManager {
                     config.credential_rpm.unwrap_or(0),
                     1,
                     &config.subscription_model_lists,
+                    config.scheduling_jitter.band(),
                 )
             })
             .collect();
@@ -7099,6 +7191,7 @@ impl MultiTokenManager {
                     global_rpm,
                     1,
                     &config.subscription_model_lists,
+                    config.scheduling_jitter.band(),
                 )
         })
     }
@@ -7141,6 +7234,7 @@ impl MultiTokenManager {
                     global_rpm,
                     1,
                     &config.subscription_model_lists,
+                    config.scheduling_jitter.band(),
                 )
         })
     }
@@ -7157,12 +7251,13 @@ impl MultiTokenManager {
     ) -> bool {
         let mut entries = self.entries.lock();
         let now = Instant::now();
-        let (max_concurrent_requests, global_rpm, tiers) = {
+        let (max_concurrent_requests, global_rpm, tiers, jitter) = {
             let config = self.config.read();
             (
                 config.credential_max_concurrent_requests,
                 config.credential_rpm.unwrap_or(0),
                 config.subscription_model_lists.clone(),
+                config.scheduling_jitter.band(),
             )
         };
         if self.redis_store.is_none() {
@@ -7181,6 +7276,7 @@ impl MultiTokenManager {
                     global_rpm,
                     request_weight_units,
                     &tiers,
+                    jitter,
                 )
         })
     }
@@ -7241,6 +7337,7 @@ impl MultiTokenManager {
                         config.credential_rpm.unwrap_or(0),
                         request_weight_units,
                         &config.subscription_model_lists,
+                        config.scheduling_jitter.band(),
                     )
             })
         };
@@ -7332,6 +7429,7 @@ impl MultiTokenManager {
                         global_rpm,
                         request_weight_units,
                         &config.subscription_model_lists,
+                        config.scheduling_jitter.band(),
                     )
             })
             .collect::<Vec<_>>();
@@ -7443,11 +7541,12 @@ impl MultiTokenManager {
             return None;
         }
 
-        let (global_rpm, tiers) = {
+        let (global_rpm, tiers, jitter) = {
             let config = self.config.read();
             (
                 config.credential_rpm.unwrap_or(0),
                 config.subscription_model_lists.clone(),
+                config.scheduling_jitter.band(),
             )
         };
         let entries = self.entries.lock();
@@ -7496,6 +7595,7 @@ impl MultiTokenManager {
                         global_rpm,
                         1,
                         &tiers,
+                        jitter,
                     )
             });
             if has_healthy_alternative {
@@ -7513,6 +7613,7 @@ impl MultiTokenManager {
                         now,
                         global_rpm,
                         &tiers,
+                        jitter,
                     )
             })
             .map(|e| (e.id, e.credentials.clone()))
@@ -7543,13 +7644,17 @@ impl MultiTokenManager {
         let now = Instant::now();
         let global_rpm = config.credential_rpm.unwrap_or(0);
         if entry_cooldown_remaining(entry, model, now).is_some()
-            || entry_rate_limit_remaining(entry, global_rpm, now).is_some()
+            || entry_rate_limit_remaining(entry, global_rpm, now, config.scheduling_jitter.band())
+                .is_some()
         {
             return false;
         }
 
-        let effective_max =
-            effective_max_concurrent_requests(entry, config.credential_max_concurrent_requests);
+        let effective_max = effective_max_concurrent_requests(
+            entry,
+            config.credential_max_concurrent_requests,
+            config.scheduling_jitter.band(),
+        );
         let lease_weight_units = effective_weight_for_limit(
             effective_weight_for_limit(request_weight_units, effective_max),
             config.dispatch_global_max_concurrent_requests,
@@ -7562,6 +7667,7 @@ impl MultiTokenManager {
             entry,
             config.credential_max_concurrent_requests,
             lease_weight_units,
+            config.scheduling_jitter.band(),
         ) || !global_has_concurrency_capacity(
             global_in_flight,
             config.dispatch_global_max_concurrent_requests,
@@ -8435,6 +8541,7 @@ impl MultiTokenManager {
                                         max_concurrent_requests,
                                         global_rpm,
                                         request_weight_units,
+                                        config.scheduling_jitter.band(),
                                     )
                                 {
                                     dispatchable += 1;
@@ -8443,12 +8550,16 @@ impl MultiTokenManager {
                             let proxy_blocked = model_usable - usable;
                             let effective_concurrency_range = format_effective_concurrency_range(
                                 effective_concurrency_range_for_candidates(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &selection_excluded_ids,
+                                    &DispatchWindow {
+                                        entries: &entries,
+                                        proxy_resources: &proxy_resources,
+                                        model,
+                                        excluded_ids: &selection_excluded_ids,
+                                        now,
+                                    },
                                     max_concurrent_requests,
                                     &config.subscription_model_lists,
+                                    config.scheduling_jitter.band(),
                                 ),
                             );
                             if usable > 0 && excluded_usable >= usable {
@@ -8540,14 +8651,18 @@ impl MultiTokenManager {
                                         ) && entry_cooldown_remaining(e, model, now).is_some()
                                     })
                                     .count();
-                                let wait_for = min_dispatch_wait(
-                                    &entries,
-                                    &proxy_resources,
+                                let dispatch_window = DispatchWindow {
+                                    entries: &entries,
+                                    proxy_resources: &proxy_resources,
                                     model,
-                                    &selection_excluded_ids,
+                                    excluded_ids: &selection_excluded_ids,
                                     now,
+                                };
+                                let wait_for = min_dispatch_wait(
+                                    &dispatch_window,
                                     global_rpm,
                                     &config.subscription_model_lists,
+                                    config.scheduling_jitter.band(),
                                 );
                                 // Entry duration is computed with this same scan now;
                                 // private fences already are absolute and never rebase.
@@ -8580,25 +8695,19 @@ impl MultiTokenManager {
                                     }
                                 } else {
                                     let concurrency_blocked = concurrency_blocked_count(
-                                        &entries,
-                                        &proxy_resources,
-                                        model,
-                                        &selection_excluded_ids,
-                                        now,
+                                        &dispatch_window,
                                         max_concurrent_requests,
                                         global_rpm,
                                         global_has_capacity,
                                         request_weight_units,
                                         &config.subscription_model_lists,
+                                        config.scheduling_jitter.band(),
                                     );
                                     let rate_limit_blocked = rate_limit_blocked_count(
-                                        &entries,
-                                        &proxy_resources,
-                                        model,
-                                        &selection_excluded_ids,
-                                        now,
+                                        &dispatch_window,
                                         global_rpm,
                                         &config.subscription_model_lists,
+                                        config.scheduling_jitter.band(),
                                     );
                                     if concurrency_blocked > 0
                                         && concurrency_blocked >= dispatch_candidate_count
@@ -9081,12 +9190,16 @@ impl MultiTokenManager {
                         let proxy_resources = self.proxy_resources.lock();
                         format_effective_concurrency_range(
                             effective_concurrency_range_for_candidates(
-                                &entries,
-                                &proxy_resources,
-                                model,
-                                &selection_excluded_ids,
+                                &DispatchWindow {
+                                    entries: &entries,
+                                    proxy_resources: &proxy_resources,
+                                    model,
+                                    excluded_ids: &selection_excluded_ids,
+                                    now: Instant::now(),
+                                },
                                 global_credential_max_concurrent_requests,
                                 &tiers,
+                                self.scheduling_jitter(),
                             ),
                         )
                     };
@@ -12491,6 +12604,9 @@ impl MultiTokenManager {
             return BackgroundTokenRefreshPassReport::default();
         }
         let lead = StdDuration::from_secs(config.token_refresh_background_lead_secs);
+        let jitter_max_secs = (config.token_refresh_background_jitter_enabled
+            && config.token_refresh_background_jitter_max_secs > 0)
+            .then_some(config.token_refresh_background_jitter_max_secs);
         let candidates = {
             let entries = self.entries.lock();
             entries
@@ -12514,6 +12630,7 @@ impl MultiTokenManager {
             ..Default::default()
         };
         for (id, credentials) in candidates {
+            let lead = effective_background_refresh_lead(lead, id, jitter_max_secs);
             if !token_needs_refresh(&credentials, Some(lead)) {
                 report.skipped += 1;
                 continue;
@@ -13229,12 +13346,13 @@ impl MultiTokenManager {
 
         let redis = redis.clone();
         let entries = self.entries.clone();
-        let (config_rpm, in_flight_max_age) = {
+        let (config_rpm, in_flight_max_age, jitter) = {
             let config = self.config.read();
             (
                 config.credential_rpm.unwrap_or(0),
                 (config.credential_in_flight_lease_max_secs > 0)
                     .then(|| StdDuration::from_secs(config.credential_in_flight_lease_max_secs)),
+                config.scheduling_jitter.band(),
             )
         };
         let sync_in_flight = self.scheduler_redis_sync_in_flight.clone();
@@ -13292,6 +13410,7 @@ impl MultiTokenManager {
                                     config_rpm,
                                     in_flight_max_age,
                                     states,
+                                    jitter,
                                 );
                                 full_sync_applied.store(target_full_generation, Ordering::Release);
                                 *last_sync_at.lock() = Some(Instant::now());
@@ -13301,6 +13420,7 @@ impl MultiTokenManager {
                                     config_rpm,
                                     in_flight_max_age,
                                     states,
+                                    jitter,
                                 );
                             }
                             capacity_signal.notify_state_changed();
@@ -13476,12 +13596,13 @@ impl MultiTokenManager {
             if let Some(redis) = &self.redis_store {
                 let redis = redis.clone();
                 let global_rpm = self.config.read().credential_rpm.unwrap_or(0);
+                let jitter = self.scheduling_jitter();
                 let rpm = {
                     let entries = self.entries.lock();
                     entries
                         .iter()
                         .find(|entry| entry.id == id)
-                        .map(|entry| effective_rpm(entry, global_rpm))
+                        .map(|entry| effective_rpm(entry, global_rpm, jitter))
                         .unwrap_or(global_rpm)
                 };
                 spawn_best_effort_storage_task("记录 Redis 调度选中次数", async move {
@@ -13991,6 +14112,7 @@ impl MultiTokenManager {
                         global_rpm,
                         1,
                         &config.subscription_model_lists,
+                        config.scheduling_jitter.band(),
                     )
             })
         };
@@ -14423,6 +14545,79 @@ impl MultiTokenManager {
         (result, true)
     }
 
+    /// 记录一次风控类事故（舰队级熔断计数），返回记录后的熔断状态。
+    ///
+    /// 已被禁用的凭据没有新的隔离动作会发生，不计入窗口。开关关闭时是纯 no-op。
+    pub(crate) fn record_fleet_risk_incident(&self, id: u64) -> bool {
+        let config = self.runtime_config_snapshot();
+        if !config.fleet_risk_breaker.enabled {
+            return false;
+        }
+        let threshold = {
+            let entries = self.entries.lock();
+            if entries.iter().any(|entry| entry.id == id && entry.disabled) {
+                return false;
+            }
+            config.fleet_risk_breaker.threshold_for(entries.len())
+        };
+        let mut breaker = self.fleet_risk_breaker.lock();
+        fleet_breaker::record_incident(
+            &mut breaker,
+            id,
+            Instant::now(),
+            &config.fleet_risk_breaker,
+            threshold,
+        )
+    }
+
+    /// 舰队级熔断打开期间替代自动隔离的上报路径：记录转人工审计与 PgSQL 事件，
+    /// 账号保持可用。调用方须持有 entries 锁的临界区之外调用。
+    fn escalate_fleet_breaker_manual_review(
+        &self,
+        id: u64,
+        reason: CredentialRiskControlReason,
+        detail_summary: &str,
+    ) {
+        tracing::error!(
+            credential_id = id,
+            reason = reason.event_reason(),
+            "凭据 #{} 命中上游{}；舰队级风控熔断已打开，本次不自动禁用，转人工处理",
+            id,
+            reason.label()
+        );
+        self.record_scheduler_credential_audit(
+            "fleet_risk_breaker_manual_review",
+            id,
+            reason.disabled_reason(),
+            "fleet_risk_breaker_open",
+            "舰队级风控熔断打开期间暂停自动隔离，账号保持可用，等待人工处理",
+            serde_json::json!({
+                "riskReason": reason.event_reason(),
+                "upstreamErrorSummary": detail_summary,
+                "autoDisableSkipped": true,
+            }),
+        );
+        if let Some(store) = &self.postgres_store {
+            let store = store.clone();
+            let event_reason = reason.event_reason().to_string();
+            let detail_summary = detail_summary.to_string();
+            spawn_best_effort_storage_task("记录舰队熔断转人工事件到 PgSQL", async move {
+                store
+                    .record_credential_event(
+                        Some(id),
+                        "fleet_risk_breaker_manual_review",
+                        Some(&event_reason),
+                        serde_json::json!({
+                            "riskReason": event_reason,
+                            "upstreamErrorSummary": detail_summary,
+                            "autoDisableSkipped": true,
+                        }),
+                    )
+                    .await
+            });
+        }
+    }
+
     /// 报告指定凭据被上游明确风控、暂停或锁定。
     ///
     /// 这类错误不是普通瞬态 429，也不是连续失败阈值问题；继续调度该凭据通常只会
@@ -14437,6 +14632,22 @@ impl MultiTokenManager {
         let detail = detail.into();
         let detail_summary = truncate_for_audit(&detail, 500);
         let disabled_reason = reason.disabled_reason();
+        let config = self.runtime_config_snapshot();
+        let mut fleet_breaker_paused = false;
+        if config.fleet_risk_breaker.enabled {
+            fleet_breaker_paused = self.record_fleet_risk_incident(id);
+        }
+        if fleet_breaker_paused {
+            self.escalate_fleet_breaker_manual_review(id, reason, &detail_summary);
+            let circuit = self.local_pool_risk_circuit_snapshot(Instant::now());
+            return RiskControlReportOutcome {
+                has_available_credentials: Self::any_scheduler_available(&self.entries.lock()),
+                circuit_open: circuit.open,
+                retry_after_secs: circuit
+                    .retry_after
+                    .map(|duration| duration.as_secs().saturating_add(1).max(1)),
+            };
+        }
         let last_used_at: String;
         let expected_generation: u64;
         let ever_succeeded: bool;
@@ -14583,6 +14794,22 @@ impl MultiTokenManager {
         let detail = detail.into();
         let detail_summary = truncate_for_audit(&detail, 500);
         let disabled_reason = reason.disabled_reason();
+        let config = self.runtime_config_snapshot();
+        let mut fleet_breaker_paused = false;
+        if config.fleet_risk_breaker.enabled {
+            fleet_breaker_paused = self.record_fleet_risk_incident(id);
+        }
+        if fleet_breaker_paused {
+            self.escalate_fleet_breaker_manual_review(id, reason, &detail_summary);
+            let circuit = self.local_pool_risk_circuit_snapshot(Instant::now());
+            return RiskControlReportOutcome {
+                has_available_credentials: Self::any_scheduler_available(&self.entries.lock()),
+                circuit_open: circuit.open,
+                retry_after_secs: circuit
+                    .retry_after
+                    .map(|duration| duration.as_secs().saturating_add(1).max(1)),
+            };
+        }
         let last_used_at: String;
         let expected_generation: u64;
         let ever_succeeded: bool;
@@ -15218,6 +15445,7 @@ impl MultiTokenManager {
                     global_rpm,
                     1,
                     &config.subscription_model_lists,
+                    config.scheduling_jitter.band(),
                 )
             })
             .collect();
@@ -15394,6 +15622,7 @@ impl MultiTokenManager {
                     global_rpm,
                     1,
                     &config.subscription_model_lists,
+                    config.scheduling_jitter.band(),
                 )
             })
             .collect();
@@ -15430,6 +15659,24 @@ impl MultiTokenManager {
             available,
             runtime_fresh,
         }
+    }
+
+    /// 单个账号的画像快照：按请求组装的同一套解析函数聚合该账号此刻生效的
+    /// 版本串 / machineId / 端点 / 区域 / 代理与派生来源（只读，不改任何状态）。
+    pub fn profile_snapshot_for_credential(
+        &self,
+        credential_id: u64,
+    ) -> Option<CredentialProfileSnapshot> {
+        let config = self.runtime_config_snapshot();
+        let entries = self.entries.lock();
+        let entry = entries.iter().find(|entry| entry.id == credential_id)?;
+        let proxy_resources = self.proxy_resources.lock();
+        Some(profile_snapshot_from_entry(
+            entry,
+            &config,
+            &proxy_resources,
+            self.proxy.as_ref(),
+        ))
     }
 
     /// 导出完整凭据快照（包含 refreshToken / kiroApiKey 等敏感字段）。

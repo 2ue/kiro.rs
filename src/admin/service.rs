@@ -99,9 +99,9 @@ use crate::kiro::model::usage_limits::UsageLimitsResponse;
 use crate::kiro::parser::decoder::EventStreamDecoder;
 use crate::kiro::provider::KiroProvider;
 use crate::kiro::token_manager::{
-    CredentialAuthUpdate, CredentialBaseSnapshot, CredentialEntrySnapshot, KeepThenDeleteError,
-    MultiTokenManager, RefreshFailure, RefreshFailureKind, RefreshFailureStage,
-    RuntimeConfigConflict,
+    CredentialAuthUpdate, CredentialBaseSnapshot, CredentialEntrySnapshot,
+    CredentialProfileSnapshot, KeepThenDeleteError, MultiTokenManager, RefreshFailure,
+    RefreshFailureKind, RefreshFailureStage, RuntimeConfigConflict,
 };
 use crate::model::config::{
     Config, ExternalPoolsConfig, MAX_LOCAL_BERSERK_ROUND_DELAY_MS, MAX_LOCAL_BERSERK_ROUNDS,
@@ -2896,6 +2896,16 @@ impl AdminService {
             updated_at: Utc::now().to_rfc3339(),
             fresh: snapshot.runtime_fresh,
         }
+    }
+
+    /// 单个账号的画像快照（只读）：聚合该账号此刻生效的完整客户端画像。
+    pub fn get_credential_profile_snapshot(
+        &self,
+        credential_id: u64,
+    ) -> Result<CredentialProfileSnapshot, AdminServiceError> {
+        self.token_manager
+            .profile_snapshot_for_credential(credential_id)
+            .ok_or(AdminServiceError::NotFound { id: credential_id })
     }
 
     pub fn get_credential_diagnostics(
@@ -7592,6 +7602,7 @@ impl AdminService {
                 config.kiro_version_auto_sync_enabled,
             ),
             kiro_runtime_domain_enabled: config.kiro_runtime_domain_enabled,
+            profile_self_consistency_enabled: config.profile_self_consistency_enabled,
             credential_protocol_error_cooldown_secs: config.credential_protocol_error_cooldown_secs,
             credential_auth_error_cooldown_secs: config.credential_auth_error_cooldown_secs,
             credential_cooldown_backoff_multiplier: config.credential_cooldown_backoff_multiplier,
@@ -8181,6 +8192,9 @@ impl AdminService {
         let kiro_runtime_domain_enabled = req
             .kiro_runtime_domain_enabled
             .unwrap_or(current_config.kiro_runtime_domain_enabled);
+        let profile_self_consistency_enabled = req
+            .profile_self_consistency_enabled
+            .unwrap_or(current_config.profile_self_consistency_enabled);
         let credential_protocol_error_cooldown_secs = req
             .credential_protocol_error_cooldown_secs
             .unwrap_or(current_config.credential_protocol_error_cooldown_secs);
@@ -8823,6 +8837,7 @@ impl AdminService {
                     credential_auto_heal_max_consecutive_rounds;
                 config.kiro_version_auto_sync_enabled = kiro_version_auto_sync_enabled;
                 config.kiro_runtime_domain_enabled = kiro_runtime_domain_enabled;
+                config.profile_self_consistency_enabled = profile_self_consistency_enabled;
                 config.credential_protocol_error_cooldown_secs =
                     credential_protocol_error_cooldown_secs;
                 config.credential_auth_error_cooldown_secs = credential_auth_error_cooldown_secs;

@@ -19,6 +19,7 @@ import type {
   CredentialExportScope,
   CredentialListItem,
   CredentialListResponse,
+  CredentialProfileSnapshot,
   CredentialRuntimeResponse,
   CredentialSummaryResponse,
   CredentialFacetsResponse,
@@ -203,6 +204,11 @@ export async function getCredentialDiagnostics(
   const { data } = await api.get<CredentialDiagnosticsResponse>(`/credentials/${id}/diagnostics`, {
     params: { page, limit },
   })
+  return data
+}
+
+export async function getCredentialProfileSnapshot(id: number): Promise<CredentialProfileSnapshot> {
+  const { data } = await api.get<CredentialProfileSnapshot>(`/credentials/${id}/profile-snapshot`)
   return data
 }
 

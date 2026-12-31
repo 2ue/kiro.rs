@@ -219,6 +219,15 @@ export function VersionEndpointSection({
           </div>
           <Switch checked={draft.kiroRuntimeDomainEnabled} onCheckedChange={setConfig('kiroRuntimeDomainEnabled')} />
         </div>
+        <div className="flex items-start justify-between gap-4 border-t pt-3">
+          <div>
+            <div className="text-sm font-semibold">单账号画像自洽校验</div>
+            <div className="mt-1 max-w-3xl text-xs leading-5 text-muted-foreground">
+              默认关闭。打开后，凭据编辑里单独填写的 Kiro 版本 / 系统版本串会先做自洽校验：Kiro 版本必须在已核实的 streaming SDK 配对表里，系统版本串必须是「OS#版本号」形态（如 win32#10.0.22631）。校验不通过的覆盖项回退全局值并在日志与账号画像快照里留痕；关闭时按原行为放行。
+            </div>
+          </div>
+          <Switch checked={draft.profileSelfConsistencyEnabled} onCheckedChange={setConfig('profileSelfConsistencyEnabled')} />
+        </div>
       </section>
 
       <section className="space-y-4 rounded-lg border bg-muted/10 p-4">

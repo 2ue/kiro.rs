@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration as StdDuration, Instant};
 
-use crate::model::config::Config;
+use crate::model::config::{Config, SchedulingJitterConfig};
 use crate::storage::postgres::PostgresStore;
 use crate::storage::redis_cache::{RedisStore, SchedulerCredentialState, SchedulerHealthState};
 
@@ -176,6 +176,7 @@ fn apply_scheduler_state_to_entry(
     in_flight_max_age: Option<StdDuration>,
     now_ms: i64,
     now: Instant,
+    jitter: Option<SchedulingJitterConfig>,
 ) {
     let local_refusal = entry
         .cooldown_reason
@@ -234,7 +235,7 @@ fn apply_scheduler_state_to_entry(
         }
     }
     entry.rate_limit_available_at =
-        if rate_limit_interval_for_rpm(effective_rpm(entry, global_rpm)).is_some() {
+        if rate_limit_interval_for_rpm(effective_rpm(entry, global_rpm, jitter)).is_some() {
             let redis_available_at = state
                 .rate_limit_available_at_ms
                 .and_then(|until_ms| instant_from_epoch_ms(until_ms, now_ms, now));
@@ -296,15 +297,16 @@ pub(super) fn apply_scheduler_states(
     config: &RwLock<Arc<Config>>,
     states: HashMap<u64, SchedulerCredentialState>,
 ) {
-    let (global_rpm, in_flight_max_age) = {
+    let (global_rpm, in_flight_max_age, jitter) = {
         let config = config.read();
         (
             config.credential_rpm.unwrap_or(0),
             (config.credential_in_flight_lease_max_secs > 0)
                 .then(|| StdDuration::from_secs(config.credential_in_flight_lease_max_secs)),
+            config.scheduling_jitter.band(),
         )
     };
-    apply_scheduler_states_with_global_rpm(entries, global_rpm, in_flight_max_age, states);
+    apply_scheduler_states_with_global_rpm(entries, global_rpm, in_flight_max_age, states, jitter);
 }
 
 pub(super) fn apply_scheduler_states_with_global_rpm(
@@ -312,13 +314,22 @@ pub(super) fn apply_scheduler_states_with_global_rpm(
     global_rpm: u32,
     in_flight_max_age: Option<StdDuration>,
     states: HashMap<u64, SchedulerCredentialState>,
+    jitter: Option<SchedulingJitterConfig>,
 ) {
     let now_ms = Utc::now().timestamp_millis();
     let now = Instant::now();
     let mut entries = entries.lock();
     for entry in entries.iter_mut() {
         let state = states.get(&entry.id).cloned().unwrap_or_default();
-        apply_scheduler_state_to_entry(entry, state, global_rpm, in_flight_max_age, now_ms, now);
+        apply_scheduler_state_to_entry(
+            entry,
+            state,
+            global_rpm,
+            in_flight_max_age,
+            now_ms,
+            now,
+            jitter,
+        );
     }
 }
 
@@ -330,15 +341,22 @@ pub(super) fn apply_scheduler_states_for_ids(
     if states.is_empty() {
         return;
     }
-    let (global_rpm, in_flight_max_age) = {
+    let (global_rpm, in_flight_max_age, jitter) = {
         let config = config.read();
         (
             config.credential_rpm.unwrap_or(0),
             (config.credential_in_flight_lease_max_secs > 0)
                 .then(|| StdDuration::from_secs(config.credential_in_flight_lease_max_secs)),
+            config.scheduling_jitter.band(),
         )
     };
-    apply_scheduler_states_for_ids_with_global_rpm(entries, global_rpm, in_flight_max_age, states);
+    apply_scheduler_states_for_ids_with_global_rpm(
+        entries,
+        global_rpm,
+        in_flight_max_age,
+        states,
+        jitter,
+    );
 }
 
 pub(super) fn apply_scheduler_states_for_ids_with_global_rpm(
@@ -346,6 +364,7 @@ pub(super) fn apply_scheduler_states_for_ids_with_global_rpm(
     global_rpm: u32,
     in_flight_max_age: Option<StdDuration>,
     states: HashMap<u64, SchedulerCredentialState>,
+    jitter: Option<SchedulingJitterConfig>,
 ) {
     if states.is_empty() {
         return;
@@ -362,6 +381,7 @@ pub(super) fn apply_scheduler_states_for_ids_with_global_rpm(
                 in_flight_max_age,
                 now_ms,
                 now,
+                jitter,
             );
         }
     }
