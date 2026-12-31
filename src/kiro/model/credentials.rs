@@ -609,6 +609,17 @@ impl KiroCredentials {
             .unwrap_or_else(|| config.node_version.clone())
     }
 
+    /// 凭据级客户端画像是否"字段齐全"（三项版本覆盖全部显式配置且非空）。
+    ///
+    /// P1-1 画像自洽校验落地前的替代判据：继承全局默认的账号不构成独立画像，
+    /// 不参与依赖画像独立性的实验行为（如同账号端点轮换）。校验实现后应
+    /// 替换为校验结果。
+    pub fn explicit_client_profile_complete(&self) -> bool {
+        normalized_optional(self.kiro_version.clone()).is_some()
+            && normalized_optional(self.system_version.clone()).is_some()
+            && normalized_optional(self.node_version.clone()).is_some()
+    }
+
     /// 是否走这个账号自己的线路（凭据级代理或绑定的代理资源）。这类账号的网络/传输故障
     /// 可能出在它自己的代理上，属于账号线路问题；走全局代理或直连时与具体账号无关。
     pub fn uses_dedicated_proxy(&self) -> bool {
@@ -1054,6 +1065,27 @@ mod tests {
         assert!(credential.supports_model(&[Some("claude-sonnet-4.6")]));
         credential.model_filter_mode = crate::model::model_support::ModelFilterMode::Denylist;
         assert!(!credential.supports_model(&[Some("claude-sonnet-4.6")]));
+    }
+
+    /// P1-3 画像自洽门（替代判据）：三项版本覆盖齐全才算独立画像。
+    #[test]
+    fn explicit_client_profile_complete_requires_all_three_overrides() {
+        let base = KiroCredentials {
+            kiro_version: Some(" 1.4.154 ".to_string()),
+            system_version: Some("darwin#24.6.0".to_string()),
+            node_version: Some("22.22.0".to_string()),
+            ..Default::default()
+        };
+        assert!(base.explicit_client_profile_complete());
+
+        let missing_node = KiroCredentials {
+            node_version: Some("  ".to_string()),
+            ..base.clone()
+        };
+        assert!(!missing_node.explicit_client_profile_complete());
+
+        let missing_all = KiroCredentials::default();
+        assert!(!missing_all.explicit_client_profile_complete());
     }
 
     #[test]
