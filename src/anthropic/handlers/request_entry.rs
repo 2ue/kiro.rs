@@ -460,7 +460,9 @@ async fn handle_messages_endpoint_inner(
     } else {
         None
     };
-    let mut screening_hits = if explicit_global {
+    let mut screening_hits = if explicit_global
+        || !runtime_config.request_screening.local_rules_enabled
+    {
         Vec::new()
     } else {
         match super::super::request_screening::inspect_scoped(

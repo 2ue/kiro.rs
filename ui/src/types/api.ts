@@ -3831,6 +3831,8 @@ export interface RequestScreeningConfig {
   globalPolicy?: GlobalScreeningPolicy
   schemaVersion?: 2
   rules: ScreeningRule[]
+  /** 关闭后跳过本地规则校验，直接进入审核阶段；默认开启。 */
+  localRulesEnabled?: boolean
   sessionProtection?: SessionProtectionConfig
   thirdPartyModeration: ThirdPartyModerationConfig
   moderationStages?: ModerationStage[]

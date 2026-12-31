@@ -283,6 +283,9 @@ impl RequestPoolScreening {
         if !self.applies(PoolSide::Local) {
             return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
         }
+        if !self.config.local_rules_enabled {
+            return json!({"decision":"disabled","hitCount":0,"ruleIds":[]});
+        }
         let Some(facts) = self.facts.get() else {
             return json!({"decision":"not_evaluated","hitCount":0,"ruleIds":[]});
         };
@@ -473,14 +476,18 @@ impl RequestPoolScreening {
             return Err("审查记录存储不可用".into());
         }
 
-        let mut hits = request_screening::inspect_scoped(
-            &self.body,
-            &self.config,
-            &self.route,
-            self.key.as_deref(),
-            protection.and_then(|p| p.downstream_user()),
-            false,
-        )?;
+        let mut hits = if self.config.local_rules_enabled {
+            request_screening::inspect_scoped(
+                &self.body,
+                &self.config,
+                &self.route,
+                self.key.as_deref(),
+                protection.and_then(|p| p.downstream_user()),
+                false,
+            )?
+        } else {
+            Vec::new()
+        };
         let guard = super::reasoning_guard::matched_clause(&self.body, self.guard);
         if let Some(clause) = &guard {
             hits.push(request_screening::reasoning_guard_hit(clause));
@@ -1230,8 +1237,33 @@ mod tests {
         );
         assert!(items.iter().any(|item| item["source"] == "screening_error"));
         assert!(!json!(items).to_string().contains("test-key"));
+        let (mut p, ctx) = make_policy(true, false, true, Block, Block, "normal");
+        Arc::get_mut(&mut p).unwrap().config.local_rules_enabled = false;
+        let control = p.gate(PoolSide::Local, Some(&ctx)).await.unwrap_err();
+        assert_eq!(control.cause, "third_party_moderation");
+        assert_eq!(control.to, Some(PoolSide::External));
+        assert_eq!(calls.load(Ordering::Relaxed), 6);
+        let metadata = p.metadata().unwrap();
+        assert_eq!(metadata["localScreening"]["decision"], "disabled");
+        assert!(
+            metadata["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|hit| hit["source"] == "third_party")
+        );
         task.abort();
         store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_rules_toggle_skips_local_rules_without_moderation() {
+        let mut p = policy(true, false, false, true, true);
+        Arc::get_mut(&mut p).unwrap().config.local_rules_enabled = false;
+        p.gate(PoolSide::Local, None).await.unwrap();
+        let metadata = p.metadata().unwrap();
+        assert_eq!(metadata["localScreening"]["decision"], "disabled");
+        assert_eq!(metadata["hits"], json!([]));
     }
 
     #[tokio::test]
