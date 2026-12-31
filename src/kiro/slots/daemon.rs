@@ -377,9 +377,17 @@ async fn handle_connection(state: Arc<DaemonState>, stream: tokio::net::UnixStre
                 .or_else(|| value.get("request_id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let mut flags = state.cancel_flags.lock();
-            if let Some(flag) = flags.get(request_id) {
-                flag.store(true, Ordering::SeqCst);
+            let cancelled = {
+                let flags = state.cancel_flags.lock();
+                match flags.get(request_id) {
+                    Some(flag) => {
+                        flag.store(true, Ordering::SeqCst);
+                        true
+                    }
+                    None => false,
+                }
+            };
+            if cancelled {
                 write_json_response(&mut write_half, 200, &json!({"ok": true})).await?;
             } else {
                 write_json_response(&mut write_half, 404, &json!({"ok": false})).await?;
