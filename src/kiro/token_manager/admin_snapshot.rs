@@ -459,9 +459,14 @@ pub(super) fn base_snapshot_from_entry(
         max_concurrent_requests: effective_max_concurrent_requests(
             entry,
             config.credential_max_concurrent_requests,
+            config.scheduling_jitter.band(),
         ),
         max_concurrent_requests_override: entry.credentials.max_concurrent_requests,
-        rpm: effective_rpm(entry, config.credential_rpm.unwrap_or(0)),
+        rpm: effective_rpm(
+            entry,
+            config.credential_rpm.unwrap_or(0),
+            config.scheduling_jitter.band(),
+        ),
         rpm_override: entry.credentials.rpm,
         rate_limit_auto_disable_enabled: entry.credentials.rate_limit_auto_disable_enabled(),
         warmup_remaining: entry.warmup_remaining,
@@ -569,21 +574,35 @@ pub(super) fn runtime_snapshot_from_entry(
             .unwrap_or(0),
         cooldown_reason,
         cooldowns,
-        rate_limited: entry_rate_limit_remaining(entry, config.credential_rpm.unwrap_or(0), now)
-            .is_some(),
+        rate_limited: entry_rate_limit_remaining(
+            entry,
+            config.credential_rpm.unwrap_or(0),
+            now,
+            config.scheduling_jitter.band(),
+        )
+        .is_some(),
         rate_limit_remaining_secs: entry_rate_limit_remaining(
             entry,
             config.credential_rpm.unwrap_or(0),
             now,
+            config.scheduling_jitter.band(),
         )
         .map(|duration| duration.as_secs().saturating_add(1))
         .unwrap_or(0),
         in_flight_requests: entry.in_flight_requests,
         oldest_in_flight_age_secs,
         newest_in_flight_idle_secs,
-        max_concurrent_requests: effective_max_concurrent_requests(entry, max_concurrent_requests),
+        max_concurrent_requests: effective_max_concurrent_requests(
+            entry,
+            max_concurrent_requests,
+            config.scheduling_jitter.band(),
+        ),
         max_concurrent_requests_override: entry.credentials.max_concurrent_requests,
-        rpm: effective_rpm(entry, config.credential_rpm.unwrap_or(0)),
+        rpm: effective_rpm(
+            entry,
+            config.credential_rpm.unwrap_or(0),
+            config.scheduling_jitter.band(),
+        ),
         rpm_override: entry.credentials.rpm,
         rate_limit_auto_disable_enabled: entry.credentials.rate_limit_auto_disable_enabled(),
         in_flight_lease_max_secs: lease_max_age

@@ -32,6 +32,9 @@ pub(crate) const MAX_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS: u64 = 3_600;
 pub(crate) const DEFAULT_TOKEN_REFRESH_BACKGROUND_LEAD_SECS: u64 = 600;
 pub(crate) const MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS: u64 = 60;
 pub(crate) const MAX_TOKEN_REFRESH_BACKGROUND_LEAD_SECS: u64 = 3_600;
+/// 后台 Token 刷新错峰抖动的默认上限（秒）。实际带宽会被钳制到
+/// `tokenRefreshBackgroundLeadSecs - 60`，保证刷新仍发生在过期前至少 60 秒。
+pub(crate) const DEFAULT_TOKEN_REFRESH_BACKGROUND_JITTER_MAX_SECS: u64 = 900;
 pub(crate) const DEFAULT_INVENTORY_RENEW_MIN_INTERVAL_SECS: u64 = 6 * 3_600;
 pub(crate) const MIN_INVENTORY_RENEW_MIN_INTERVAL_SECS: u64 = 3_600;
 pub(crate) const MAX_INVENTORY_RENEW_MIN_INTERVAL_SECS: u64 = 7 * 24 * 3_600;
@@ -5346,6 +5349,81 @@ pub enum PublicPoolFreeAccounts {
     Hide,
 }
 
+/// RPM/并发抖动带配置（实验项，默认关闭）。
+///
+/// `factor` 是抖动带宽占配置值的比例：每个凭据从其 id 确定性派生一个
+/// `-1.0..=1.0` 的偏移，生效值 = `round(配置值 × (1 + 偏移 × factor))`。
+/// `0` 值语义保持：配置值为 0（不限制）时抖动后仍为 0，非 0 值抖动后至少为 1。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulingJitterConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// 抖动带宽比例，0.0..=1.0，实际使用时钳制。默认 0.1（±10%）。
+    #[serde(default = "default_scheduling_jitter_factor")]
+    pub factor: f64,
+}
+
+impl Default for SchedulingJitterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            factor: default_scheduling_jitter_factor(),
+        }
+    }
+}
+
+impl SchedulingJitterConfig {
+    /// 返回实际生效的抖动带参数；关闭或 `factor <= 0` 时返回 `None`
+    /// （调用方对 `None` 走原路径，行为与未加抖动逐字节一致）。
+    pub fn band(&self) -> Option<Self> {
+        (self.enabled && self.factor > 0.0).then_some(*self)
+    }
+
+    /// 钳制后的抖动带宽比例。
+    pub fn clamped_factor(&self) -> f64 {
+        self.factor.clamp(0.0, 1.0)
+    }
+}
+
+/// 舰队级风控熔断配置（1h 滑窗防连坐，实验项，默认关闭）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FleetRiskBreakerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// 事故滑动窗口长度（秒）。默认 3600。
+    #[serde(default = "default_fleet_risk_breaker_window_secs")]
+    pub window_secs: u64,
+    /// 阈值下限。阈值 = max(minIncidents, 账号数 / accountDivisor)，默认 5。
+    #[serde(default = "default_fleet_risk_breaker_min_incidents")]
+    pub min_incidents: u32,
+    /// 阈值随账号数增长的比例分母，默认 10（即账号数的 1/10）。
+    #[serde(default = "default_fleet_risk_breaker_account_divisor")]
+    pub account_divisor: u32,
+}
+
+impl Default for FleetRiskBreakerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            window_secs: default_fleet_risk_breaker_window_secs(),
+            min_incidents: default_fleet_risk_breaker_min_incidents(),
+            account_divisor: default_fleet_risk_breaker_account_divisor(),
+        }
+    }
+}
+
+impl FleetRiskBreakerConfig {
+    /// 给定账号池规模时的触发阈值：`max(min_incidents, 账号数 / account_divisor)`，
+    /// 结果至少为 1。
+    pub fn threshold_for(&self, account_count: usize) -> usize {
+        let divisor = self.account_divisor.max(1) as usize;
+        let floor = self.min_incidents.max(1) as usize;
+        floor.max(account_count / divisor)
+    }
+}
+
 /// KNA 应用配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -5505,6 +5583,15 @@ pub struct Config {
     /// 新请求会优先调度到其他可用凭据。
     #[serde(default = "default_credential_max_concurrent_requests")]
     pub credential_max_concurrent_requests: u32,
+
+    /// RPM/并发抖动带（实验项，默认关闭）。
+    ///
+    /// 打开后，每个凭据生效的 `credentialRpm` 与 `credentialMaxConcurrentRequests`
+    /// 会在配置值上叠加一个由凭据 id 确定性派生的抖动带（±`factor`），用于打散
+    /// "全池使用同一组精确限流值" 的集群特征。抖动只改调度侧生效值，不回写凭据配置；
+    /// 同一凭据跨重启得到同一带宽偏移，多实例部署一致。
+    #[serde(default)]
+    pub scheduling_jitter: SchedulingJitterConfig,
 
     /// 管理端强制刷新账号信息时，对 Kiro 上游请求的最大并发数。
     ///
@@ -5799,6 +5886,20 @@ pub struct Config {
     /// 后台 Token 主动刷新提前量（秒）。
     #[serde(default = "default_token_refresh_background_lead_secs")]
     pub token_refresh_background_lead_secs: u64,
+
+    /// 后台 Token 刷新错峰抖动（实验项，默认关闭）。
+    ///
+    /// 打开后，后台主动刷新不再按统一的 `tokenRefreshBackgroundLeadSecs` 判定到期，
+    /// 而是给每个凭据叠加一个由凭据 id 确定性派生的提前量收缩（0..=jitterMaxSecs），
+    /// 把 "整池同时刷新" 的集群特征打散到提前量窗口内。带宽被钳制到
+    /// `tokenRefreshBackgroundLeadSecs - 60`，刷新仍保证发生在过期前至少 60 秒。
+    #[serde(default)]
+    pub token_refresh_background_jitter_enabled: bool,
+
+    /// 每凭据刷新提前量收缩的最大秒数。默认 900；实际生效带宽取
+    /// `min(jitterMaxSecs, tokenRefreshBackgroundLeadSecs - 60)`。
+    #[serde(default = "default_token_refresh_background_jitter_max_secs")]
+    pub token_refresh_background_jitter_max_secs: u64,
 
     /// 库存账号两次续期的最短间隔（秒）。库存账号不调用模型，续期只为保住 refreshToken，
     /// 不必跟着 access token 每小时轮换；续期与账号池共用后台开关和 Token 刷新限流。
@@ -6361,6 +6462,15 @@ pub struct Config {
     #[serde(default)]
     pub external_pools: ExternalPoolsConfig,
 
+    /// 舰队级风控熔断（1h 滑窗防连坐，实验项，默认关闭）。
+    ///
+    /// 打开后按滑动窗口统计风控类事故（上游风控禁用、CYBER 拒答、429 临时风控转冷却），
+    /// 同一凭据窗口内只计一次；事故数达到 `max(minIncidents, 账号数 / accountDivisor)` 时
+    /// 触发熔断：暂停后续自动隔离（风控禁用）动作并转人工，窗口内事故老化后自动恢复。
+    /// 与冷却体系、`localPoolCircuit` 完全解耦，不拦请求，只停自动隔离。
+    #[serde(default)]
+    pub fleet_risk_breaker: FleetRiskBreakerConfig,
+
     /// 与配置在同一行读取。新行尚未持久化时为 None，备份及文件不能指定数据库版本。
     #[serde(skip)]
     pub(crate) runtime_config_db_version: Option<i64>,
@@ -6751,6 +6861,26 @@ pub(crate) fn default_token_refresh_background_interval_secs() -> u64 {
 
 pub(crate) fn default_token_refresh_background_lead_secs() -> u64 {
     DEFAULT_TOKEN_REFRESH_BACKGROUND_LEAD_SECS
+}
+
+pub(crate) fn default_token_refresh_background_jitter_max_secs() -> u64 {
+    DEFAULT_TOKEN_REFRESH_BACKGROUND_JITTER_MAX_SECS
+}
+
+pub(crate) fn default_scheduling_jitter_factor() -> f64 {
+    0.1
+}
+
+pub(crate) fn default_fleet_risk_breaker_window_secs() -> u64 {
+    3_600
+}
+
+pub(crate) fn default_fleet_risk_breaker_min_incidents() -> u32 {
+    5
+}
+
+pub(crate) fn default_fleet_risk_breaker_account_divisor() -> u32 {
+    10
 }
 
 pub(crate) fn default_inventory_renew_min_interval_secs() -> u64 {
@@ -7721,6 +7851,7 @@ impl Default for Config {
             request_api_key_policies: Vec::new(),
             credential_rpm: default_credential_rpm(),
             credential_max_concurrent_requests: default_credential_max_concurrent_requests(),
+            scheduling_jitter: SchedulingJitterConfig::default(),
             credential_info_refresh_concurrency: default_credential_info_refresh_concurrency(),
             kiro_credit_unit_price_usd: None,
             credential_transient_cooldown_secs: default_credential_transient_cooldown_secs(),
@@ -7784,6 +7915,9 @@ impl Default for Config {
             token_refresh_background_interval_secs: default_token_refresh_background_interval_secs(
             ),
             token_refresh_background_lead_secs: default_token_refresh_background_lead_secs(),
+            token_refresh_background_jitter_enabled: false,
+            token_refresh_background_jitter_max_secs:
+                default_token_refresh_background_jitter_max_secs(),
             inventory_renew_min_interval_secs: default_inventory_renew_min_interval_secs(),
             inventory_renew_max_per_pass: default_inventory_renew_max_per_pass(),
             kiro_upstream_stream_retry_on_idle_timeout: true,
@@ -7891,6 +8025,7 @@ impl Default for Config {
             public_pool_view_enabled: false,
             public_pool_free_accounts: PublicPoolFreeAccounts::default(),
             external_pools: ExternalPoolsConfig::default(),
+            fleet_risk_breaker: FleetRiskBreakerConfig::default(),
             runtime_config_db_version: None,
             screening_change_id: None,
             config_path: None,
@@ -8439,6 +8574,101 @@ fn parse_env_bool(value: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ===== vm 一期 P1-4/P1-5/P1-8 开关默认值与 camelCase 往返 =====
+
+    #[test]
+    fn vm_p1_switches_default_to_disabled_and_keep_current_behavior() {
+        let config = Config::default();
+        assert!(!config.token_refresh_background_jitter_enabled);
+        assert_eq!(
+            config.token_refresh_background_jitter_max_secs,
+            DEFAULT_TOKEN_REFRESH_BACKGROUND_JITTER_MAX_SECS
+        );
+        assert!(!config.scheduling_jitter.enabled);
+        assert_eq!(config.scheduling_jitter.factor, 0.1);
+        assert!(
+            config.scheduling_jitter.band().is_none(),
+            "默认关闭时抖动带必须解析为 None"
+        );
+        assert!(!config.fleet_risk_breaker.enabled);
+        assert_eq!(config.fleet_risk_breaker.window_secs, 3_600);
+        assert_eq!(config.fleet_risk_breaker.min_incidents, 5);
+        assert_eq!(config.fleet_risk_breaker.account_divisor, 10);
+    }
+
+    #[test]
+    fn vm_p1_switches_round_trip_with_camel_case_keys() {
+        let config = Config::default();
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            json["tokenRefreshBackgroundJitterEnabled"],
+            serde_json::Value::Bool(false)
+        );
+        assert_eq!(
+            json["tokenRefreshBackgroundJitterMaxSecs"],
+            serde_json::json!(DEFAULT_TOKEN_REFRESH_BACKGROUND_JITTER_MAX_SECS)
+        );
+        assert_eq!(
+            json["schedulingJitter"]["enabled"],
+            serde_json::Value::Bool(false)
+        );
+        assert_eq!(json["schedulingJitter"]["factor"], serde_json::json!(0.1));
+        assert_eq!(
+            json["fleetRiskBreaker"]["enabled"],
+            serde_json::Value::Bool(false)
+        );
+        assert_eq!(
+            json["fleetRiskBreaker"]["windowSecs"],
+            serde_json::json!(3_600)
+        );
+        assert_eq!(
+            json["fleetRiskBreaker"]["minIncidents"],
+            serde_json::json!(5)
+        );
+        assert_eq!(
+            json["fleetRiskBreaker"]["accountDivisor"],
+            serde_json::json!(10)
+        );
+
+        let parsed: Config = serde_json::from_value(json).unwrap();
+        assert!(!parsed.token_refresh_background_jitter_enabled);
+        assert!(!parsed.scheduling_jitter.enabled);
+        assert!(!parsed.fleet_risk_breaker.enabled);
+    }
+
+    #[test]
+    fn vm_p1_switches_parse_explicit_overrides_and_partial_nested_objects() {
+        let mut json = serde_json::to_value(Config::default()).unwrap();
+        json["tokenRefreshBackgroundJitterEnabled"] = serde_json::json!(true);
+        json["tokenRefreshBackgroundJitterMaxSecs"] = serde_json::json!(300);
+        json["schedulingJitter"] = serde_json::json!({"enabled": true, "factor": 0.25});
+        json["fleetRiskBreaker"] = serde_json::json!({
+            "enabled": true,
+            "windowSecs": 1800,
+            "minIncidents": 7,
+            "accountDivisor": 8,
+        });
+        let parsed: Config = serde_json::from_value(json).unwrap();
+        assert!(parsed.token_refresh_background_jitter_enabled);
+        assert_eq!(parsed.token_refresh_background_jitter_max_secs, 300);
+        assert!(parsed.scheduling_jitter.enabled);
+        assert_eq!(parsed.scheduling_jitter.factor, 0.25);
+        assert!(parsed.scheduling_jitter.band().is_some());
+        assert!(parsed.fleet_risk_breaker.enabled);
+        assert_eq!(parsed.fleet_risk_breaker.window_secs, 1800);
+        assert_eq!(parsed.fleet_risk_breaker.threshold_for(80), 10);
+
+        // 嵌套对象缺省字段时回落到各自默认值。
+        let jitter: SchedulingJitterConfig =
+            serde_json::from_value(serde_json::json!({"enabled": true})).unwrap();
+        assert_eq!(jitter.factor, 0.1);
+        let breaker: FleetRiskBreakerConfig =
+            serde_json::from_value(serde_json::json!({"enabled": true})).unwrap();
+        assert_eq!(breaker.window_secs, 3_600);
+        assert_eq!(breaker.min_incidents, 5);
+        assert_eq!(breaker.account_divisor, 10);
+    }
 
     #[test]
     fn attribution_clean_turns_off_proxy_injections_and_model_downgrade() {

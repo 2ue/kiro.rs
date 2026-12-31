@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration as StdDuration, Instant};
 
-use crate::model::config::SubscriptionModelLists;
+use crate::model::config::{SchedulingJitterConfig, SubscriptionModelLists};
 
 use super::account_state::{CredentialEntry, ProxyResourceRuntime};
 use super::capacity::{
@@ -19,6 +19,7 @@ pub(super) fn min_dispatch_wait(
     now: Instant,
     global_rpm: u32,
     tiers: &SubscriptionModelLists,
+    jitter: Option<SchedulingJitterConfig>,
 ) -> Option<StdDuration> {
     entries
         .iter()
@@ -28,7 +29,7 @@ pub(super) fn min_dispatch_wait(
         .filter_map(|entry| {
             match (
                 entry_cooldown_remaining(entry, model, now),
-                entry_rate_limit_remaining(entry, global_rpm, now),
+                entry_rate_limit_remaining(entry, global_rpm, now, jitter),
             ) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (Some(a), None) => Some(a),
@@ -50,18 +51,20 @@ pub(super) fn concurrency_blocked_count(
     global_has_capacity: bool,
     request_weight_units: u32,
     tiers: &SubscriptionModelLists,
+    jitter: Option<SchedulingJitterConfig>,
 ) -> usize {
     entries
         .iter()
         .filter(|entry| {
             credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
                 && entry_cooldown_remaining(entry, model, now).is_none()
-                && entry_rate_limit_remaining(entry, global_rpm, now).is_none()
+                && entry_rate_limit_remaining(entry, global_rpm, now, jitter).is_none()
                 && (!global_has_capacity
                     || !entry_has_concurrency_capacity(
                         entry,
                         max_concurrent_requests,
                         request_weight_units,
+                        jitter,
                     ))
         })
         .count()
@@ -75,13 +78,14 @@ pub(super) fn rate_limit_blocked_count(
     now: Instant,
     global_rpm: u32,
     tiers: &SubscriptionModelLists,
+    jitter: Option<SchedulingJitterConfig>,
 ) -> usize {
     entries
         .iter()
         .filter(|entry| {
             credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
                 && entry_cooldown_remaining(entry, model, now).is_none()
-                && entry_rate_limit_remaining(entry, global_rpm, now).is_some()
+                && entry_rate_limit_remaining(entry, global_rpm, now, jitter).is_some()
         })
         .count()
 }
@@ -93,13 +97,16 @@ pub(super) fn effective_concurrency_range_for_candidates(
     excluded_ids: &HashSet<u64>,
     global_max_concurrent_requests: u32,
     tiers: &SubscriptionModelLists,
+    jitter: Option<SchedulingJitterConfig>,
 ) -> Option<(u32, u32)> {
     entries
         .iter()
         .filter(|entry| {
             credential_is_dispatch_candidate(proxy_resources, entry, model, excluded_ids, tiers)
         })
-        .map(|entry| effective_max_concurrent_requests(entry, global_max_concurrent_requests))
+        .map(|entry| {
+            effective_max_concurrent_requests(entry, global_max_concurrent_requests, jitter)
+        })
         .fold(None, |range, value| {
             Some(match range {
                 Some((min, max)) => (min.min(value), max.max(value)),
