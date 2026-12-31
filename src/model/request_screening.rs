@@ -70,6 +70,7 @@ pub enum ScreeningMatch {
     Keywords,
     Regex,
     RepeatedRequest,
+    Lanjie,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -421,6 +422,12 @@ pub struct ScreeningRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer_override: Option<bool>,
     pub match_type: ScreeningMatch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lanjie: Option<super::lanjie::Matcher>,
+    /// K1 key ID -> allowed downstream group IDs. Unlisted keys retain
+    /// normal screening. A missing group never silently exempts a request.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub downstream_groups: std::collections::BTreeMap<String, Vec<u64>>,
     pub scopes: Vec<ScreeningScope>,
     pub keyword_groups: Vec<Vec<String>>,
     pub patterns: Vec<String>,
@@ -431,6 +438,10 @@ pub struct ScreeningRule {
     /// text as well as the existing active-context view. Off preserves legacy matching.
     #[serde(skip_serializing_if = "is_false")]
     pub required_user_raw_full_match: bool,
+    /// Full-text exceptions apply only to a sole plain user task, with no
+    /// system, tools or history. They never suppress a separate rule.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plain_user_exceptions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_sequence: Option<ScreeningSequence>,
     pub exclusions: Vec<String>,
@@ -448,6 +459,22 @@ pub struct ScreeningRule {
     pub min_matches: usize,
     pub repeat_window_seconds: u64,
 }
+pub(crate) fn compile_plain_exception(pattern: &str) -> Result<regex::Regex, ()> {
+    if pattern.trim().is_empty() || pattern.len() > 4096 {
+        return Err(());
+    }
+    let re = regex::RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
+        .case_insensitive(true)
+        .size_limit(512 * 1024)
+        .dfa_size_limit(512 * 1024)
+        .build()
+        .map_err(|_| ())?;
+    if re.is_match("") {
+        return Err(());
+    }
+    Ok(re)
+}
+
 impl Default for ScreeningRule {
     fn default() -> Self {
         Self {
@@ -458,11 +485,14 @@ impl Default for ScreeningRule {
             action: ScreeningAction::Off,
             transfer_override: None,
             match_type: ScreeningMatch::Keywords,
+            lanjie: None,
+            downstream_groups: Default::default(),
             scopes: vec![ScreeningScope::System, ScreeningScope::CurrentUser],
             keyword_groups: vec![],
             patterns: vec![],
             required_user_patterns: vec![],
             required_user_raw_full_match: false,
+            plain_user_exceptions: vec![],
             required_sequence: None,
             exclusions: vec![],
             routes: vec![],
@@ -815,6 +845,14 @@ impl RequestScreeningUpdate {
                     .unwrap_or_else(|| {
                         serde_json::to_value(ScreeningRule::default()).expect("rule serializes")
                     });
+                // A paired fingerprint or gate is atomic. Never splice a new
+                // half into a predicate left over from a previous import.
+                if let Some(matcher) = update.get("lanjie") {
+                    base["lanjie"] = matcher.clone();
+                }
+                if let Some(groups) = update.get("downstreamGroups") {
+                    base["downstreamGroups"] = groups.clone();
+                }
                 merge(&mut base, update)?;
                 next.push(base);
             }
@@ -1321,6 +1359,14 @@ impl RequestScreeningConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.validated_matchers().map(drop)
+    }
+
+    pub(crate) fn validated_matchers(
+        &self,
+    ) -> Result<std::collections::HashMap<&str, super::lanjie::Compiled>, String> {
+        let mut imported = std::collections::HashMap::new();
+        let mut patterns = std::collections::HashMap::new();
         if let Some(global) = self.global_policy {
             global.validate()?;
         }
@@ -1345,6 +1391,23 @@ impl RequestScreeningConfig {
         }
         let mut ids = std::collections::HashSet::new();
         for r in &self.rules {
+            match (r.match_type, &r.lanjie) {
+                (ScreeningMatch::Lanjie, Some(matcher)) => {
+                    imported.insert(r.id.as_str(), matcher.compile(r, &mut patterns)?);
+                }
+                (ScreeningMatch::Lanjie, None) | (_, Some(_)) => {
+                    return Err(format!("规则 {} 的匹配方式与 Lanjie 条件不一致", r.id));
+                }
+                _ => {}
+            }
+            if r.downstream_groups.iter().any(|(key, groups)| {
+                key.trim().is_empty() || groups.is_empty() || groups.contains(&0)
+            }) {
+                return Err(format!(
+                    "规则 {} 的下游分组必须绑定请求 Key ID 和正整数分组",
+                    r.id
+                ));
+            }
             if let Some(sequence) = &r.required_sequence {
                 if r.scopes != vec![ScreeningScope::CurrentUser]
                     || r.match_type == ScreeningMatch::RepeatedRequest
@@ -1404,6 +1467,22 @@ impl RequestScreeningConfig {
                 || r.repeat_window_seconds > 3600
             {
                 return Err(format!("规则 {} 次数/时间窗无效", r.id));
+            }
+            if !r.plain_user_exceptions.is_empty() {
+                if !matches!(
+                    r.match_type,
+                    ScreeningMatch::Keywords | ScreeningMatch::Regex
+                ) || !r.scopes.contains(&ScreeningScope::CurrentUser)
+                {
+                    return Err(format!(
+                        "规则 {} 纯文本例外只适用于当前用户的关键词或正则",
+                        r.id
+                    ));
+                }
+                for pattern in &r.plain_user_exceptions {
+                    compile_plain_exception(pattern)
+                        .map_err(|_| format!("规则 {} 的纯文本例外无效", r.id))?;
+                }
             }
             if r.required_user_raw_full_match && r.required_user_patterns.is_empty() {
                 return Err(format!(
@@ -1488,7 +1567,7 @@ impl RequestScreeningConfig {
                 }
             }
         }
-        Ok(())
+        Ok(imported)
     }
 
     pub fn response_view(&self) -> RequestScreeningConfigResponse {

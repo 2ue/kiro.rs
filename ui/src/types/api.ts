@@ -3709,7 +3709,7 @@ export interface SubscriptionModelListsResponse {
 }
 
 export type ScreeningAction = 'off' | 'observe' | 'external_only' | 'block'
-export type ScreeningMatch = 'keywords' | 'regex' | 'repeated_request'
+export type ScreeningMatch = 'keywords' | 'regex' | 'repeated_request' | 'lanjie'
 export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_results'
 export interface ScreeningSequenceStep {
   source: 'user' | 'assistant' | 'tool_result'
@@ -3730,9 +3730,18 @@ export interface ScreeningRule {
   enabled?: boolean
   /** 命中后转池覆盖：继承全局 / 总是允许 / 禁止转池。 */
   transferOverride?: boolean | null
+  downstreamGroups?: Record<string, number[]>
+  lanjie?: {
+    unit: 'message'; match: 'all' | 'any'
+    conditions: unknown[]; require_current_user?: unknown[]
+    latest_user_history_only?: boolean; source_sha256?: string
+    require_current_user_sha256?: string; fingerprint_protocol?: string
+    exceptions?: unknown[]; not?: unknown[]; decode_base64?: boolean
+  } | null
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
   requiredUserPatterns?: string[]
   requiredUserRawFullMatch?: boolean
+  plainUserExceptions?: string[]
   requiredSequence?: ScreeningSequence | null
   routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
   ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null

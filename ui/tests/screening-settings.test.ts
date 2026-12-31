@@ -403,3 +403,26 @@ test('local screening rules have no configured rule, entry, or text capacity cap
   assert.equal(screeningProblem({ ...current, rules }), undefined)
   assert.equal(localPreviewConfig(current, rules).rules[640].id, 'rule-640')
 })
+
+test('import preserves an indivisible fingerprint pair, group binding and transfer policy', () => {
+  const entry = {
+    id: 'pair', name: '双指纹', matchType: 'lanjie', action: 'block', transferOverride: false,
+    scopes: ['system'], windowChars: 0, downstreamGroups: { partner: [5] },
+    ignoreQuoted: false, ignoreNegated: false, ignoreDiscussion: false,
+    lanjie: { unit: 'message', match: 'all', conditions: [], fingerprint_protocol: 'anthropic_messages',
+      source_sha256: 'a'.repeat(64), require_current_user_sha256: 'b'.repeat(64) },
+  }
+  const [rule] = importedRules(JSON.stringify([entry]))
+  assert.equal(ruleProblem(rule), undefined)
+  assert.equal(rule.transferOverride, false)
+  assert.deepEqual(rule.downstreamGroups, entry.downstreamGroups)
+  assert.deepEqual(rule.lanjie, entry.lanjie)
+  assert.equal(rule.action, 'block')
+  assert.match(ruleProblem({ ...rule, requireEmptySystem: true })!, /双指纹/)
+  assert.match(ruleProblem({ ...rule, downstreamGroups: { partner: [0] } })!, /下游分组/)
+  assert.match(ruleProblem({ ...rule, plainUserExceptions: ['example'] })!, /单轮纯文本/)
+  assert.match(ruleProblem({ ...rule, lanjie: { ...rule.lanjie!, source_sha256: '' } })!, /双指纹/)
+  const [replacement] = importedRules(JSON.stringify({ id: 'pair', keywordGroups: [['x']] }))
+  assert.equal(replacement.lanjie, null)
+  assert.deepEqual(replacement.downstreamGroups, {})
+})

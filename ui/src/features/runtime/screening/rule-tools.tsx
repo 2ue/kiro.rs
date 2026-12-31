@@ -32,13 +32,14 @@ export const initialSample = {
   sample: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 32, messages: [{ role: 'user', content: '你好' }] }, null, 2),
   endpoint: '/cc/v1/messages',
   keyId: '',
+  downstreamGroupId: '',
 }
 
 export function RulePreview({ config, edit, sample: value, setSample }: {
   config: RequestScreeningConfig; edit: (rule: string) => void
   sample: typeof initialSample; setSample: (value: typeof initialSample) => void
 }) {
-  const { sample, endpoint, keyId } = value
+  const { sample, endpoint, keyId, downstreamGroupId } = value
   const [result, setResult] = useState<PreviewResult>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,8 +52,12 @@ export function RulePreview({ config, edit, sample: value, setSample }: {
     try {
       const body = JSON.parse(sample)
       if (!Array.isArray(body?.messages)) return setError('试测请求需要包含 messages 数组。')
+      const group = downstreamGroupId.trim()
+      if (group && (!keyId.trim() || !/^[1-9][0-9]*$/.test(group) || !Number.isSafeInteger(Number(group))))
+        return setError('试测分组需要同时填写 Key ID 和有效的正整数分组 ID。')
       const { data } = await api.post<PreviewResult>(previewEndpoint, {
         config: localPreviewConfig(config), body, endpoint, keyId: keyId.trim() || null,
+        downstreamGroupId: group ? Number(group) : null,
       })
       setResult(data)
     } catch (e) { setError(e instanceof SyntaxError ? '请求 JSON 格式有误，请检查引号、括号和逗号。' : messageFor(e)) }
@@ -66,6 +71,9 @@ export function RulePreview({ config, edit, sample: value, setSample }: {
         <div className="grid min-w-0 gap-3 @lg:grid-cols-2">
           <Field label="试测路由"><Input aria-label="试测路由" value={endpoint} onChange={e => setSample({ ...value, endpoint: e.target.value })} /></Field>
           <Field label="Key 标识"><Input aria-label="试测 Key 标识" placeholder="选填，使用 Key ID" value={keyId} onChange={e => setSample({ ...value, keyId: e.target.value })} /></Field>
+          <Field label="下游分组 ID" hint="选填，仅对绑定试测 Key 的规则生效。留空保留完整审核。">
+            <Input aria-label="试测下游分组 ID" inputMode="numeric" value={downstreamGroupId} onChange={e => setSample({ ...value, downstreamGroupId: e.target.value })} />
+          </Field>
         </div>
         <Field label="试测请求 JSON" hint="使用 Anthropic Messages 格式。OpenAI 入口的请求会先转换成该格式。">
           <Textarea aria-label="试测请求 JSON" className="min-h-48 font-mono text-[13px]" value={sample} onChange={e => setSample({ ...value, sample: e.target.value })} />
@@ -106,7 +114,7 @@ export function RuleTransfer({ config, rule, apply, startWithJson }: {
   config: RequestScreeningConfig; rule?: ScreeningRule
   apply: (rules: ScreeningRule[], id: string) => void; startWithJson: boolean
 }) {
-  const [mode, setMode] = useState<PasteMode>(startWithJson || !rule ? 'json' : rule.matchType === 'regex' ? 'exclusions' : 'words')
+  const [mode, setMode] = useState<PasteMode>(startWithJson || !rule || rule.matchType === 'lanjie' ? 'json' : rule.matchType === 'regex' ? 'exclusions' : 'words')
   const [text, setText] = useState('')
   const [pending, setPending] = useState<ScreeningRule[]>()
   const [error, setError] = useState('')
@@ -142,7 +150,7 @@ export function RuleTransfer({ config, rule, apply, startWithJson }: {
   }
   return <>
     <Group title="导入规则" action={<Button size="sm" variant="outline" onClick={() => exportRules(config)}><Download />导出全部规则 JSON</Button>}>
-      {rule && <Choice label="粘贴模式" disabled={busy} value={mode}
+      {rule && rule.matchType !== 'lanjie' && <Choice label="粘贴模式" disabled={busy} value={mode}
         options={rule.matchType === 'regex' ? { exclusions: pasteLabels.exclusions, json: pasteLabels.json } as Record<PasteMode, string> : pasteLabels}
         onChange={v => { setMode(v); reset() }} />}
       <p className="break-words text-[13px] leading-5 text-muted-foreground">{mode === 'json'

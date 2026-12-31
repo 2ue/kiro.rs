@@ -293,6 +293,25 @@ export function feeProblem(fee: ProtectionSettings['handlingFee']) {
 export function ruleProblem(r: ScreeningRule) {
   if (!r.name.trim()) return '请填写规则名称'
   if (!r.scopes.length) return '至少选择一种检测范围'
+  if (Object.entries(r.downstreamGroups ?? {}).some(([key, groups]) =>
+    !key.trim() || !Array.isArray(groups) || !groups.length || groups.some(id => !Number.isSafeInteger(id) || id <= 0)))
+    return '下游分组须绑定 Key ID 并填写正整数分组 ID'
+  if (r.plainUserExceptions?.length && (!['keywords', 'regex'].includes(r.matchType) || !r.scopes.includes('current_user')))
+    return '单轮纯文本例外只适用于检测当前用户的关键词或正则规则'
+  if (r.matchType === 'lanjie') {
+    const m = r.lanjie
+    if (!m || m.unit !== 'message' || !Array.isArray(m.conditions)) return '请导入完整的 Lanjie 消息条件'
+    if (m.latest_user_history_only && (r.scopes.length !== 1 || r.scopes[0] !== 'user_history' || !m.require_current_user?.length))
+      return '最近一轮历史必须配合当前用户条件'
+    if (m.source_sha256 || m.require_current_user_sha256 || m.fingerprint_protocol) {
+      const sha = /^[a-f0-9]{64}$/
+      if (!sha.test(m.source_sha256 ?? '') || !sha.test(m.require_current_user_sha256 ?? '') ||
+        m.fingerprint_protocol !== 'anthropic_messages' || r.scopes.length !== 1 || r.scopes[0] !== 'system' ||
+        m.match !== 'all' || r.windowChars !== 0 || m.conditions.length || m.decode_base64 ||
+        r.requireEmptySystem || m.exceptions?.length || m.not?.length || m.require_current_user?.length)
+        return '双指纹须同时匹配系统和当前用户原文，且只适用于 Anthropic Messages'
+    } else if (!m.conditions.length) return '缺少消息匹配条件'
+  } else if (r.lanjie) return '匹配方式与导入的消息条件不一致'
   if (r.matchType === 'keywords' && !r.keywordGroups.length) return '请填写关键词组合'
   if (r.keywordGroups.some(g => !g.length)) return '每组至少需要一个关键词'
   if (r.matchType === 'regex' && !r.patterns.length) return '请填写正则表达式'
@@ -405,7 +424,7 @@ export function importedRules(text: string) {
   if (!Array.isArray(entries)) throw new Error('rules 必须是数组')
   return entries.map(entry => {
     if (!entry || typeof entry.id !== 'string' || !entry.id) throw new Error('每条规则都需要 ID')
-    return fullRule({ requiredUserPatterns: [], requiredUserRawFullMatch: false, requiredSequence: null, ...entry })
+    return fullRule({ lanjie: null, downstreamGroups: {}, plainUserExceptions: [], requiredUserPatterns: [], requiredUserRawFullMatch: false, requiredSequence: null, ...entry })
   })
 }
 

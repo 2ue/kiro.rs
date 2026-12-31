@@ -174,6 +174,7 @@ pub(crate) struct RequestPoolScreening {
     guard: ReasoningExtractionGuard,
     route: String,
     key: Option<String>,
+    downstream_group: Option<u64>,
     request_id: String,
     allowed_local: bool,
     allowed_external: bool,
@@ -205,7 +206,32 @@ impl RequestPoolScreening {
         allowed_local: bool,
         allowed_external: bool,
     ) -> Arc<Self> {
+        Self::new_with_group(
+            config,
+            body,
+            guard,
+            route,
+            key,
+            request_id,
+            allowed_local,
+            allowed_external,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_group(
+        config: RequestScreeningConfig,
+        body: Bytes,
+        guard: ReasoningExtractionGuard,
+        route: String,
+        key: Option<String>,
+        request_id: String,
+        allowed_local: bool,
+        allowed_external: bool,
+        downstream_group: Option<u64>,
+    ) -> Arc<Self> {
         Arc::new(Self {
+            downstream_group,
             config,
             body,
             guard,
@@ -375,7 +401,7 @@ impl RequestPoolScreening {
         let facts = self.facts.get()?;
         let mut forbid = false;
         for hit in &facts.hits {
-            if hit.action != ScreeningAction::Block {
+            if !blocking_hit(hit) {
                 continue;
             }
             let Some(rule) = self
@@ -483,6 +509,7 @@ impl RequestPoolScreening {
                 &self.route,
                 self.key.as_deref(),
                 protection.and_then(|p| p.downstream_user()),
+                self.downstream_group,
                 false,
             )?
         } else {
@@ -1263,6 +1290,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lanjie_handoff_obeys_side_route_commit_and_per_rule_switches() {
+        for side in [PoolSide::Local, PoolSide::External] {
+            for mode in [
+                "transfer",
+                "disabled",
+                "both",
+                "deny",
+                "override",
+                "route",
+                "committed",
+                "unsafe",
+                "observe",
+            ] {
+                let mut screening = policy(
+                    side == PoolSide::Local || mode == "both",
+                    side == PoolSide::External || mode == "both",
+                    !matches!(mode, "disabled" | "both"),
+                    side == PoolSide::Local || mode != "route",
+                    side == PoolSide::External || mode != "route",
+                );
+                let gate = Arc::get_mut(&mut screening).unwrap();
+                gate.body = Bytes::from_static(
+                    br#"{"system":"A\nB ","messages":[{"role":"user","content":"Task"}]}"#,
+                );
+                gate.config.rules = vec![request_screening::lanjie_tests::paired()];
+                gate.config
+                    .session_protection
+                    .non_retryable_local_interception = true;
+                gate.config.observe_only = mode == "observe";
+                if mode == "deny" {
+                    gate.config.rules[0].transfer_override = Some(false);
+                }
+                if mode == "override" {
+                    gate.config
+                        .global_policy
+                        .as_mut()
+                        .unwrap()
+                        .transfer_on_local_rule = false;
+                    gate.config.rules[0].transfer_override = Some(true);
+                }
+                if mode == "committed" {
+                    gate.public_committed.store(true, Ordering::Release);
+                }
+                if mode == "unsafe" {
+                    gate.mark_replay_unsafe();
+                }
+                if mode != "both" {
+                    gate.gate(side.other(), None).await.unwrap();
+                    assert!(gate.facts.get().is_none());
+                }
+                let result = gate.gate(side, None).await;
+                if mode == "observe" {
+                    assert!(result.is_ok());
+                    continue;
+                }
+                let decision = result.unwrap_err();
+                assert_eq!(decision.cause, "local_rule");
+                if matches!(mode, "transfer" | "override") {
+                    assert_eq!(decision.to, Some(side.other()));
+                    gate.mark_handoff_handled();
+                    gate.gate(side.other(), None).await.unwrap();
+                    assert_eq!(
+                        gate.gate(side, None).await.unwrap_err().receipt_id,
+                        decision.receipt_id
+                    );
+                } else {
+                    assert_eq!(decision.to, None, "{mode}");
+                    let response = decision.response("test");
+                    assert_eq!(response.status(), 400);
+                    assert_eq!(response.headers()["x-should-retry"], "false");
+                    assert_eq!(
+                        response.headers()["x-error-code"],
+                        "local_screening_rule_blocked"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn monotone_single_side_handoff_and_frozen_gate() {
         for source in [PoolSide::Local, PoolSide::External] {
             let mut p = policy(
@@ -1516,15 +1623,19 @@ mod tests {
             );
         }
 
-        let mut external_only = policy(true, false, true, true, true);
-        Arc::get_mut(&mut external_only).unwrap().config.rules[0].action =
-            ScreeningAction::ExternalOnly;
-        let control = external_only.gate(PoolSide::Local, None).await.unwrap_err();
-        assert_eq!(control.cause, "local_rule");
-        assert_eq!(control.to, Some(PoolSide::External));
-        let evidence = external_only.metadata().unwrap();
-        assert_eq!(evidence["terminalBlockEnforced"], false);
-        assert_eq!(evidence["riskFallbackEligible"], true);
+        for fallback in [false, true] {
+            let mut external_only = policy(true, false, fallback, true, true);
+            Arc::get_mut(&mut external_only).unwrap().config.rules[0].action =
+                ScreeningAction::ExternalOnly;
+            let control = external_only.gate(PoolSide::Local, None).await.unwrap_err();
+            assert_eq!(control.cause, "local_rule");
+            assert_eq!(control.to, fallback.then_some(PoolSide::External));
+            let evidence = external_only.metadata().unwrap();
+            // external_only always stops use of the inspected local side.
+            // A permitted single-side fallback is the only continuation.
+            assert_eq!(evidence["terminalBlockEnforced"], false);
+            assert_eq!(evidence["riskFallbackEligible"], fallback);
+        }
     }
 
     #[tokio::test]
