@@ -399,26 +399,33 @@ impl RequestPoolScreening {
     /// an allow wins over the global switch, otherwise the global switch rules.
     fn rule_transfer_override(&self) -> Option<bool> {
         let facts = self.facts.get()?;
-        let mut forbid = false;
+        let mut allow = false;
         for hit in &facts.hits {
             if !blocking_hit(hit) {
                 continue;
             }
-            let Some(rule) = self
-                .config
-                .rules
-                .iter()
-                .find(|rule| rule.id == hit.rule || hit.rule.ends_with(&rule.name))
-            else {
+            let Some(rule) = self.config.rules.iter().find(|rule| rule.id == hit.rule) else {
                 continue;
             };
             match rule.transfer_override {
                 Some(false) => return Some(false),
-                Some(true) => forbid = true,
+                Some(true) => allow = true,
                 None => {}
             }
         }
-        forbid.then_some(true)
+        allow.then_some(true)
+    }
+
+    fn route_allowed(&self, side: PoolSide) -> bool {
+        match side {
+            PoolSide::Local => self.allowed_local,
+            PoolSide::External => self.allowed_external,
+        }
+    }
+
+    fn safe_to_handoff(&self) -> bool {
+        !self.public_committed.load(Ordering::Acquire)
+            && !self.replay_unsafe.load(Ordering::Acquire)
     }
 
     pub fn control(
@@ -433,10 +440,7 @@ impl RequestPoolScreening {
         }
         let global = self.config.global_policy.unwrap_or_default();
         let target = from.other();
-        let target_allowed = match target {
-            PoolSide::Local => self.allowed_local,
-            PoolSide::External => self.allowed_external,
-        };
+        let target_allowed = self.route_allowed(target);
         let block_rule_ids = self.local_block_rule_ids(from, cause);
         let rule_override = self.rule_transfer_override();
         let signal_transfer = transfer_allowed_for(cause, &risk, &global, rule_override);
@@ -446,8 +450,7 @@ impl RequestPoolScreening {
             && global.risk_fallback_enabled
             && signal_transfer
             && target_allowed
-            && !self.public_committed.load(Ordering::Acquire)
-            && !self.replay_unsafe.load(Ordering::Acquire);
+            && self.safe_to_handoff();
         let terminal_block = !transfer && !block_rule_ids.is_empty();
         let terminal_block_rule_ids = if terminal_block {
             block_rule_ids
@@ -609,6 +612,8 @@ impl RequestPoolScreening {
             };
             let transfer_target = if failure_action
                 == ScreeningEvaluationFailureAction::TransferFallback
+                && self.route_allowed(side.other())
+                && self.safe_to_handoff()
                 && self
                     .config
                     .global_policy
@@ -652,6 +657,7 @@ impl RequestPoolScreening {
                 if let Some(existing) = &state.pending {
                     return Err(existing.clone());
                 }
+                state.target = transfer_target;
                 state.metadata = Some(metadata.clone());
                 state.pending = Some(control.clone());
             }
@@ -1290,6 +1296,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lanjie_incomplete_match_preserves_definite_pool_restrictions() {
+        for side in [PoolSide::Local, PoolSide::External] {
+            for deny in [false, true] {
+                let mut screening = policy(
+                    side == PoolSide::Local,
+                    side == PoolSide::External,
+                    true,
+                    true,
+                    true,
+                );
+                let gate = Arc::get_mut(&mut screening).unwrap();
+                gate.config.evaluation_failure_action = ScreeningEvaluationFailureAction::Allow;
+                gate.config.rules[0].action = ScreeningAction::ExternalOnly;
+                gate.config.rules[0].transfer_override = Some(!deny);
+                gate.config
+                    .rules
+                    .push(request_screening::lanjie_tests::paired());
+                // The native rule is certain. The independent fingerprint cannot
+                // establish the original text of a block with additional fields.
+                gate.body = Bytes::from_static(
+                    br#"{"system":"A\nB ","messages":[{"role":"user","content":[{"type":"text","text":"screeningfixture","extra":true}]}]}"#,
+                );
+                let decision = gate.gate(side, None).await.unwrap_err();
+                assert_eq!(decision.cause, "local_rule");
+                assert_eq!(decision.to, (!deny).then_some(side.other()));
+                assert_eq!(
+                    gate.facts.get().unwrap().hits[0].action,
+                    ScreeningAction::ExternalOnly
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn lanjie_handoff_uses_exact_rule_id_even_if_another_name_is_a_suffix() {
+        let mut screening = policy(true, false, true, true, true);
+        let gate = Arc::get_mut(&mut screening).unwrap();
+        gate.config.rules[0].name = "ture".into();
+        gate.config.rules[0].transfer_override = Some(true);
+        let mut imported = request_screening::lanjie_tests::paired();
+        imported.transfer_override = Some(false);
+        gate.config.rules.push(imported);
+        gate.body = Bytes::from_static(
+            br#"{"system":"A\nB ","messages":[{"role":"user","content":"Task"}]}"#,
+        );
+        let decision = gate.gate(PoolSide::Local, None).await.unwrap_err();
+        assert_eq!(decision.cause, "local_rule");
+        assert_eq!(decision.to, None);
+    }
+
+    #[tokio::test]
     async fn lanjie_handoff_obeys_side_route_commit_and_per_rule_switches() {
         for side in [PoolSide::Local, PoolSide::External] {
             for mode in [
@@ -1545,7 +1602,26 @@ mod tests {
         let control = screening.gate(PoolSide::Local, None).await.unwrap_err();
         assert_eq!(control.cause, "evaluation_unavailable_transfer");
         assert_eq!(control.to, Some(PoolSide::External));
+        assert_eq!(screening.target(), control.to);
         assert_eq!(control.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        for boundary in ["route", "committed", "unsafe"] {
+            let mut gate = policy(true, false, true, true, boundary != "route");
+            let gate = Arc::get_mut(&mut gate).unwrap();
+            gate.config.evaluation_failure_action =
+                ScreeningEvaluationFailureAction::TransferFallback;
+            if boundary == "committed" {
+                gate.public_committed.store(true, Ordering::Release);
+            }
+            if boundary == "unsafe" {
+                gate.mark_replay_unsafe();
+            }
+            inject_error(gate).await;
+            let control = gate.gate(PoolSide::Local, None).await.unwrap_err();
+            assert_eq!(control.to, None, "{boundary}");
+            assert_eq!(gate.target(), None, "{boundary}");
+            assert_eq!(control.cause, "evaluation_unavailable");
+        }
 
         // Both sides inspected: transfer has no free target and stays on 503.
         let mut screening = policy(true, true, true, true, true);

@@ -1271,8 +1271,14 @@ pub(crate) fn inspect_scoped(
             }
         }
     }
+    // An independent incomplete check cannot erase a definite stop on the
+    // inspected side. Without a global gate, external_only only restricts
+    // routing, so keep the legacy evaluation failure for that case.
     if let Some(error) = incomplete
-        && !hits.iter().any(|h| h.action == ScreeningAction::Block)
+        && !hits.iter().any(|h| {
+            h.action == ScreeningAction::Block
+                || (config.global_policy.is_some() && h.action == ScreeningAction::ExternalOnly)
+        })
     {
         return Err(error);
     }
