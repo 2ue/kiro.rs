@@ -22,7 +22,7 @@ Anthropic 请求不经过槽位分支。开启后：
 
 ```bash
 cd deploy/phase2
-KIRO_RS_VERSION=0.0.355 docker compose -f docker-compose.phase2.yml up -d
+KIRO_RS_VERSION=0.0.356 docker compose -f docker-compose.phase2.yml up -d
 ```
 
 注意 compose 中 `/run/kiro/slots` 与 `/var/lib/kiro-rs/slots` 按宿主同路径挂载：编排器写入

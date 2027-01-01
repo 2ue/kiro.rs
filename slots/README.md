@@ -41,7 +41,7 @@ P2-5 环境画像物化）的容器侧资产。与网关代码同仓发布，镜
 ```bash
 # 需要先有网关镜像（提供 /app/kiro-rs）或指定本地构建的网关镜像
 docker build -f slots/Dockerfile.slot \
-  --build-arg KIRO_RS_IMAGE=ghcr.io/2ue/kiro-rs-vm:0.0.355 \
+  --build-arg KIRO_RS_IMAGE=ghcr.io/2ue/kiro-rs-vm:0.0.356 \
   -t kiro-slot-base:3.14.0 .
 ```
 

@@ -127,7 +127,7 @@ schedule_reason`，并产生 `slot_events` 流水。`reconcile_once` 周期执�
 ## 4. 独立发布（forced-main 形态）
 
 - 分支：`vm-main`（从 main 拉出并合入一期 `vm-phase1-profile-p1`），不合并 main。
-- 版本：`Cargo.toml` / `Cargo.lock` 的 `kiro-rs` 版本 bump（当前 `0.0.355`），tag 必须为
+- 版本：`Cargo.toml` / `Cargo.lock` 的 `kiro-rs` 版本 bump（当前 `0.0.356`），tag 必须为
   `vm-vMAJOR.MINOR.PATCH` 且与 Cargo 版本一致。
 - 工作流：`.github/workflows/docker-build-vm.yaml`
   - `validate-version` 校验 `vm-vX.Y.Z` 与 Cargo 版本一致；

@@ -24,7 +24,7 @@ name: kiro-rs-vm-phase2
 
 services:
   kiro-rs:
-    image: ${KIRO_RS_IMAGE:-ghcr.io/2ue/kiro-rs-vm}:${KIRO_RS_VERSION:-0.0.355}
+    image: ${KIRO_RS_IMAGE:-ghcr.io/2ue/kiro-rs-vm}:${KIRO_RS_VERSION:-0.0.356}
     container_name: kiro-rs-vm
     restart: unless-stopped
     ports:
