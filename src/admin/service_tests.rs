@@ -606,6 +606,31 @@ fn batch_import_tags_apply_only_when_credential_has_no_tags() {
 }
 
 #[test]
+fn batch_import_vm_enabled_applies_only_when_credential_has_no_override() {
+    let defaults = BatchCredentialImportDefaults {
+        vm_enabled: Some(false),
+        ..Default::default()
+    };
+
+    let without_override: AddCredentialRequest =
+        serde_json::from_value(serde_json::json!({ "kiroApiKey": "ksk_without_vm" })).unwrap();
+    assert_eq!(
+        apply_batch_import_defaults(without_override, &defaults, None).vm_enabled,
+        Some(false)
+    );
+
+    let with_true: AddCredentialRequest = serde_json::from_value(serde_json::json!({
+        "kiroApiKey": "ksk_with_vm",
+        "vmEnabled": true
+    }))
+    .unwrap();
+    assert_eq!(
+        apply_batch_import_defaults(with_true, &defaults, None).vm_enabled,
+        Some(true)
+    );
+}
+
+#[test]
 fn batch_import_proxy_ids_are_deduplicated_preserving_order() {
     assert_eq!(
         normalized_batch_proxy_resource_ids(&[3, 1, 3, 2, 1]),
@@ -1260,6 +1285,7 @@ pub(in crate::admin) fn credential_item(
         forced_target_model: None,
         supported_models: Vec::new(),
         tags: Vec::new(),
+        vm_enabled: true,
         has_proxy: false,
         proxy_url: None,
         proxy_username: None,
@@ -1433,6 +1459,7 @@ fn credential_list_default_sort_matches_the_full_sort_without_runtime_state() {
             email: credential.email.clone(),
             subscription_title: credential.subscription_title.clone(),
             tags: credential.tags.clone(),
+            vm_enabled: credential.vm_enabled,
             model_filter_mode: Default::default(),
             forced_target_model: credential.forced_target_model.clone(),
             supported_models: credential.supported_models.clone(),

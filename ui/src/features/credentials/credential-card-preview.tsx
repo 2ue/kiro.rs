@@ -97,6 +97,7 @@ function card(overrides: Partial<CredentialStatusItem>): CredentialStatusItem {
     unpricedRequests: 0,
     rpm: 100,
     rateLimitAutoDisableEnabled: true,
+    vmEnabled: true,
     ...overrides,
   }
 }
@@ -206,6 +207,7 @@ const GROUPS: ScenarioGroup[] = [
           proxyResourceName: 'hk-residential-1',
           supportedModels: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5'],
           rateLimitAutoDisableEnabled: false,
+          vmEnabled: false,
           hasProfileArn: true,
           maxConcurrentRequests: 0,
           rpm: 0,

@@ -829,6 +829,26 @@ export function CredentialsPage() {
     }
   }
 
+  const batchSetVmEnabled = async (enabled: boolean) => {
+    if (batchRefreshing || batchUpdateCredentials.isPending) return
+    const ids = Array.from(selectedIds)
+    if (!ids.length) return
+    const action = enabled ? '开启' : '关闭'
+    if (!await confirmDialog({ title: `批量${action} VM 槽位`, message: `将${action}选中的 ${ids.length} 个账号的 VM 槽位。`, confirmText: `确认${action}`, tone: enabled ? 'default' : 'danger' })) return
+    setBatchRefreshing(true)
+    try {
+      const result = await batchUpdateCredentials.mutateAsync({ ids, vmEnabled: enabled })
+      const failedIds = new Set(result.items.filter((item) => !item.ok).map((item) => item.id))
+      setSelectedIds(failedIds)
+      if (!result.failed) toast.success(`已${action} ${result.success} 个账号的 VM 槽位`)
+      else toast.warning(`${action} VM：成功 ${result.success}，失败 ${result.failed}；${result.items.find((item) => !item.ok)?.error || ''}`)
+    } catch (error) {
+      toast.error(`批量${action} VM 失败：${extractErrorMessage(error)}`)
+    } finally {
+      setBatchRefreshing(false)
+    }
+  }
+
   const batchResetFailure = async () => {
     if (batchRefreshing) return
     const ids = Array.from(selectedIds).filter((id) => (currentCredentials.find((c) => c.id === id)?.failureCount || 0) > 0)
@@ -1346,6 +1366,17 @@ export function CredentialsPage() {
             <Button variant="outline" size="xs" onClick={() => void batchSetDisabled(true)} disabled={batchRefreshing || batchUpdateCredentials.isPending}>
               <Power className="h-3.5 w-3.5" />禁用 ({selectedIds.size})
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="xs" disabled={batchRefreshing || batchUpdateCredentials.isPending}>
+                  <Server className="h-3.5 w-3.5" />VM 槽位
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onSelect={() => void batchSetVmEnabled(true)}>开启 VM ({selectedIds.size})</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void batchSetVmEnabled(false)}>关闭 VM ({selectedIds.size})</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button variant="outline" size="xs" onClick={() => setMoveToInventory({ ids: Array.from(selectedIds) })} disabled={batchRefreshing}>
               <Archive className="h-3.5 w-3.5" />移入库存 ({selectedIds.size})
             </Button>

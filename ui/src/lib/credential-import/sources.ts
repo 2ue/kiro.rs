@@ -258,6 +258,7 @@ function finishAccount(
   credential.rpm = asCount(field('rpm'))
   credential.endpoint = asString(field('endpoint')) ?? credential.endpoint
   credential.enableOverageAfterImport = asBoolean(field('enableOverageAfterImport'))
+  credential.vmEnabled = asBoolean(field('vmEnabled'))
 
   const sourceStatus = accountStatus(item)
   const disabledFlag = asBoolean(pick(item, 'disabled'))

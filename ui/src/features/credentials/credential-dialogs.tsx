@@ -136,6 +136,7 @@ export interface CredentialParameterDefaults {
   proxyUsername: string
   proxyPassword: string
   enableOverageAfterImport: boolean
+  vmEnabled: boolean
   tags: string[]
 }
 
@@ -161,12 +162,13 @@ export function initialParameterDefaults(): CredentialParameterDefaults {
     proxyUsername: '',
     proxyPassword: '',
     enableOverageAfterImport: false,
+    vmEnabled: true,
     tags: [],
   }
 }
 
 function initialCredentialForm() {
-  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', kiroVersion: '', systemVersion: '', nodeVersion: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, tags: [] as string[] }
+  return { authMethod: 'social' as AuthMethod, refreshToken: '', kiroApiKey: '', profileArn: '', region: '', authRegion: '', apiRegion: '', clientId: '', clientSecret: '', tokenEndpoint: '', issuerUrl: '', scopes: '', email: '', provider: '', priority: '0', fast: '', maxConcurrentRequests: '', disabled: 'false', machineId: '', kiroVersion: '', systemVersion: '', nodeVersion: '', proxyUrl: '', proxyUsername: '', proxyPassword: '', proxyResourceId: '', endpoint: '', enableOverageAfterImport: false, vmEnabled: true, tags: [] as string[] }
 }
 
 function formFromCredential(c: AddCredentialRequest) {
@@ -187,6 +189,7 @@ function formFromCredential(c: AddCredentialRequest) {
     proxyPassword: c.proxyPassword || '', proxyResourceId: c.proxyResourceId ? String(c.proxyResourceId) : '',
     endpoint: c.endpoint || '',
     enableOverageAfterImport: c.enableOverageAfterImport === true,
+    vmEnabled: c.vmEnabled !== false,
     tags: c.tags || [],
   }
 }
@@ -254,6 +257,7 @@ export function mergeCredentialDefaults(
     nodeVersion: optionalTrimmed(cred.nodeVersion) || optionalTrimmed(defaults.nodeVersion),
     endpoint: optionalTrimmed(cred.endpoint) || optionalTrimmed(defaults.endpoint),
     enableOverageAfterImport: typeof cred.enableOverageAfterImport === 'undefined' || cred.enableOverageAfterImport === null ? defaults.enableOverageAfterImport : cred.enableOverageAfterImport,
+    vmEnabled: typeof cred.vmEnabled === 'boolean' ? cred.vmEnabled : defaults.vmEnabled,
     proxyResourceId,
     proxyUrl: optionalTrimmed(cred.proxyUrl) || (useProxyResource || !defaultDirect ? undefined : optionalTrimmed(defaults.proxyUrl)),
     proxyUsername: optionalTrimmed(cred.proxyUsername) || (useProxyResource || !defaultDirect ? undefined : optionalTrimmed(defaults.proxyUsername)),
@@ -277,6 +281,7 @@ export function parameterDefaultsToImportDefaults(defaults: CredentialParameterD
     apiRegion: optionalTrimmed(defaults.apiRegion),
     endpoint: optionalTrimmed(defaults.endpoint),
     enableOverageAfterImport: defaults.enableOverageAfterImport,
+    vmEnabled: defaults.vmEnabled,
     tags: defaults.tags,
     ...(defaults.proxyMode === 'round_robin'
       ? { proxyResourceIds: defaults.proxyResourceIds.map(Number).filter(Number.isFinite) }
@@ -356,7 +361,7 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
   /** Hide the proxy fields when every account already brings a usable proxy. */
   hideProxy?: boolean
 }) {
-  type StringDefaultKey = Exclude<keyof CredentialParameterDefaults, 'enableOverageAfterImport' | 'proxyMode' | 'proxyResourceIds' | 'tags'>
+  type StringDefaultKey = Exclude<keyof CredentialParameterDefaults, 'enableOverageAfterImport' | 'vmEnabled' | 'proxyMode' | 'proxyResourceIds' | 'tags'>
   const update = (key: StringDefaultKey, value: string) => onChange({ ...defaults, [key]: value })
   return (
     <div className="@container space-y-4">
@@ -418,6 +423,15 @@ export function CredentialParameterDefaultsPanel({ defaults, onChange, proxyReso
               onCheckedChange={(v) => onChange({ ...defaults, enableOverageAfterImport: Boolean(v) })}
             />
             导入后尝试开启超额
+          </label>
+          <label className="flex items-center gap-2 text-sm @md:col-span-2 @3xl:col-span-3">
+            <Checkbox
+              id="default-vm-enabled"
+              checked={defaults.vmEnabled}
+              disabled={disabled}
+              onCheckedChange={(v) => onChange({ ...defaults, vmEnabled: Boolean(v) })}
+            />
+            默认开启 VM 槽位
           </label>
         </div>
       </FormSection>
@@ -551,6 +565,7 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
       proxyPassword: form.proxyPassword.trim() || undefined,
       endpoint: form.endpoint.trim() || undefined,
       enableOverageAfterImport: form.enableOverageAfterImport,
+      vmEnabled: form.vmEnabled,
       tags: form.tags,
     }, {
       onSuccess: async (data) => {
@@ -598,6 +613,13 @@ export function AddCredentialModal({ open, onClose }: { open: boolean; onClose: 
             onCheckedChange={(v) => setForm((prev) => ({ ...prev, enableOverageAfterImport: Boolean(v) }))}
           />
           <label htmlFor="add-enable-overage" className="text-sm cursor-pointer">添加后尝试开启超额</label>
+          <Checkbox
+            id="add-vm-enabled"
+            checked={form.vmEnabled}
+            disabled={add.isPending}
+            onCheckedChange={(v) => setForm((prev) => ({ ...prev, vmEnabled: Boolean(v) }))}
+          />
+          <label htmlFor="add-vm-enabled" className="text-sm cursor-pointer">开启 VM 槽位</label>
         </div>
 
         <FieldGrid>
@@ -980,7 +1002,8 @@ export function BatchEditCredentialsModal({ open, ids, onClose, onDone }: {
   })
   const [proxyAssignment, setProxyAssignment] = useState<ProxyAssignmentValue>(() => initialProxyAssignment('round_robin'))
   const [rateLimitAutoDisableEnabled, setRateLimitAutoDisableEnabled] = useState(true)
-  const [enableFields, setEnableFields] = useState({ priority: false, fast: false, routePolicy: false, concurrency: false, rpm: false, rateLimitAutoDisable: false, proxy: false, regions: false, modelFilter: false, forcedTarget: false })
+  const [vmEnabledEnabled, setVmEnabledEnabled] = useState(true)
+  const [enableFields, setEnableFields] = useState({ priority: false, fast: false, routePolicy: false, concurrency: false, rpm: false, rateLimitAutoDisable: false, vmEnabled: false, proxy: false, regions: false, modelFilter: false, forcedTarget: false })
   const [routeModeDraft, setRouteModeDraft] = useState<ExternalPoolRouteMode>('allow_all')
   const [routeRulesDraft, setRouteRulesDraft] = useState<string[]>([])
   const scenarioOptions = useQuery({ queryKey: ['route-scenario-options'], queryFn: getRouteScenarioOptions, enabled: open })
@@ -994,7 +1017,8 @@ export function BatchEditCredentialsModal({ open, ids, onClose, onDone }: {
       setFields({ priority: '', fast: '', concurrency: '', rpm: '', region: '', authRegion: '', apiRegion: '' })
       setProxyAssignment(initialProxyAssignment('round_robin'))
       setRateLimitAutoDisableEnabled(true)
-      setEnableFields({ priority: false, fast: false, routePolicy: false, concurrency: false, rpm: false, rateLimitAutoDisable: false, proxy: false, regions: false, modelFilter: false, forcedTarget: false })
+      setVmEnabledEnabled(true)
+      setEnableFields({ priority: false, fast: false, routePolicy: false, concurrency: false, rpm: false, rateLimitAutoDisable: false, vmEnabled: false, proxy: false, regions: false, modelFilter: false, forcedTarget: false })
       setRouteModeDraft('allow_all')
       setRouteRulesDraft([])
       setModelFilterMode('allowlist')
@@ -1088,6 +1112,9 @@ export function BatchEditCredentialsModal({ open, ids, onClose, onDone }: {
     if (enableFields.rateLimitAutoDisable) {
       req.rateLimitAutoDisable = { enabled: rateLimitAutoDisableEnabled }
     }
+    if (enableFields.vmEnabled) {
+      req.vmEnabled = vmEnabledEnabled
+    }
     if (enableFields.forcedTarget) req.forcedTargetModel = { target: forcedTarget.trim() || null }
     if (enableFields.modelFilter) req.modelFilter = { modelFilterMode, supportedModels: modelFilterModels }
     batchUpdate.mutate(req, {
@@ -1153,6 +1180,17 @@ export function BatchEditCredentialsModal({ open, ids, onClose, onDone }: {
                 <SelectContent>
                   <SelectItem value="on">开启</SelectItem>
                   <SelectItem value="off">关闭（只冷却）</SelectItem>
+                </SelectContent>
+              </Select>
+            </BatchField>
+            <BatchField id="batch-vm-enabled" label="VM 槽位" description="关闭后该账号不走 VM 槽位"
+              enabled={enableFields.vmEnabled} onEnabledChange={(v) => setEnableFields((p) => ({ ...p, vmEnabled: v }))}>
+              <Select value={vmEnabledEnabled ? 'on' : 'off'} onValueChange={(v) => setVmEnabledEnabled(v === 'on')}
+                disabled={!enableFields.vmEnabled || batchUpdate.isPending}>
+                <SelectTrigger size="sm" aria-label="VM 槽位"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="on">开启</SelectItem>
+                  <SelectItem value="off">关闭</SelectItem>
                 </SelectContent>
               </Select>
             </BatchField>

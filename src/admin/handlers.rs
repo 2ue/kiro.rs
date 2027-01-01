@@ -24,14 +24,14 @@ use super::{
         ScoreProfileApplyRequest, ScoreProfileRestoreRequest, SetCredentialConcurrencyRequest,
         SetCredentialFastRequest, SetCredentialOverageRequest, SetCredentialProxyRequest,
         SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
-        SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetDisabledRequest,
-        SetLoadBalancingModeRequest, SetPriorityRequest, SetSubscriptionModelListRequest,
-        SetSupportedModelsRequest, SetWarmupRequest, SuccessResponse, SyncModelCapabilitiesRequest,
-        SyncProfileArnRequest, SyncSubscriptionModelListRequest, SystemVersionResponse,
-        TestCredentialRequest, UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest,
-        UpdateProxyResourceRequest, UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest,
-        UpsertManualModelPriceRequest, UpsertManualModelRequest, UsageCleanupRequest,
-        UsageCleanupResumeRequest,
+        SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetCredentialVmEnabledRequest,
+        SetDisabledRequest, SetLoadBalancingModeRequest, SetPriorityRequest,
+        SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
+        SuccessResponse, SyncModelCapabilitiesRequest, SyncProfileArnRequest,
+        SyncSubscriptionModelListRequest, SystemVersionResponse, TestCredentialRequest,
+        UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
+        UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest,
+        UpsertManualModelRequest, UsageCleanupRequest, UsageCleanupResumeRequest,
     },
 };
 use crate::anthropic::usage::{
@@ -1234,8 +1234,24 @@ pub async fn batch_update_credentials(
     State(state): State<AdminState>,
     Json(payload): Json<BatchUpdateCredentialsRequest>,
 ) -> impl IntoResponse {
-    match state.service.batch_update_credentials(payload) {
+    match state.service.batch_update_credentials(payload).await {
         Ok(response) => Json(response).into_response(),
+        Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
+    }
+}
+
+/// POST /api/admin/credentials/:id/vm-enabled
+pub async fn set_credential_vm_enabled(
+    State(state): State<AdminState>,
+    Path(id): Path<u64>,
+    Json(payload): Json<SetCredentialVmEnabledRequest>,
+) -> impl IntoResponse {
+    match state
+        .service
+        .set_credential_vm_enabled(id, payload.enabled)
+        .await
+    {
+        Ok(response) => ([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }
 }

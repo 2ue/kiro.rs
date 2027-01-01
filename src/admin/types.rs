@@ -428,6 +428,7 @@ pub struct CredentialListItem {
     pub model_filter_mode: crate::model::model_support::ModelFilterMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    pub vm_enabled: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -624,6 +625,8 @@ pub struct CredentialStatusItem {
     /// 账号标签。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// 是否启用 VM 槽位。
+    pub vm_enabled: bool,
     /// 连续瞬态失败次数。
     pub transient_failure_streak: u32,
     /// 近期错误率 EWMA，范围 0..=1。
@@ -1179,6 +1182,10 @@ pub struct AddCredentialRequest {
     /// 账号标签；标签属于账号属性，不建立独立标签表。
     #[serde(default, alias = "labels")]
     pub tags: Vec<String>,
+
+    /// 是否启用 VM 槽位；None 表示沿用默认（启用）。
+    #[serde(default)]
+    pub vm_enabled: Option<bool>,
 }
 
 fn default_auth_method() -> String {
@@ -1321,6 +1328,9 @@ pub struct BatchCredentialImportDefaults {
     /// 批量导入时为未显式设置标签的账号补充的账号属性标签。
     #[serde(default, alias = "labels")]
     pub tags: Vec<String>,
+    /// 批量导入时未显式设置 VM 开关的账号默认值。
+    #[serde(default)]
+    pub vm_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1592,6 +1602,8 @@ pub struct BatchUpdateCredentialsRequest {
     pub model_filter: Option<SetSupportedModelsRequest>,
     #[serde(default)]
     pub forced_target_model: Option<SetForcedTargetModelRequest>,
+    #[serde(default)]
+    pub vm_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1618,6 +1630,25 @@ pub struct BatchUpdateCredentialsResponse {
     pub success: usize,
     pub failed: usize,
     pub items: Vec<BatchUpdateCredentialItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCredentialVmEnabledRequest {
+    #[serde(alias = "vmEnabled")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCredentialVmEnabledResponse {
+    pub success: bool,
+    pub credential_id: u64,
+    pub vm_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<crate::kiro::slots::storage::SlotRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

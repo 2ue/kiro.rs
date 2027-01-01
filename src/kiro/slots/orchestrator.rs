@@ -144,6 +144,14 @@ impl SlotPool {
         self.config().enabled
     }
 
+    pub fn has_any_slot(&self) -> bool {
+        self.has_slots.load(Ordering::Relaxed)
+    }
+
+    fn credential_vm_enabled(&self, credential_id: u64) -> bool {
+        self.token_manager.credential_is_vm_enabled(credential_id)
+    }
+
     fn pool(&self) -> &sqlx::PgPool {
         self.postgres_store.pool()
     }
@@ -437,6 +445,9 @@ impl SlotPool {
         let Some(credential) = self.credential_by_id(credential_id) else {
             bail!("凭据不存在: {credential_id}");
         };
+        if !credential.is_vm_enabled() {
+            bail!("账号 #{credential_id} 未开启 VM（vmEnabled=false）");
+        }
         if let Some(existing) = storage::get_slot(self.pool(), credential_id).await?
             && existing.deleted_at.is_none()
         {
@@ -745,13 +756,26 @@ impl SlotPool {
         }
         self.ensure_schema().await?;
         let config = self.config();
-        let slots = storage::list_slots(self.pool()).await?;
+        let mut slots = storage::list_slots(self.pool()).await?;
         self.has_slots.store(!slots.is_empty(), Ordering::Relaxed);
         if slots.is_empty() && config.auto_provision_existing {
             let _ = self.provision_missing().await;
         }
         let existing_ids: Vec<u64> = slots.iter().map(|slot| slot.credential_id).collect();
-        for slot in &slots {
+        for slot in &mut slots {
+            if !self.credential_vm_enabled(slot.credential_id) && slot.desired_state != "off" {
+                let _ = storage::set_desired_state(self.pool(), slot.credential_id, "off").await;
+                let _ = storage::record_event(
+                    self.pool(),
+                    slot.credential_id,
+                    None,
+                    "off",
+                    Some("vm_disabled"),
+                    None,
+                )
+                .await;
+                slot.desired_state = "off".to_string();
+            }
             if let Err(error) = self.reconcile_slot(&config, slot).await {
                 tracing::warn!(credential_id = slot.credential_id, error = %error, "槽位 reconcile 单槽失败");
             }
@@ -761,6 +785,9 @@ impl SlotPool {
             for credential in credentials {
                 let Some(id) = credential.id else { continue };
                 if existing_ids.contains(&id) {
+                    continue;
+                }
+                if !credential.is_vm_enabled() {
                     continue;
                 }
                 if self.credential_observation(id) == CredentialObservation::Disabled {
@@ -1069,6 +1096,7 @@ impl SlotPool {
                 && let Some(binding) = sessions.get_mut(key)
                 && let Some(state) = states.get(&binding.credential_id)
                 && state.decision.allows_sticky_session()
+                && self.credential_vm_enabled(binding.credential_id)
             {
                 binding.last_used_at = now;
                 return SlotSelectionOutcome::Selected(binding.credential_id);
@@ -1076,7 +1104,10 @@ impl SlotPool {
         }
         let mut candidates: Vec<&SlotRuntimeState> = states
             .values()
-            .filter(|state| state.decision.allows_new_session())
+            .filter(|state| {
+                state.decision.allows_new_session()
+                    && self.credential_vm_enabled(state.credential_id)
+            })
             .collect();
         if candidates.is_empty() {
             let reason = states
@@ -1303,6 +1334,9 @@ impl SlotPool {
                 .await?
                 .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"));
         }
+        if parsed == SlotDesiredState::On && !self.credential_vm_enabled(credential_id) {
+            bail!("账号 #{credential_id} 未开启 VM（vmEnabled=false）");
+        }
         let changed =
             storage::set_desired_state(self.pool(), credential_id, parsed.as_str()).await?;
         if changed {
@@ -1326,6 +1360,38 @@ impl SlotPool {
         storage::get_slot(self.pool(), credential_id)
             .await?
             .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"))
+    }
+
+    /// 为单个凭据开启 VM：无槽位则创建，已有槽位则置 on 并 reconcile。
+    pub async fn enable_vm_for_credential(&self, credential_id: u64) -> Result<SlotRecord> {
+        self.ensure_schema().await?;
+        let Some(credential) = self.credential_by_id(credential_id) else {
+            bail!("凭据不存在: {credential_id}");
+        };
+        if !credential.is_vm_enabled() {
+            bail!("账号 #{credential_id} 未开启 VM（vmEnabled=false）");
+        }
+        match storage::get_slot(self.pool(), credential_id).await? {
+            Some(existing) if existing.deleted_at.is_none() => {
+                self.set_desired_state(credential_id, "on").await
+            }
+            _ => self.provision_slot(credential_id).await,
+        }
+    }
+
+    /// 为单个凭据关闭 VM：停止运行中的槽位并保留记录（重新开启可恢复）。
+    pub async fn disable_vm_for_credential(&self, credential_id: u64) -> Result<()> {
+        self.ensure_schema().await?;
+        let has_slot = storage::get_slot(self.pool(), credential_id)
+            .await?
+            .is_some_and(|slot| slot.deleted_at.is_none());
+        if has_slot {
+            self.set_desired_state(credential_id, "off").await?;
+        }
+        self.sessions
+            .lock()
+            .retain(|_, binding| binding.credential_id != credential_id);
+        Ok(())
     }
 
     /// 管理动作：重建容器（保状态卷）。
@@ -1367,6 +1433,9 @@ impl SlotPool {
         )
         .await?;
         self.states.write().remove(&credential_id);
+        let remaining = storage::list_slots(self.pool()).await?;
+        self.has_slots
+            .store(!remaining.is_empty(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -1459,6 +1528,9 @@ impl SlotPool {
             if existing.contains(&id) {
                 continue;
             }
+            if !credential.is_vm_enabled() {
+                continue;
+            }
             if self.credential_observation(id) == CredentialObservation::Disabled {
                 continue;
             }
@@ -1492,6 +1564,9 @@ impl SlotPool {
         let Some(credential) = self.credential_by_id(credential_id) else {
             return warnings;
         };
+        if !credential.is_vm_enabled() {
+            return warnings;
+        }
         if !credential.is_api_key_credential() && config.auto_mint_api_key {
             match keys::latest_key_for_credential(self.pool(), credential_id).await {
                 Ok(Some(_)) => {}

@@ -10067,9 +10067,13 @@ async fn post_messages_inner_impl(
     let runtime_config =
         runtime_override.unwrap_or_else(|| request_runtime_config(&state, &provider));
     if let Some(slot_pool) = state.slot_pool.as_ref()
-        && let Some(response) =
-            crate::kiro::slots::bridge::maybe_handle_slot_request(slot_pool, &payload, &endpoint)
-                .await
+        && let Some(response) = crate::kiro::slots::bridge::maybe_handle_slot_request(
+            slot_pool,
+            &payload,
+            &endpoint,
+            inference_attempt_budget.as_ref(),
+        )
+        .await
     {
         return response;
     }

@@ -45,6 +45,8 @@ import type {
   SetCredentialProxyRequest,
   SetPriorityRequest,
   SetCredentialFastRequest,
+  SetCredentialVmEnabledRequest,
+  SetCredentialVmEnabledResponse,
   SetCredentialRoutePolicyRequest,
   SetWarmupRequest,
   SuccessResponse,
@@ -238,6 +240,14 @@ export async function setCredentialPriority(id: number, priority: number): Promi
 
 export async function setCredentialFast(id: number, fast: number): Promise<SuccessResponse> {
   const { data } = await api.post<SuccessResponse>(`/credentials/${id}/fast`, { fast } as SetCredentialFastRequest)
+  return data
+}
+
+export async function setCredentialVmEnabled(id: number, enabled: boolean): Promise<SetCredentialVmEnabledResponse> {
+  const { data } = await api.post<SetCredentialVmEnabledResponse>(
+    `/credentials/${id}/vm-enabled`,
+    { enabled } as SetCredentialVmEnabledRequest,
+  )
   return data
 }
 

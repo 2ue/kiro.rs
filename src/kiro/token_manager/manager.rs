@@ -15874,6 +15874,34 @@ impl MultiTokenManager {
         Ok(())
     }
 
+    /// 设置凭据 VM 槽位开关（Admin API）。
+    pub fn set_credential_vm_enabled(&self, id: u64, enabled: bool) -> anyhow::Result<()> {
+        self.persist_credential_mutation(id, |credential| {
+            credential.vm_enabled = Some(enabled);
+            Ok(())
+        })?;
+        self.notify_dispatch_state_changed();
+        self.publish_credentials_changed("credential_vm_enabled_updated");
+        Ok(())
+    }
+
+    pub fn credential_is_vm_enabled(&self, id: u64) -> bool {
+        self.entries
+            .lock()
+            .iter()
+            .find(|entry| entry.id == id)
+            .is_some_and(|entry| entry.credentials.is_vm_enabled())
+    }
+
+    pub fn vm_enabled_credential_ids(&self) -> std::collections::HashSet<u64> {
+        self.entries
+            .lock()
+            .iter()
+            .filter(|entry| entry.credentials.is_vm_enabled())
+            .map(|entry| entry.id)
+            .collect()
+    }
+
     /// 设置凭据 Fast 值（Admin API）。
     ///
     /// 0 表示关闭。新会话立即按新的 Fast 档调度；已有 sticky 会话按

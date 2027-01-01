@@ -255,6 +255,10 @@ pub struct KiroCredentials {
     /// 账号标签。标签是账号属性，不建立独立标签实体或表。
     #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "labels")]
     pub tags: Vec<String>,
+
+    /// 是否启用 VM 槽位（vmEnabled）。None 表示沿用旧行为（视为启用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm_enabled: Option<bool>,
 }
 
 impl fmt::Debug for KiroCredentials {
@@ -558,6 +562,12 @@ impl KiroCredentials {
             && self.disabled == other.disabled
             && self.kiro_api_key == other.kiro_api_key
             && self.endpoint == other.endpoint
+            && self.vm_enabled == other.vm_enabled
+    }
+
+    /// 是否启用 VM 槽位；旧凭据未写入该字段时保持启用，兼容既有行为。
+    pub fn is_vm_enabled(&self) -> bool {
+        self.vm_enabled.unwrap_or(true)
     }
 
     /// 规范化账号标签并校验持久化边界。
@@ -1262,6 +1272,23 @@ mod tests {
     }
 
     #[test]
+    fn credential_vm_enabled_defaults_true_and_roundtrips_false() {
+        let legacy: KiroCredentials = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.vm_enabled, None);
+        assert!(legacy.is_vm_enabled());
+
+        let disabled: KiroCredentials = serde_json::from_str(r#"{"vmEnabled":false}"#).unwrap();
+        assert_eq!(disabled.vm_enabled, Some(false));
+        assert!(!disabled.is_vm_enabled());
+        assert!(!KiroCredentials::default().same_dispatch_config(&disabled));
+
+        let serialized = serde_json::to_value(&disabled).unwrap();
+        assert_eq!(serialized["vmEnabled"], serde_json::json!(false));
+        let default_serialized = serde_json::to_value(KiroCredentials::default()).unwrap();
+        assert!(default_serialized.get("vmEnabled").is_none());
+    }
+
+    #[test]
     fn debug_output_redacts_all_credential_strings() {
         let credentials = KiroCredentials {
             id: Some(42),
@@ -1310,6 +1337,7 @@ mod tests {
             kiro_api_key: Some("kiro-api-key-sensitive-value".to_string()),
             endpoint: Some("endpoint-sensitive-value".to_string()),
             tags: Vec::new(),
+            vm_enabled: None,
         };
 
         let debug_output = format!("{credentials:?}");

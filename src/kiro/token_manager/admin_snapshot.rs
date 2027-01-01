@@ -109,6 +109,8 @@ pub struct CredentialEntrySnapshot {
     /// 账号标签。标签属于账号属性，不参与调度。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// 是否启用 VM 槽位。
+    pub vm_enabled: bool,
     /// API 调用成功次数
     pub success_count: u64,
     /// 调度器实际选中该凭据的总次数。
@@ -255,6 +257,7 @@ pub struct CredentialBaseSnapshot {
     pub model_filter_mode: crate::model::model_support::ModelFilterMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    pub vm_enabled: bool,
     pub has_proxy: bool,
     pub proxy_url: Option<String>,
     pub proxy_username: Option<String>,
@@ -452,6 +455,7 @@ pub(super) fn base_snapshot_from_entry(
         model_filter_mode: entry.credentials.model_filter_mode,
         forced_target_model: entry.credentials.forced_target_model.clone(),
         tags: entry.credentials.tags.clone(),
+        vm_enabled: entry.credentials.is_vm_enabled(),
         has_proxy: effective_proxy_url.is_some(),
         proxy_url: entry.credentials.proxy_url.clone(),
         proxy_username: entry.credentials.proxy_username.clone(),
@@ -559,6 +563,7 @@ pub(super) fn runtime_snapshot_from_entry(
         model_filter_mode: entry.credentials.model_filter_mode,
         forced_target_model: entry.credentials.forced_target_model.clone(),
         tags: entry.credentials.tags.clone(),
+        vm_enabled: entry.credentials.is_vm_enabled(),
         success_count: entry.success_count,
         total_selection_count: entry.total_selection_count,
         last_used_at: entry.last_used_at.clone(),

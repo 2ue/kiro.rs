@@ -48,9 +48,9 @@ use super::{
         set_credential_fast, set_credential_overage, set_credential_priority, set_credential_proxy,
         set_credential_rate_limit_auto_disable, set_credential_regions,
         set_credential_route_policy, set_credential_rpm, set_credential_supported_models,
-        set_credential_warmup, set_external_pool_enabled, set_external_pool_supported_models,
-        set_load_balancing_mode, set_subscription_model_list, start_usage_cleanup,
-        sync_credential_supported_models, sync_credentials_profile_arn,
+        set_credential_vm_enabled, set_credential_warmup, set_external_pool_enabled,
+        set_external_pool_supported_models, set_load_balancing_mode, set_subscription_model_list,
+        start_usage_cleanup, sync_credential_supported_models, sync_credentials_profile_arn,
         sync_external_pool_supported_models, sync_model_capabilities, sync_model_pricing,
         sync_subscription_model_list, test_all_proxy_resources, test_credential,
         test_external_pool, test_proxy_resource, test_proxy_resource_config, update_admin_api_key,
@@ -199,6 +199,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route(
             "/credentials/{id}/route-policy",
             post(set_credential_route_policy),
+        )
+        .route(
+            "/credentials/{id}/vm-enabled",
+            post(set_credential_vm_enabled),
         )
         .route(
             "/credentials/{id}/concurrency",

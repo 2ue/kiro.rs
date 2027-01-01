@@ -15,6 +15,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use crate::anthropic::envelope;
+use crate::anthropic::inference_attempt_budget::InferenceAttemptBudget;
 use crate::anthropic::types::MessagesRequest;
 use crate::kiro::slots::bus::{SlotChatRequest, SlotChatStream, SlotStreamFrame};
 use crate::kiro::slots::orchestrator::{SlotPool, SlotSelectionOutcome};
@@ -623,6 +624,7 @@ pub async fn maybe_handle_slot_request(
     pool: &Arc<SlotPool>,
     request: &MessagesRequest,
     _endpoint: &str,
+    inference_attempt_budget: &InferenceAttemptBudget,
 ) -> Option<Response> {
     if !pool.is_enabled() {
         return None;
@@ -632,14 +634,17 @@ pub async fn maybe_handle_slot_request(
     }
     let session_key = session_key_from_request(request);
     let credential_id = match pool.select_slot(session_key.as_deref()) {
-        SlotSelectionOutcome::NoSlots => return None,
+        SlotSelectionOutcome::NoSlots => {
+            if pool.has_any_slot() {
+                inference_attempt_budget.exclude_vm_enabled_credentials();
+            }
+            return None;
+        }
         SlotSelectionOutcome::Selected(id) => id,
         SlotSelectionOutcome::Unavailable { reason } => {
-            return Some(envelope::error_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "overloaded_error",
-                format!("slot pool is enabled but no slot is schedulable ({reason})"),
-            ));
+            tracing::warn!(reason = %reason, "槽位不可调度，回退本地直连");
+            inference_attempt_budget.exclude_vm_enabled_credentials();
+            return None;
         }
     };
     let prompt = match build_prompt(request) {

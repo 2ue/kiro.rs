@@ -48,6 +48,7 @@ const plain = {
   proxyResourceName: undefined,
   supportedModels: [],
   rateLimitAutoDisableEnabled: true,
+  vmEnabled: true,
   hasProfileArn: false,
 }
 
@@ -122,6 +123,7 @@ test('flags put things that need a look first and standing settings after', () =
     proxyResourceName: 'hk-1',
     supportedModels: ['claude-sonnet-4.5', 'claude-haiku-4.5'],
     rateLimitAutoDisableEnabled: false,
+  vmEnabled: false,
     hasProfileArn: true,
   })
   assert.deepEqual(flags.map((f) => `${f.kind}:${f.key}`), [

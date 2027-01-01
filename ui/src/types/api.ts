@@ -213,6 +213,7 @@ export interface CredentialStatusItem {
   supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   tags?: string[]
+  vmEnabled: boolean
   inProbation?: boolean
   probationRemainingSecs?: number
   schedulerSelectionCount?: number
@@ -273,6 +274,7 @@ export type CredentialListItem = Pick<
   | 'forcedTargetModel'
   | 'supportedModels'
   | 'tags'
+  | 'vmEnabled'
 >
 
 export type CredentialRuntimeItem = Pick<
@@ -636,6 +638,18 @@ export interface SetCredentialFastRequest {
   fast: number
 }
 
+export interface SetCredentialVmEnabledRequest {
+  enabled: boolean
+}
+
+export interface SetCredentialVmEnabledResponse {
+  success: boolean
+  credentialId: number
+  vmEnabled: boolean
+  slot?: unknown
+  warning?: string
+}
+
 export interface SetCredentialRoutePolicyRequest {
   routeMode: ExternalPoolRouteMode
   routeRules: string[]
@@ -678,6 +692,7 @@ export interface BatchUpdateCredentialsRequest {
   proxyResourceIds?: number[]
   modelFilter?: SetSupportedModelsRequest
   forcedTargetModel?: { target?: string | null }
+  vmEnabled?: boolean
 }
 
 export interface BatchUpdateCredentialItem {
@@ -730,6 +745,7 @@ export interface AddCredentialRequest {
   supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   tags?: string[]
+  vmEnabled?: boolean
   autoDiscoverSupportedModels?: boolean | null
 }
 
@@ -3263,6 +3279,7 @@ export interface BatchCredentialImportDefaults {
   supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   tags?: string[]
+  vmEnabled?: boolean
 }
 
 export type InventoryStatus = 'stored' | 'invalid' | 'pushing' | 'pushed'

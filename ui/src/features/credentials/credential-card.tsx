@@ -87,6 +87,7 @@ import {
   useDiscoverCredentialSupportedModels,
   useSetPriority,
   useSetCredentialFast,
+  useSetCredentialVmEnabled,
   useSetCredentialRoutePolicy,
   useSetWarmup,
 } from '@/hooks/use-credentials'
@@ -467,6 +468,7 @@ export function CredentialCard({
   const setDisabled = useSetDisabled()
   const setPriority = useSetPriority()
   const setFast = useSetCredentialFast()
+  const setVmEnabled = useSetCredentialVmEnabled()
   const setRoutePolicy = useSetCredentialRoutePolicy()
   const setCredentialConcurrency = useSetCredentialConcurrency()
   const setCredentialRpm = useSetCredentialRpm()
@@ -612,6 +614,13 @@ export function CredentialCard({
     setCredentialRpm.mutate({ id: credential.id, request: { rpm } }, {
       onSuccess: (res) => { toast.success(res.message); setEditingRpm(false) },
       onError: (e) => toast.error(`RPM 设置失败: ${extractErrorMessage(e)}`),
+    })
+  }
+
+  const toggleVmEnabled = (enabled: boolean) => {
+    setVmEnabled.mutate({ id: credential.id, enabled }, {
+      onSuccess: (res) => toast.success(res.warning || `VM 槽位已${enabled ? '开启' : '关闭'}`),
+      onError: (e) => toast.error(`VM 槽位设置失败: ${extractErrorMessage(e)}`),
     })
   }
 
@@ -975,6 +984,12 @@ export function CredentialCard({
                 <Flame /> {credential.warmupRemaining > 0 ? '关闭预热' : '开启预热'}
               </DropdownMenuItem>
               <DropdownMenuCheckboxItem
+                checked={credential.vmEnabled !== false}
+                disabled={setVmEnabled.isPending}
+                onCheckedChange={(checked) => toggleVmEnabled(checked === true)}>
+                VM 槽位
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
                 checked={credential.rateLimitAutoDisableEnabled !== false}
                 disabled={setCredentialRateLimitAutoDisable.isPending}
                 onCheckedChange={(checked) => toggleRateLimitAutoDisable(checked === true)}>
@@ -1068,6 +1083,13 @@ export function CredentialCard({
               <DetailRow label="底层目标">{credential.forcedTargetModel || '继承全局映射'}</DetailRow>
               <DetailRow label="模型筛选" onEdit={() => setEditingSupportedModels(true)}>
                 <span title={supportedModels.join('\n') || undefined}>{supportedModelsSummary(supportedModels, credential.modelFilterMode)}</span>
+              </DetailRow>
+              <DetailRow label="VM 槽位">
+                <span className="inline-flex items-center gap-2">
+                  <span className="text-xs font-normal text-muted-foreground">{credential.vmEnabled === false ? '关闭' : '开启'}</span>
+                  <Switch checked={credential.vmEnabled !== false} disabled={setVmEnabled.isPending}
+                    onCheckedChange={toggleVmEnabled} aria-label="VM 槽位" />
+                </span>
               </DetailRow>
               <DetailRow label="429 自动禁用">
                 <span className="inline-flex items-center gap-2">

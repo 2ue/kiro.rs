@@ -13569,6 +13569,9 @@ impl KiroProvider {
         if let Some(route) = budget.dispatch_route() {
             excluded.extend(self.token_manager.credential_ids_rejecting_route(route));
         }
+        if budget.vm_enabled_credentials_excluded() {
+            excluded.extend(self.token_manager.vm_enabled_credential_ids());
+        }
         excluded
     }
 

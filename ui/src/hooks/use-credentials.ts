@@ -42,6 +42,7 @@ import {
   setCredentialOverage,
   setCredentialPriority,
   setCredentialFast,
+  setCredentialVmEnabled,
   setCredentialRoutePolicy,
   setCredentialProxy,
   setCredentialRegions,
@@ -334,6 +335,14 @@ export function useSetCredentialFast() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, fast }: { id: number; fast: number }) => setCredentialFast(id, fast),
+    onSuccess: (_data, variables) => invalidateCredentialCaches(queryClient, variables.id),
+  })
+}
+
+export function useSetCredentialVmEnabled() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => setCredentialVmEnabled(id, enabled),
     onSuccess: (_data, variables) => invalidateCredentialCaches(queryClient, variables.id),
   })
 }

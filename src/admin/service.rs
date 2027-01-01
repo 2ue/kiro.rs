@@ -43,16 +43,16 @@ use super::types::{
     ScoreProfileRestoreResponse, ScoreProfileRow, SetCredentialConcurrencyRequest,
     SetCredentialOverageRequest, SetCredentialProxyRequest,
     SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
-    SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetLoadBalancingModeRequest,
-    SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
-    SubscriptionModelListItem, SubscriptionModelListsResponse, SupportedModelsResponse,
-    SyncProfileArnRequest, SyncSubscriptionModelListRequest, TestCredentialRequest,
-    TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse, UpdateAdminApiKeyRequest,
-    UpdateCredentialAuthRequest, UpdateProxyResourceRequest, UpdateRequestApiKeyRequest,
-    UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest, UpsertManualModelRequest,
-    UsageCleanupJobStatus, UsageCleanupMode, UsageCleanupPreviewResponse, UsageCleanupRequest,
-    UsageCleanupResumeRequest, UsageCleanupStatusResponse, UsageDashboardAccountItem,
-    UsageDashboardAccountsResponse,
+    SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetCredentialVmEnabledResponse,
+    SetLoadBalancingModeRequest, SetSubscriptionModelListRequest, SetSupportedModelsRequest,
+    SetWarmupRequest, SubscriptionModelListItem, SubscriptionModelListsResponse,
+    SupportedModelsResponse, SyncProfileArnRequest, SyncSubscriptionModelListRequest,
+    TestCredentialRequest, TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse,
+    UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
+    UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest,
+    UpsertManualModelRequest, UsageCleanupJobStatus, UsageCleanupMode, UsageCleanupPreviewResponse,
+    UsageCleanupRequest, UsageCleanupResumeRequest, UsageCleanupStatusResponse,
+    UsageDashboardAccountItem, UsageDashboardAccountsResponse,
 };
 use crate::anthropic::request_key_limits::{
     KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
@@ -2265,6 +2265,7 @@ impl AdminService {
             kiro_api_key: req.kiro_api_key,
             endpoint: req.endpoint,
             tags: req.tags,
+            vm_enabled: req.vm_enabled,
         };
         credentials
             .validate_api_key_import_fields()
@@ -3259,6 +3260,55 @@ impl AdminService {
             json!({ "fast": fast }),
         );
         Ok(())
+    }
+
+    /// 设置单账号 VM 槽位开关。
+    pub async fn set_credential_vm_enabled(
+        &self,
+        id: u64,
+        enabled: bool,
+    ) -> Result<SetCredentialVmEnabledResponse, AdminServiceError> {
+        self.token_manager
+            .set_credential_vm_enabled(id, enabled)
+            .map_err(|e| self.classify_error(e, id))?;
+        let warning = self.apply_vm_slot_toggle(id, enabled).await;
+        let slot = match self.slot_pool.as_ref() {
+            Some(pool) if pool.is_enabled() => pool.slot_record(id).await.ok().flatten(),
+            _ => None,
+        };
+        self.audit(
+            "set_credential_vm_enabled",
+            "credential",
+            Some(id.to_string()),
+            warning.is_none(),
+            warning.clone(),
+            json!({ "vmEnabled": enabled }),
+        );
+        Ok(SetCredentialVmEnabledResponse {
+            success: true,
+            credential_id: id,
+            vm_enabled: enabled,
+            slot,
+            warning,
+        })
+    }
+
+    async fn apply_vm_slot_toggle(&self, id: u64, enabled: bool) -> Option<String> {
+        let pool = self.slot_pool.as_ref()?;
+        if !pool.is_enabled() {
+            return None;
+        }
+        if enabled {
+            pool.enable_vm_for_credential(id)
+                .await
+                .err()
+                .map(|error| format!("开启 VM 槽位失败: {error}"))
+        } else {
+            pool.disable_vm_for_credential(id)
+                .await
+                .err()
+                .map(|error| format!("关闭 VM 槽位失败: {error}"))
+        }
     }
 
     /// 设置账号路由调度规则
@@ -5256,7 +5306,7 @@ impl AdminService {
         Ok(())
     }
 
-    pub fn batch_update_credentials(
+    pub async fn batch_update_credentials(
         &self,
         req: BatchUpdateCredentialsRequest,
     ) -> Result<BatchUpdateCredentialsResponse, AdminServiceError> {
@@ -5283,6 +5333,7 @@ impl AdminService {
             && req.proxy_resource_ids.is_empty()
             && req.model_filter.is_none()
             && req.forced_target_model.is_none()
+            && req.vm_enabled.is_none()
         {
             return Err(AdminServiceError::InvalidCredential(
                 "没有选择任何要修改的账号字段".to_string(),
@@ -5479,6 +5530,16 @@ impl AdminService {
                 }
             }
 
+            if error.is_none()
+                && let Some(vm_enabled) = req.vm_enabled
+            {
+                if let Err(err) = self.token_manager.set_credential_vm_enabled(id, vm_enabled) {
+                    error = Some(err.to_string());
+                } else if let Some(warning) = self.apply_vm_slot_toggle(id, vm_enabled).await {
+                    error = Some(warning);
+                }
+            }
+
             if error.is_none() {
                 self.invalidate_balance_cache(id);
                 success += 1;
@@ -5513,6 +5574,7 @@ impl AdminService {
                 "rpm": rpm.is_some(),
                 "modelFilter": model_filter.is_some(),
                 "forcedTargetModel": req.forced_target_model.as_ref().map(|value| &value.target),
+                "vmEnabled": req.vm_enabled,
                 "rateLimitAutoDisable": rate_limit_auto_disable.is_some(),
                 "proxy": proxy.is_some() || !rotation.is_empty(),
                 "proxyRotation": rotation,
@@ -10333,6 +10395,9 @@ fn apply_batch_import_defaults(
     if credential.tags.is_empty() {
         credential.tags = defaults.tags.clone();
     }
+    if credential.vm_enabled.is_none() {
+        credential.vm_enabled = defaults.vm_enabled;
+    }
     credential
 }
 
@@ -10528,6 +10593,7 @@ fn credential_status_item_from_snapshot(
         email: entry.email,
         subscription_title: entry.subscription_title,
         tags: entry.tags,
+        vm_enabled: entry.vm_enabled,
         account_info: None,
         success_count: entry.success_count,
         last_used_at: entry.last_used_at,
@@ -10612,6 +10678,7 @@ fn credential_list_item_from_base(
         email: credential.email,
         subscription_title: credential.subscription_title,
         tags: credential.tags,
+        vm_enabled: credential.vm_enabled,
         supported_models: credential.supported_models,
         model_filter_mode: credential.model_filter_mode,
         forced_target_model: credential.forced_target_model,
