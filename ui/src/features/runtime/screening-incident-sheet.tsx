@@ -92,7 +92,7 @@ function RuleHit({ hit, rule, busy, change }: {
       {!!hit.count && <span className="text-xs text-muted-foreground">命中 {hit.count} 次</span>}
     </div>
     <div className="break-all text-xs leading-5 text-muted-foreground">
-      {[hit.rule, hit.category, sources[hit.source ?? ''] ?? hit.source, hit.matchKind === 'regex' ? '正则' : hit.matchKind === 'repeated_request' ? '重复检测' : ''].filter(Boolean).join(' · ')}
+      {[hit.rule, hit.category, sources[hit.source ?? ''] ?? hit.source, hit.matchKind === 'lanjie' ? 'Lanjie 消息规则' : hit.matchKind === 'regex' ? '正则' : hit.matchKind === 'repeated_request' ? '重复检测' : ''].filter(Boolean).join(' · ')}
     </div>
     {!!hit.matchedKeywords?.length && <div className="flex flex-wrap gap-1.5">{hit.matchedKeywords.map((word, index) =>
       <span key={index} className="break-all rounded bg-primary/10 px-2 py-1 text-xs font-medium text-primary">{word}</span>)}</div>}

@@ -16121,6 +16121,29 @@ fn external_fallback_classifier_rejects_request_errors() {
 }
 
 #[test]
+fn external_fallback_classifier_accepts_normalized_refresh_failure() {
+    let config = ExternalPoolsConfig::default();
+    let raw = "token refresh failed: stage=response_status kind=credential_auth status=401 retry_after_ms=none send_committed=true";
+    assert_eq!(
+        classify_local_error_for_external_fallback(raw, &[], &config),
+        None,
+        "raw refresh failures are not eligible until the scheduler normalizes them"
+    );
+    let normalized = format!("所有可用账号均处于上游临时冷却（Token 刷新失败已排除）: {raw}");
+    assert_eq!(
+        classify_local_error_for_external_fallback_with_scheduler_kind(
+            &normalized,
+            &[],
+            &config,
+            None,
+            Some(LocalSchedulerErrorKind::AllCoolingDown),
+        )
+        .as_deref(),
+        Some("local_transient_exhausted")
+    );
+}
+
+#[test]
 fn external_fallback_classifier_allows_capacity_and_transient_errors() {
     let config = ExternalPoolsConfig::default();
 

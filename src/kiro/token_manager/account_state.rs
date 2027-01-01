@@ -65,9 +65,7 @@ pub(super) struct CredentialEntry {
     pub(super) disabled_reason: Option<DisabledReason>,
     /// Derived, freshness-bounded account quota guard. This never replaces an explicit
     /// persisted disable and is recomputed on startup/reload from credential_account_info.
-    pub(super) account_quota_blocked: bool,
-    /// Diagnostic reason for the derived account quota guard.
-    pub(super) account_quota_block_reason: Option<String>,
+    pub(super) account_quota_block_until: Option<chrono::DateTime<chrono::Utc>>,
     /// API 调用成功次数
     pub(super) success_count: u64,
     /// 调度器实际选中该凭据的总次数。
@@ -118,6 +116,13 @@ pub(super) struct CredentialEntry {
     /// 达到阈值后该账号在调度中暂时摘除，实际调度仍按档位与优先级进行，
     /// 流量自然溢出到其他账号。详见 [`degrade`](super::degrade)。
     pub(super) degrade_scores: HashMap<String, super::degrade::DegradeScore>,
+}
+
+impl CredentialEntry {
+    pub(super) fn account_quota_blocked(&self) -> bool {
+        self.account_quota_block_until
+            .is_some_and(|until| until > chrono::Utc::now())
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -7,6 +7,28 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 
+/// Only rules bound to the authenticated distributor key can use this hint.
+/// Invalid or absent values retain the full set of checks.
+pub(super) fn downstream_group(headers: &HeaderMap) -> Option<u64> {
+    let numeric_id = |name: &'static str| {
+        let mut values = headers.get_all(name).iter();
+        let text = values.next()?.to_str().ok()?;
+        if values.next().is_some()
+            || text.len() > 19
+            || text.starts_with('0')
+            || !text.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        text.parse::<i64>()
+            .ok()
+            .filter(|v| *v > 0)
+            .map(|v| v as u64)
+    };
+    numeric_id("x-kiro-user-id")?;
+    numeric_id("x-kiro-group-id")
+}
+
 pub(super) struct ScreeningIdentity {
     pub session: Option<String>,
     pub prefixes: Vec<String>,

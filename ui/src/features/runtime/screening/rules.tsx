@@ -12,7 +12,7 @@ import { RulePreview, RuleTransfer } from './rule-tools'
 
 const templates = emptyRuntimeConfig.requestScreening.rules
 const kinds = { all: '全部', block: '拦截', observe: '仅记录', off: '关闭' } as const
-const matchNames = { keywords: '关键词', regex: '正则', repeated_request: '重复检测' }
+const matchNames = { keywords: '关键词', regex: '正则', repeated_request: '重复检测', lanjie: 'Lanjie 消息规则' }
 type Guard = RuntimeConfig['reasoningExtractionGuard']
 
 export function RulesPanel({ config, update, initialRule, guard, setGuard, test }: {

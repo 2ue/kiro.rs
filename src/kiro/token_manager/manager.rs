@@ -2025,7 +2025,6 @@ enum PendingCredentialRuntimeMutation {
         expected_generation: u64,
         last_used_at: String,
     },
-    #[cfg(test)]
     RefreshFailure {
         operation_id: uuid::Uuid,
         expected_generation: u64,
@@ -2717,8 +2716,7 @@ impl MultiTokenManager {
                     } else {
                         None
                     },
-                    account_quota_blocked: false,
-                    account_quota_block_reason: None,
+                    account_quota_block_until: None,
                     success_count: 0,
                     total_selection_count: 0,
                     last_used_at: None,
@@ -3722,7 +3720,7 @@ impl MultiTokenManager {
                 "selected credential was removed before dispatch",
             ));
         };
-        if entry.disabled || entry.removal_in_progress || entry.account_quota_blocked {
+        if entry.disabled || entry.removal_in_progress || entry.account_quota_blocked() {
             return Err(LocalSchedulerError::new(
                 LocalSchedulerErrorKind::AllDisabled,
                 "selected credential is no longer eligible before dispatch",
@@ -5198,6 +5196,7 @@ impl MultiTokenManager {
                     failure.retry_after,
                     "token_refresh_credential_auth",
                 )?;
+                let _ = self.report_refresh_failure(id);
             }
             RefreshFailureKind::RateLimited => {
                 self.report_transient_failure_kind(
@@ -6916,7 +6915,7 @@ impl MultiTokenManager {
         let mut any_usable = false;
         for entry in entries
             .iter()
-            .filter(|entry| !entry.disabled && !entry.account_quota_blocked)
+            .filter(|entry| !entry.disabled && !entry.account_quota_blocked())
         {
             if entry.credentials.model_filter_mode
                 == crate::model::model_support::ModelFilterMode::Denylist
@@ -7111,7 +7110,7 @@ impl MultiTokenManager {
             .lock()
             .iter()
             .find(|entry| entry.id == id)
-            .is_some_and(|entry| entry.account_quota_blocked)
+            .is_some_and(|entry| entry.account_quota_blocked())
     }
 
     fn has_alternate_usable_credential_from_current_state(
@@ -7279,6 +7278,44 @@ impl MultiTokenManager {
         entries.iter().any(|entry| {
             credential_is_dispatch_candidate(&proxy_resources, entry, model, excluded_ids, &tiers)
         })
+    }
+
+    fn normalize_health_neutral_refresh_error(
+        &self,
+        error: anyhow::Error,
+        model: Option<&str>,
+    ) -> anyhow::Error {
+        let Some(failure) = error.downcast_ref::<RefreshFailure>() else {
+            return error;
+        };
+        if !refresh_failure_requires_health_action(failure) {
+            return error;
+        }
+        let kind = {
+            let entries = self.entries.lock();
+            let tiers = self.config.read().subscription_model_lists.clone();
+            let any_enabled = entries.iter().any(|entry| !entry.disabled);
+            let any_model_compatible = entries
+                .iter()
+                .any(|entry| credential_is_usable_for_model(entry, model, &tiers));
+            if !any_enabled {
+                LocalSchedulerErrorKind::AllDisabled
+            } else if !any_model_compatible {
+                LocalSchedulerErrorKind::NoModelCompatible
+            } else {
+                LocalSchedulerErrorKind::AllCoolingDown
+            }
+        };
+        let message = match kind {
+            LocalSchedulerErrorKind::AllDisabled => {
+                format!("所有账号均已禁用（Token 刷新失败已排除）: {error}")
+            }
+            LocalSchedulerErrorKind::NoModelCompatible => {
+                format!("没有支持当前模型的可用账号（Token 刷新失败已排除）: {error}")
+            }
+            _ => format!("所有可用账号均处于上游临时冷却（Token 刷新失败已排除）: {error}"),
+        };
+        anyhow::Error::new(LocalSchedulerError::new(kind, message))
     }
 
     /// 根据负载均衡模式选择下一个凭据，并排除本次请求已临时失败的凭据。
@@ -8174,9 +8211,10 @@ impl MultiTokenManager {
                 && !self
                     .has_usable_credential_excluding_from_current_state(model, &local_excluded_ids)
             {
-                return Err(health_neutral_refresh_error
+                let error = health_neutral_refresh_error
                     .take()
-                    .expect("checked health-neutral refresh error"));
+                    .expect("checked health-neutral refresh error");
+                return Err(self.normalize_health_neutral_refresh_error(error, model));
             }
             if attempt_count >= max_attempts {
                 local_scheduler_bail!(
@@ -9424,8 +9462,8 @@ impl MultiTokenManager {
                             RefreshFailureKind::InvalidGrant => {
                                 self.report_refresh_token_invalid_deferred(id)
                             }
-                            RefreshFailureKind::CredentialAuth => self
-                                .report_transient_failure_kind(
+                            RefreshFailureKind::CredentialAuth => {
+                                self.report_transient_failure_kind(
                                     id,
                                     None,
                                     TransientFailureKind::Auth,
@@ -9434,7 +9472,9 @@ impl MultiTokenManager {
                                         "token_refresh_{}",
                                         RefreshFailureKind::CredentialAuth.as_str()
                                     ),
-                                )?,
+                                )?;
+                                self.report_refresh_failure(id)
+                            }
                             RefreshFailureKind::RateLimited => self.report_transient_failure_kind(
                                 id,
                                 None,
@@ -10565,54 +10605,82 @@ impl MultiTokenManager {
     }
 
     fn entry_is_scheduler_available(entry: &CredentialEntry) -> bool {
-        !entry.disabled && !entry.account_quota_blocked
+        !entry.disabled && !entry.account_quota_blocked()
     }
 
     fn any_scheduler_available(entries: &[CredentialEntry]) -> bool {
         entries.iter().any(Self::entry_is_scheduler_available)
     }
 
-    fn account_info_quota_block_reason(
+    // Only a positive, fully consumed upstream limit is conclusive. A missing
+    // breakdown deserializes as 0/0. Overage and the billing boundary matter.
+    fn confirmed_exhaustion(info: &CredentialAccountInfoRow, now: DateTime<Utc>) -> bool {
+        info.usage_limit.is_finite()
+            && info.usage_limit > 0.0
+            && info.current_usage.is_finite()
+            && info.current_usage >= info.usage_limit
+            && info.remaining.is_finite()
+            && info.remaining <= 0.0
+            && info
+                .overage_status
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("disabled"))
+            && info
+                .next_reset_at
+                .is_none_or(|reset| reset.is_finite() && reset > now.timestamp() as f64)
+    }
+
+    fn account_info_quota_block_until(
         entry: &CredentialEntry,
-        account_info: &CredentialAccountInfoRow,
+        info: &CredentialAccountInfoRow,
         now: DateTime<Utc>,
-    ) -> Option<&'static str> {
-        if !entry.credentials.is_api_key_credential() {
+    ) -> Option<DateTime<Utc>> {
+        let checked = DateTime::parse_from_rfc3339(&info.checked_at)
+            .ok()?
+            .with_timezone(&Utc);
+        if checked > now {
             return None;
         }
-        let checked_at = DateTime::parse_from_rfc3339(&account_info.checked_at)
-            .ok()
-            .map(|value| value.with_timezone(&Utc))?;
-        let age = now.signed_duration_since(checked_at);
-        let ttl = chrono::Duration::from_std(ACCOUNT_INFO_QUOTA_GUARD_TTL).ok()?;
-        if age < chrono::Duration::zero() || age > ttl {
+        // Old API-key snapshots may contain only the actual remaining field.
+        // Keep their existing temporary guard without making it a durable ban.
+        let legacy_key = entry.credentials.is_api_key_credential()
+            && info.usage_limit == 0.0
+            && info.current_usage == 0.0
+            && info
+                .overage_status
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("disabled"))
+            && info.remaining.is_finite()
+            && info.remaining <= 0.0;
+        if !legacy_key && !Self::confirmed_exhaustion(info, now) {
             return None;
         }
-        let overage_disabled = account_info
-            .overage_status
-            .as_deref()
-            .is_some_and(|status| status.trim().eq_ignore_ascii_case("disabled"));
-        // 只看上游给出的剩余额度。credit_remaining 曾是按订阅档位写死额度推算的值，
-        // 上游真实上限低于档位额度时它会大于 0，兜底因此失效（59138 2026-11-08）。
-        if overage_disabled && account_info.remaining.is_finite() && account_info.remaining <= 0.0 {
-            Some("fresh_account_info_remaining_exhausted_overage_disabled")
-        } else {
-            None
+        let mut until = checked
+            .checked_add_signed(chrono::Duration::from_std(ACCOUNT_INFO_QUOTA_GUARD_TTL).ok()?)?;
+        if let Some(reset) = info.next_reset_at {
+            until = until.min(DateTime::from_timestamp(reset as i64, 0)?);
         }
+        (until > now).then_some(until)
     }
 
     fn apply_account_info_quota_guard(
         entry: &mut CredentialEntry,
         account_info: Option<&CredentialAccountInfoRow>,
     ) -> bool {
-        let next_reason = account_info
-            .and_then(|info| Self::account_info_quota_block_reason(entry, info, Utc::now()));
-        let next_blocked = next_reason.is_some();
-        let changed = entry.account_quota_blocked != next_blocked
-            || entry.account_quota_block_reason.as_deref() != next_reason;
-        entry.account_quota_blocked = next_blocked;
-        entry.account_quota_block_reason = next_reason.map(str::to_string);
+        let until = account_info
+            .and_then(|info| Self::account_info_quota_block_until(entry, info, Utc::now()));
+        let changed = entry.account_quota_block_until != until;
+        entry.account_quota_block_until = until;
         changed
+    }
+
+    /// Called only on a successful live usage query, never on a cache hit or reload.
+    /// The existing disable path persists the reason, clears sticky state and reselects.
+    fn apply_live_quota(&self, id: u64, revision: u64, usage: &UsageLimitsResponse) {
+        let info = Self::account_info_row_from_usage_limits(usage);
+        if Self::confirmed_exhaustion(&info, Utc::now()) {
+            self.disable_for_quota(id, Some(revision));
+        }
     }
 
     fn account_info_row_from_usage_limits(
@@ -11503,8 +11571,7 @@ impl MultiTokenManager {
                 } else {
                     None
                 },
-                account_quota_blocked: false,
-                account_quota_block_reason: None,
+                account_quota_block_until: None,
                 credentials: credential,
                 failure_count: 0,
                 refresh_failure_count: 0,
@@ -12139,7 +12206,6 @@ impl MultiTokenManager {
                     credential_disabled: Some(result.credential_disabled),
                     applied: result.applied,
                 }),
-            #[cfg(test)]
             PendingCredentialRuntimeMutation::RefreshFailure {
                 operation_id,
                 expected_generation,
@@ -14268,6 +14334,10 @@ impl MultiTokenManager {
     /// - 返回是否还有可用凭据
     #[allow(dead_code)]
     pub fn report_quota_exhausted(&self, id: u64) -> bool {
+        self.disable_for_quota(id, None)
+    }
+
+    fn disable_for_quota(&self, id: u64, live_revision: Option<u64>) -> bool {
         let last_used_at: String;
         let expected_generation: u64;
         let result = {
@@ -14279,7 +14349,10 @@ impl MultiTokenManager {
                 None => return Self::any_scheduler_available(&entries),
             };
 
-            if entry.disabled {
+            if entry.disabled
+                || entry.removal_in_progress
+                || live_revision.is_some_and(|rev| entry.credentials.storage_revision != rev)
+            {
                 return Self::any_scheduler_available(&entries);
             }
             expected_generation = entry.runtime_generation;
@@ -14325,7 +14398,11 @@ impl MultiTokenManager {
             "auto_disable_credential",
             id,
             DisabledReason::QuotaExceeded,
-            "upstream_quota_exhausted",
+            if live_revision.is_some() {
+                "live_account_info_exhausted"
+            } else {
+                "upstream_quota_exhausted"
+            },
             "上游返回额度耗尽，已自动禁用凭据并切换调度",
             serde_json::json!({
                 "failureCountSetTo": MAX_FAILURES_PER_CREDENTIAL,
@@ -14723,7 +14800,6 @@ impl MultiTokenManager {
     ///
     /// 连续刷新失败达到阈值后禁用凭据并切换，阈值内保持当前凭据不切换，
     /// 与 API 401/403 的累计失败策略保持一致。
-    #[cfg(test)]
     pub fn report_refresh_failure(&self, id: u64) -> bool {
         let expected_generation = {
             let entries = self.entries.lock();
@@ -16002,6 +16078,7 @@ impl MultiTokenManager {
         let effective_proxy = credentials.effective_proxy(self.proxy.as_ref());
         let usage_limits =
             get_usage_limits(&credentials, &config, &token, effective_proxy.as_ref()).await?;
+        self.apply_live_quota(id, credentials.storage_revision, &usage_limits);
 
         // 上游只负责提供可验证的身份提示；仅在本地 email 为空时写回，
         // 避免覆盖管理员手工维护的账号标签或发生并发覆盖。
@@ -16142,6 +16219,7 @@ impl MultiTokenManager {
 
         let usage_limits =
             get_usage_limits(&credentials, &config, &token, effective_proxy.as_ref()).await?;
+        self.apply_live_quota(id, credentials.storage_revision, &usage_limits);
         Ok(usage_limits)
     }
 
@@ -16502,8 +16580,7 @@ impl MultiTokenManager {
                 removal_in_progress: false,
                 disabled: persisted_disabled,
                 disabled_reason: persisted_reason,
-                account_quota_blocked: false,
-                account_quota_block_reason: None,
+                account_quota_block_until: None,
                 success_count: 0,
                 total_selection_count: 0,
                 last_used_at: None,

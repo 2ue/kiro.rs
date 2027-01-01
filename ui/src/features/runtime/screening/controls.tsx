@@ -104,6 +104,27 @@ export function Choice<T extends string>({ label, value, options, onChange, disa
   </Field>
 }
 
+export function PresetField({ label, value, options, onChange, placeholder, hint }: {
+  label: string; value: string; options: Record<string, string>; onChange: (value: string) => void; placeholder?: string; hint?: ReactNode
+}) {
+  const keys = Object.keys(options)
+  const preset = Object.prototype.hasOwnProperty.call(options, value)
+  return <Field label={label} hint={hint}>
+    <div className="space-y-2">
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label={label + '预设'} className="min-w-0 [&>span]:break-all">
+          <SelectValue placeholder="选择预设" />
+        </SelectTrigger>
+        <SelectContent className="max-w-[calc(100vw-2rem)]">
+          {keys.map(key => <SelectItem key={key} value={key} className="break-all">{options[key]}（{key}）</SelectItem>)}
+          {value && !preset && <SelectItem value={value} className="break-all">自定义：{value}</SelectItem>}
+        </SelectContent>
+      </Select>
+      <Input aria-label={label} value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} />
+    </div>
+  </Field>
+}
+
 export function Scopes({ label, value, onChange, currentOnly, hint }: {
   label: string; value: ScreeningScope[]; onChange: (next: ScreeningScope[]) => void; currentOnly?: boolean; hint?: ReactNode
 }) {

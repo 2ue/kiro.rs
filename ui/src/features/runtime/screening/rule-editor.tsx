@@ -58,6 +58,8 @@ function SequenceEditor({ rule, change }: { rule: ScreeningRule; change: Edit })
 export function RuleEditor({ rule, change, remove, legacy, paste }: {
   rule: ScreeningRule; change: Edit; remove: () => void; legacy: boolean; paste: () => void
 }) {
+  const matchType = rule.matchType
+  const imported = matchType === 'lanjie'
   const repeated = rule.matchType === 'repeated_request'
   const regex = rule.matchType === 'regex'
   const prerequisites = rule.requiredUserPatterns?.length ?? 0
@@ -73,7 +75,7 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
             ...(rule.action === 'off' ? { off: '关闭（旧版停用）' } : {}) } as Record<ScreeningRule['action'], string>}
           onChange={action => change({ action, ...(action !== 'off' ? { enabled: true } : {}) })} />
         <Toggle label="规则启用" checked={rule.enabled !== false && rule.action !== 'off'}
-          onChange={enabled => change({ enabled, ...(enabled && rule.action === 'off' ? { action: 'observe' as const } : {}) })}
+          onChange={enabled => change({ enabled, ...(enabled && rule.action === 'off' ? { action: imported ? 'block' as const : 'observe' as const } : {}) })}
           hint="停用后本条规则完全不进入筛查与试测，与命中动作无关。" />
       </div>
       {problem ? <Notice warn>{problem}</Notice> : <p className="text-[13px] leading-5 text-muted-foreground">
@@ -83,13 +85,25 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
       </p>}
     </Group>
 
+    {imported ? <Group title="Lanjie 消息条件">
+      <p className="text-sm">{rule.lanjie?.source_sha256 ? '系统原文和当前用户原文的 SHA-256 必须同时匹配'
+        : rule.lanjie?.latest_user_history_only ? '只检查最近一轮真实用户历史，同时验证当前任务'
+          : '按单条消息匹配，' + (rule.lanjie?.match === 'all' ? '须满足所有条件' : '满足任一条件即可')}</p>
+      <p className="text-xs text-muted-foreground">条件随 JSON 整条导入。可单独修改启用状态、命中动作、路由与豁免，转池仍按 K1 策略处理。</p>
+      <Disclosure title="查看匹配条件" summary={rule.scopes.join(' / ')}>
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({
+          ...rule.lanjie, windowChars: rule.windowChars, downstreamGroups: rule.downstreamGroups,
+        }, null, 2)}</pre>
+      </Disclosure>
+    </Group> : <>
     <Group title="匹配条件" action={<Button variant="outline" size="xs" onClick={paste}><ClipboardPaste />批量粘贴</Button>}>
-      <Choice label="判断方式" value={rule.matchType}
+      <Choice label="判断方式" value={matchType}
         options={{ keywords: '关键词组合', regex: '正则表达式', repeated_request: '重复请求' }}
         onChange={matchType => change({ matchType,
-          ...(matchType === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20 }
+          ...(matchType === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20, plainUserExceptions: [] }
             : repeated ? { minMatches: 1 } : {}) })} />
-      <Scopes label="检测范围" value={rule.scopes} currentOnly={repeated} onChange={scopes => change({ scopes })}
+      <Scopes label="检测范围" value={rule.scopes} currentOnly={repeated}
+        onChange={scopes => change({ scopes, ...(!scopes.includes('current_user') ? { plainUserExceptions: [] } : {}) })}
         hint={repeated ? '重复请求只检查当前用户的文本。' : '不同消息分别匹配，不跨消息拼接。不检查工具定义和助手历史。'} />
       {rule.requireEmptySystem && rule.scopes.includes('system') && <Notice warn>本规则要求系统提示为空，因此无法在系统提示中匹配。</Notice>}
       {rule.maxMessages === 1 && rule.scopes.includes('user_history') && <Notice warn>消息数量上限为 1，无法检测历史用户消息。</Notice>}
@@ -113,6 +127,9 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
     <Disclosure title="排除与忽略" summary={rule.exclusions.length + ' 个排除项 · ' + [rule.ignoreQuoted, rule.ignoreNegated, rule.ignoreDiscussion].filter(Boolean).length + ' 项忽略'}>
       <LinesField label="排除词或短语" value={rule.exclusions.join('\n')} onChange={v => change({ exclusions: lines(v) })}
         hint="每行一项。检测文本包含任一排除项时跳过本条规则。" />
+      {!repeated && rule.scopes.includes('current_user') && <LinesField label="单轮纯文本全文例外" value={(rule.plainUserExceptions ?? []).join('\n')}
+        onChange={v => change({ plainUserExceptions: lines(v) })}
+        hint="每行一条正则。只对没有系统、工具和历史的单条用户原文做全文匹配，仅排除本规则。" />}
       <Toggle label="忽略代码和引用" checked={rule.ignoreQuoted} onChange={ignoreQuoted => change({ ignoreQuoted })} />
       <Toggle label="忽略否定要求" checked={rule.ignoreNegated} onChange={ignoreNegated => change({ ignoreNegated })} />
       <Toggle label="忽略解释、实现和讨论" checked={rule.ignoreDiscussion} onChange={ignoreDiscussion => change({ ignoreDiscussion })} />
@@ -144,6 +161,7 @@ export function RuleEditor({ rule, change, remove, legacy, paste }: {
         onChange={requiredUserRawFullMatch => change({ requiredUserRawFullMatch })} />
       <SequenceEditor rule={rule} change={change} />
     </Disclosure>
+    </>}
     <Disclosure title="类别、路由与豁免" summary={(rule.routes.length ? rule.routes.length + ' 个路由' : '全部路由') + ' · ' + rule.exemptKeyIds.length + ' 项豁免'}>
       <Field label="规则类别"><Input aria-label="规则类别" value={rule.category} onChange={e => change({ category: e.target.value })} /></Field>
       <LinesField label="生效路由前缀" value={rule.routes.join('\n')} onChange={v => change({ routes: lines(v) })} hint="每行一个，如 /cc、/ha。留空适用全部入口。" />

@@ -1,3 +1,8 @@
+mod lanjie;
+#[cfg(test)]
+pub(super) mod lanjie_tests;
+#[cfg(all(test, unix))]
+mod replay;
 use super::reasoning_guard::{negated, phrase_boundary, unquoted_prose};
 use super::screening_context::{
     SystemReviewPlan, canonical_lines, covered_example, executing_view, reactivates_material,
@@ -200,6 +205,8 @@ fn redact_excerpt(input: &str, limit: usize) -> String {
 }
 
 struct CompiledRule {
+    plain_exceptions: Vec<Regex>,
+    lanjie: Option<crate::model::lanjie::Compiled>,
     rule: ScreeningRule,
     regex: Vec<Regex>,
     user_regex: Vec<CompiledUserPattern>,
@@ -273,7 +280,20 @@ fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
     if let Some(rules) = lookup(&CACHE.read()) {
         return Ok(rules);
     }
-    config.validate()?;
+    // Cold configurations can contain hundreds of shared regular expressions.
+    // Serialize only cold imports, then reuse the first caller's compiled rules.
+    static IMPORT_BUILD: Mutex<()> = Mutex::new(());
+    let _build = config
+        .rules
+        .iter()
+        .any(|r| r.lanjie.is_some())
+        .then(|| IMPORT_BUILD.lock());
+    if _build.is_some()
+        && let Some(rules) = lookup(&CACHE.read())
+    {
+        return Ok(rules);
+    }
+    let mut imported = config.validated_matchers()?;
     let mut rules = Vec::new();
     for rule in &config.rules {
         if rule.action == ScreeningAction::Off || !rule.enabled {
@@ -292,6 +312,15 @@ fn compiled(config: &RequestScreeningConfig) -> Result<CompiledRules, String> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         rules.push(CompiledRule {
+            plain_exceptions: rule
+                .plain_user_exceptions
+                .iter()
+                .map(|p| {
+                    crate::model::request_screening::compile_plain_exception(p)
+                        .map_err(|_| format!("规则 {} 的纯文本例外无效", rule.id))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            lanjie: imported.remove(rule.id.as_str()),
             rule: rule.clone(),
             regex,
             user_regex: rule
@@ -848,6 +877,7 @@ fn repeat_count(
     REPEATS.lock().record(fingerprint, rule, now)
 }
 
+#[cfg(test)]
 pub(crate) fn inspect(
     body: &[u8],
     config: &RequestScreeningConfig,
@@ -855,7 +885,7 @@ pub(crate) fn inspect(
     key: Option<&str>,
     preview: bool,
 ) -> Result<Vec<ScreeningHit>, String> {
-    inspect_scoped(body, config, route, key, None, preview)
+    inspect_scoped(body, config, route, key, None, None, preview)
 }
 
 pub(crate) fn inspect_scoped(
@@ -864,6 +894,7 @@ pub(crate) fn inspect_scoped(
     route: &str,
     key: Option<&str>,
     downstream_user: Option<&str>,
+    downstream_group: Option<u64>,
     preview: bool,
 ) -> Result<Vec<ScreeningHit>, String> {
     if !config.enabled() {
@@ -926,7 +957,7 @@ pub(crate) fn inspect_scoped(
     let needs = |scope| {
         rules
             .iter()
-            .any(|compiled| compiled.rule.scopes.contains(&scope))
+            .any(|compiled| compiled.lanjie.is_none() && compiled.rule.scopes.contains(&scope))
     };
     if needs(ScreeningScope::System) {
         sources.push((ScreeningScope::System, "system", system.clone()));
@@ -989,6 +1020,8 @@ pub(crate) fn inspect_scoped(
             })
             .collect::<Vec<_>>()
     });
+    let imported = std::cell::OnceCell::new();
+    let mut incomplete = None;
     let mut hits = Vec::new();
     for compiled in rules.iter() {
         let rule = &compiled.rule;
@@ -1020,6 +1053,34 @@ pub(crate) fn inspect_scoped(
             || rule.require_no_tools && request.tools.as_ref().is_some_and(|t| !t.is_empty())
             || rule.require_empty_system && !system.trim().is_empty()
         {
+            continue;
+        }
+        if let (Some(groups), Some(group)) = (
+            key.and_then(|k| rule.downstream_groups.get(k)),
+            downstream_group,
+        ) && !groups.contains(&group)
+        {
+            continue;
+        }
+        if let (Some(matcher), Some(predicate)) = (&rule.lanjie, &compiled.lanjie) {
+            let sources = imported.get_or_init(|| {
+                lanjie::Sources::extract(
+                    &request,
+                    rules
+                        .iter()
+                        .any(|r| r.rule.lanjie.as_ref().is_some_and(|m| m.decode_base64)),
+                )
+            });
+            match sources
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|s| s.inspect(rule, matcher, predicate))
+            {
+                Ok(Some(hit)) => hits.push(hit),
+                Ok(None) => {}
+                Err(error) if rule.action != ScreeningAction::Observe => incomplete = Some(error),
+                Err(_) => {}
+            }
             continue;
         }
         let mut user_condition = None;
@@ -1088,6 +1149,17 @@ pub(crate) fn inspect_scoped(
             {
                 continue;
             }
+            if *scope == ScreeningScope::CurrentUser
+                && current_material.is_some()
+                && request.system.is_none()
+                && !reactivated
+                && compiled
+                    .plain_exceptions
+                    .iter()
+                    .any(|re| re.is_match(original))
+            {
+                continue;
+            }
             if !rule.scopes.contains(scope) || original.chars().count() < rule.min_chars {
                 continue;
             }
@@ -1119,6 +1191,7 @@ pub(crate) fn inspect_scoped(
                 continue;
             }
             let count = match rule.match_type {
+                ScreeningMatch::Lanjie => unreachable!("imported rules evaluated separately"),
                 ScreeningMatch::Keywords => keyword_count(input, rule),
                 ScreeningMatch::Regex => compiled
                     .regex
@@ -1197,6 +1270,17 @@ pub(crate) fn inspect_scoped(
                 break;
             }
         }
+    }
+    // An independent incomplete check cannot erase a definite stop on the
+    // inspected side. Without a global gate, external_only only restricts
+    // routing, so keep the legacy evaluation failure for that case.
+    if let Some(error) = incomplete
+        && !hits.iter().any(|h| {
+            h.action == ScreeningAction::Block
+                || (config.global_policy.is_some() && h.action == ScreeningAction::ExternalOnly)
+        })
+    {
+        return Err(error);
     }
     Ok(hits)
 }
@@ -1345,6 +1429,8 @@ pub(crate) struct PreviewRequest {
     pub endpoint: String,
     #[serde(default)]
     pub key_id: Option<String>,
+    #[serde(default)]
+    pub downstream_group_id: Option<u64>,
 }
 pub(crate) fn preview(request: PreviewRequest) -> Result<serde_json::Value, String> {
     request.config.validate()?;
@@ -1352,11 +1438,13 @@ pub(crate) fn preview(request: PreviewRequest) -> Result<serde_json::Value, Stri
     if body.len() > 2 * 1024 * 1024 {
         return Err("试测请求最多2MiB".into());
     }
-    let hits = inspect(
+    let hits = inspect_scoped(
         &body,
         &request.config,
         &request.endpoint,
         request.key_id.as_deref(),
+        None,
+        request.downstream_group_id.filter(|id| *id > 0),
         true,
     )?;
     Ok(
@@ -2561,6 +2649,7 @@ active contract
             body: json!({"messages":[{"role":"user","content":"启动星云"}]}),
             endpoint: "/cc/v1/messages".into(),
             key_id: None,
+            downstream_group_id: None,
         })
         .unwrap();
         assert_eq!(output["blocked"], true);
@@ -2574,7 +2663,8 @@ active contract
                 },
                 body: json!({"messages":[]}),
                 endpoint: String::new(),
-                key_id: None
+                key_id: None,
+                downstream_group_id: None,
             })
             .is_err()
         );

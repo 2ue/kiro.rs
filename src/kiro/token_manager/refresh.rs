@@ -3474,13 +3474,19 @@ mod tests {
                 assert_eq!(auxiliary.token_refresh_attempts, 2);
                 assert_eq!(auxiliary.profile_discovery_attempts, 0);
                 let snapshot = manager.snapshot();
+                let expected_refresh_failures =
+                    if scenario.expected_kind() == RefreshFailureKind::CredentialAuth {
+                        2
+                    } else {
+                        0
+                    };
                 assert_eq!(
                     snapshot
                         .entries
                         .iter()
                         .map(|entry| entry.refresh_failure_count)
                         .sum::<u32>(),
-                    0
+                    expected_refresh_failures
                 );
                 let health_mutations = snapshot
                     .entries
@@ -3833,7 +3839,12 @@ mod tests {
 
                 let failed = manager.snapshot();
                 let entry = &failed.entries[0];
-                assert_eq!(entry.refresh_failure_count, 0, "round {round}");
+                let expected_refresh_failures =
+                    u32::from(scenario.expected_kind() == RefreshFailureKind::CredentialAuth);
+                assert_eq!(
+                    entry.refresh_failure_count, expected_refresh_failures,
+                    "round {round}"
+                );
                 assert!(!entry.disabled, "round {round}");
                 assert_eq!(
                     entry.last_error_kind.as_deref(),
@@ -4295,6 +4306,12 @@ mod tests {
                 );
                 assert!(entry.cooled_down, "scenario={scenario:?}, round={round}");
                 assert!(!entry.disabled, "scenario={scenario:?}, round={round}");
+                let expected_refresh_failures =
+                    u32::from(scenario.expected_kind() == RefreshFailureKind::CredentialAuth);
+                assert_eq!(
+                    entry.refresh_failure_count, expected_refresh_failures,
+                    "scenario={scenario:?}, round={round}: followers must not amplify health"
+                );
                 assert_eq!(snapshot.global_in_flight_requests, 0);
             }
         }
@@ -4510,7 +4527,13 @@ mod tests {
                     );
 
                     assert!(server.state.distinct_request_bodies() <= hits);
-                    assert_eq!(refresh_failures, 0);
+                    let expected_refresh_failures =
+                        if scenario.expected_kind() == RefreshFailureKind::CredentialAuth {
+                            hits
+                        } else {
+                            0
+                        };
+                    assert_eq!(refresh_failures, expected_refresh_failures);
                     if scenario.expected_health_kind().is_some() {
                         assert_eq!(expected_kind_health_failures, hits);
                         assert!(cooled <= hits);
@@ -4671,7 +4694,13 @@ mod tests {
 
                     assert_eq!(snapshot.global_in_flight_requests, 0);
                     assert!(distinct <= hits);
-                    assert_eq!(refresh_failures, 0);
+                    let expected_refresh_failures =
+                        if scenario.expected_kind() == RefreshFailureKind::CredentialAuth {
+                            hits
+                        } else {
+                            0
+                        };
+                    assert_eq!(refresh_failures, expected_refresh_failures);
                     if let Some(expected_kind) = scenario.expected_health_kind() {
                         let health_failures = expected_kind_health_failures
                             .expect("checked expected health failure kind");

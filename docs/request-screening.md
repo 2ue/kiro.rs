@@ -24,7 +24,7 @@
 
 服务按请求实际准备发往的账号池执行检查。同一业务请求使用固定的配置快照，内部重试或两侧都受检时复用已完成的审核结果。客户端重新提交的请求会重新审核。系统不会把一条请求的内容切成片段交给不同渠道；渠道分流只按阶段模式选择完整请求由哪些渠道审核。
 
-1. 受检侧先检查已封禁的会话、本地规则和推理提取条件。已有封禁或本地拦截命中时跳过第三方。关闭的规则不参与判断，命中「仅记录」仍继续审核。
+1. 受检侧先检查已封禁的会话、本地规则和推理提取条件。已有封禁或本地拦截命中时跳过第三方。关闭的规则不参与判断，命中「仅记录」仍继续审核。关闭「本地规则校验」开关（`localRulesEnabled=false`）后跳过全部本地规则，直接进入审核阶段；推理提取检查仍由独立开关控制。
 2. 第三方审核开启时，服务只提取勾选范围内的文本。默认仅发送当前用户文本，也可勾选系统提示、用户历史和工具结果。纯工具结果消息不会取代最近一条用户输入。选中范围没有文本时跳过调用。
 3. 第三方命中可选择「仅记录」或「拦截」。拦截服从同一套风险转池和会话处置配置。仅在恰好一侧受检且已开启风险转池时，才可能按路由权限转到免检侧。转池仍受容量、限流和超时约束，同一请求不会再回到被拦截的一侧。
 4. 渠道超时、请求失败或无有效判定时，默认返回 HTTP 503。可在阶段内选择「按顺序主备」，故障时尝试后续渠道。也可以配置故障时放过本阶段或强制转下一阶段。审核输入提取失败或超限仍返回 503。可在「审核异常」查看原因与实际处理。
@@ -39,12 +39,13 @@
 | --- | --- | --- |
 | OpenAI | 服务地址、API Key 和模型，默认 `omni-moderation-latest`。调用 `/v1/moderations` | `flagged`、任一分类为真或分类分数达到阈值 |
 | TypeSafe | 服务地址、API Key 和模型，默认 `jev-latest`。调用 `/v1/systemone` | 同一请求提交多项分类问题，任一 `noul` 分数达到阈值 |
-| 阿里云 AI 安全围栏 | 选择地域和输入检测服务，填写 AccessKey ID 和 Secret。使用 `MultiModalGuard` 和 ACS3-HMAC-SHA256 签名 | `pass` 放行，`watch` 仅记录，`block` 和 `mask` 按命中动作处理。服务不会改写原始输入 |
+| 阿里云 AI 安全围栏 | 选择或填写地域和输入检测服务，可填写可选服务地址；填写 AccessKey ID 和 Secret。使用 `MultiModalGuard` 和 ACS3-HMAC-SHA256 签名 | `pass` 放行，`watch` 仅记录，`block` 和 `mask` 按命中动作处理。服务不会改写原始输入 |
 | 自建 Qwen3Guard | 填写兼容 Chat Completions 的服务地址和实际模型名。默认示例为 `Qwen/Qwen3Guard-Gen-4B`，无需鉴权的服务可留空 API Key | 解析 `Safety` 与 `Categories` 的 Safe、Controversial、Unsafe 判定，不把三级结果伪装成分数。每个 Qwen 渠道可分别设置动作：Safe 可通过或强制复核；Controversial、Unsafe 可仅记录、强制复核或拦截。旧配置仍按原阈值兼容 |
+| Safety Gateway | 填写服务根地址或以 `/v1` 结尾的基础地址，默认示例 `http://127.0.0.1:8082`。调用 `/v1/safety/review`，发送纯文本 `text`；无需鉴权时可留空 API Key，配置后使用 `Authorization: Bearer` | `decision=block` 按命中动作处理；`decision=allow` 且 `risk_level=suspicious` 仅记录并标记可疑；`decision=allow` 且 `risk_level=none` 通过。`decision=error` 或 `decision=allow` 且 `risk_level=unavailable` 按渠道故障处理。`categories` 作为命中分类，数值 `score` 仅记录展示，不使用复核阈值 |
 
-OpenAI、TypeSafe 和 Qwen 的地址可填服务根地址或以 `/v1` 结尾的基础地址，无需填写完整接口路径。地址不能含用户名、密码、查询参数或片段。容器内的 `127.0.0.1` 指向容器自身，请填入服务端可访问的地址。
+OpenAI、TypeSafe、Qwen 和 Safety Gateway 的地址可填服务根地址或以 `/v1` 结尾的基础地址，无需填写完整接口路径。地址不能含用户名、密码、查询参数或片段。容器内的 `127.0.0.1` 指向容器自身，请填入服务端可访问的地址。Safety Gateway 不依赖模型名，渠道模型字段仅用于审计展示。
 
-阿里云可选 `query_security_check_pro`、`query_security_check` 和 `query_security_check_cb`。系统将选定范围内的完整文本一次提交给阿里云，由阿里云服务端自动分片检查长文本。系统不会按 2,000 字符自行拆分，也不会因此额外发起多次审核调用。超过本渠道配置的输入上限仍会在发送前作为审核异常处理。
+阿里云提供预设地域（`cn-beijing`、`cn-shanghai`、`cn-hangzhou`、`cn-shenzhen`、`cn-chengdu`、`cn-hongkong`、`ap-southeast-1`、`eu-central-1`、`us-east-1`）和输入检测服务（`query_security_check_pro`、`query_security_check`、`query_security_check_cb`、`text_img_security_check`），也可以直接填写自定义地域 ID 或服务名；下拉预设与输入框并存，可直接选择或修改当前值。服务地址可留空，由系统按地域生成 `https://green-cip.{region}.aliyuncs.com`；如需 VPC 或其他端点，可填写 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段。系统将选定范围内的文本按 2,000 个 Unicode 字符分片提交给阿里云（相邻分片保留 256 个字符重叠），并合并各分片结果：任一分片为 `block` 或 `mask` 即按命中处理，全部未命中且任一分片为 `watch` 时标记可疑。单次审核最多 128 片（最多覆盖 223,488 个字符），超过后按审核异常处理；超过本渠道配置的输入上限仍会在发送前作为审核异常处理。
 
 运行配置保存在 PostgreSQL。管理接口仅返回密钥配置状态和脱敏的 AccessKey ID。保留同一服务和地址时，密钥留空表示保留原值。更换服务或地址后应重新填写密钥。要删除已有密钥，使用清除按钮并保存，必要时先关闭审核。规则试测只运行本地检查，规则 JSON 导出不包含第三方配置。
 

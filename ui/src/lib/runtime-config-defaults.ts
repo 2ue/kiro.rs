@@ -1007,6 +1007,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   },
   requestScreening: {
     ...(screeningTemplates as unknown as RuntimeConfig['requestScreening']),
+    localRulesEnabled: true,
     globalPolicy: defaultGlobalScreeningPolicy(),
     thirdPartyModeration: {
       enabled: false,

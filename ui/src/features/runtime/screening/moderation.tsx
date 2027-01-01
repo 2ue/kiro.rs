@@ -3,26 +3,27 @@ import { useConfirm } from '@/components/patterns'
 import { Badge, Button, Input } from '@/components/ui'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
 import {
-  changeDestination, changeProvider, channelConnectionProblem, channelProviderPatch, maxModerationInputChars, moderationStages, newStage,
+  aliyunEndpoint, aliyunRegions, aliyunServices, changeAliyunDestination, changeAliyunRegion, changeDestination, changeProvider,
+  channelConnectionProblem, channelProviderPatch, maxModerationInputChars, moderationStages, newStage,
   providers, qwenActions, replaceStages, scopeNames, supportsReviewScore, validChannelWeight,
 } from '@/lib/screening-settings'
 import { cn } from '@/lib/utils'
 import type { ModerationChannel, RequestScreeningConfig, ThirdPartyModerationConfig, ThirdPartyModerationProvider } from '@/types/api'
-import { Choice, Disclosure, Field, Group, Notice, NumberField, Scopes, Toggle } from './controls'
+import { Choice, Disclosure, Field, Group, Notice, NumberField, PresetField, Scopes, Toggle } from './controls'
 
 const providerHints = {
   open_ai: 'Moderations',
   type_safe: 'System One',
   aliyun_guardrails: 'MultiModalGuard',
   qwen3_guard: 'Chat Completions',
+  safety_gateway: 'Safety Review',
 }
 const detection = {
   open_ai: '服务标记违规、任一分类命中或分类分数达到阈值，均视为命中。',
   type_safe: '任一分类问题的 noul 分数达到阈值即命中。',
   aliyun_guardrails: 'pass 放行，watch 仅记录并标记可疑。block 和 mask 执行命中动作，原文保持不变。',
+  safety_gateway: 'block 按命中动作处理；allow 且风险为 suspicious 时仅记录并标记可疑；error 或 unavailable 按渠道故障处理。',
 }
-const aliyunServices = ['query_security_check_pro', 'query_security_check', 'query_security_check_cb']
-
 type Actions = NonNullable<ModerationChannel['qwenActions']>
 const riskOptions = { observe: '仅记录，标记可疑', force_review: '强制复核', block: '拦截，统一处置' }
 
@@ -56,10 +57,17 @@ export function ChannelEditor({ channel, savedChannel, change }: {
   const update = (patch: Partial<ThirdPartyModerationConfig>) => change({ config: { ...m, ...patch } })
   const ali = m.provider === 'aliyun_guardrails'
   const qwen = m.provider === 'qwen3_guard'
+  const safety = m.provider === 'safety_gateway'
+  const optionalKey = qwen || safety
   const destinationChanged = saved && (m.provider !== saved.provider || m.baseUrl !== saved.baseUrl)
   const hadKey = saved?.apiKeyConfigured || saved?.aliyunAccessKeyConfigured
   const hasKey = ali ? m.aliyunAccessKeyConfigured : m.apiKeyConfigured
   const setProvider = (config: ThirdPartyModerationConfig) => change(channelProviderPatch(channel, config, savedChannel))
+  const apiKeyField = <Field label="API Key" hint={optionalKey ? '无需鉴权时可留空。' : !hasKey ? '启用时必填。' : undefined}>
+    <Input aria-label="API Key" type="password" autoComplete="new-password" value={m.apiKey ?? ''}
+      placeholder={hasKey ? '已配置，留空保留' : optionalKey ? '选填' : '填写 API Key'}
+      onChange={e => update({ apiKey: e.target.value, clearApiKey: false })} />
+  </Field>
   const resetConnection = () => {
     if (!saved) return
     setProvider({
@@ -92,12 +100,20 @@ export function ChannelEditor({ channel, savedChannel, change }: {
         {destinationChanged ? '更换服务或地址后不会沿用原凭据。' : '已标记清除凭据。'}保存后原凭据将被移除。
       </Notice>}
       {ali ? <>
-        <div className="grid gap-4 @lg:grid-cols-[1.5fr_1fr]">
-          <Choice label="输入检测服务" value={m.model} onChange={model => update({ model })}
-            options={Object.fromEntries(aliyunServices.map(name => [name, name]))} />
-          <Choice label="阿里云地域" value={m.aliyunRegion} onChange={aliyunRegion => update({ aliyunRegion })}
-            options={{ 'cn-shanghai': '上海', 'cn-beijing': '北京', 'cn-shenzhen': '深圳', 'ap-southeast-1': '新加坡' }} />
+        <div className="grid gap-4 @lg:grid-cols-2">
+          <PresetField label="输入检测服务" value={m.model} options={aliyunServices}
+            onChange={model => update({ model })} placeholder="例如 query_security_check_pro"
+            hint="可从预设选择，也可直接输入服务名。" />
+          <PresetField label="阿里云地域" value={m.aliyunRegion} options={aliyunRegions}
+            onChange={aliyunRegion => update(changeAliyunRegion(m, aliyunRegion))} placeholder="例如 us-east-1"
+            hint="可从预设选择，也可直接输入地域 ID。" />
         </div>
+        <Field label="服务地址（可选）"
+          hint="留空时按地域自动生成；填写后将覆盖地域生成的地址，支持自定义 HTTPS 根地址（如 VPC 端点）。更改地址后需重新填写 AccessKey。">
+          <Input aria-label="服务地址（可选）" value={m.baseUrl}
+            onChange={e => update(changeAliyunDestination(m, e.target.value))}
+            placeholder={m.aliyunRegion ? aliyunEndpoint(m.aliyunRegion) : 'https://green-cip.cn-shanghai.aliyuncs.com'} />
+        </Field>
         <div className="grid gap-4 @lg:grid-cols-2">
           <Field label="AccessKey ID">
             <Input aria-label="AccessKey ID" value={m.aliyunAccessKeyId ?? ''} autoComplete="off"
@@ -115,16 +131,12 @@ export function ChannelEditor({ channel, savedChannel, change }: {
           <Input aria-label="服务地址" value={m.baseUrl} onChange={e => update(changeDestination(m, e.target.value))}
             placeholder={providers[m.provider].baseUrl} />
         </Field>
-        <div className="grid gap-4 @lg:grid-cols-2">
+        {safety ? apiKeyField : <div className="grid gap-4 @lg:grid-cols-2">
           <Field label="模型" hint={qwen ? '填写自建服务发布的模型名。' : undefined}>
             <Input aria-label="模型" value={m.model} onChange={e => update({ model: e.target.value })} />
           </Field>
-          <Field label="API Key" hint={qwen ? '无需鉴权时可留空。' : !hasKey ? '启用时必填。' : undefined}>
-            <Input aria-label="API Key" type="password" autoComplete="new-password" value={m.apiKey ?? ''}
-              placeholder={hasKey ? '已配置，留空保留' : qwen ? '选填' : '填写 API Key'}
-              onChange={e => update({ apiKey: e.target.value, clearApiKey: false })} />
-          </Field>
-        </div>
+          {apiKeyField}
+        </div>}
       </>}
       {hasKey && <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><KeyRound className="size-3.5" />凭据已配置，留空保留原值</span>
@@ -144,6 +156,7 @@ export function ChannelDecisionEditor({ channel, next, change, observeOnly, weig
   const m = channel.config
   const ali = m.provider === 'aliyun_guardrails'
   const qwen = m.provider === 'qwen3_guard'
+  const safety = m.provider === 'safety_gateway'
   const update = (patch: Partial<ThirdPartyModerationConfig>) => change({ config: { ...m, ...patch } })
   return <>
     <Toggle label="本阶段启用此渠道" checked={m.enabled} onChange={enabled => update({ enabled })} />
@@ -156,7 +169,7 @@ export function ChannelDecisionEditor({ channel, next, change, observeOnly, weig
         <div className="grid gap-4 @lg:grid-cols-2">
           <Choice label="审核命中后动作" value={m.action} options={{ observe: '仅记录，继续后续审核', block: '拦截，按统一策略处置' }}
             onChange={action => update({ action })} />
-          {!ali && <NumberField label="命中阈值" unit="%" min={1} max={100} value={m.blockThresholdPercent}
+          {!ali && !safety && <NumberField label="命中阈值" unit="%" min={1} max={100} value={m.blockThresholdPercent}
             onChange={blockThresholdPercent => update({ blockThresholdPercent })} />}
         </div>
         <p className="text-[13px] leading-5 text-muted-foreground">{detection[m.provider]}</p>
@@ -239,7 +252,7 @@ export function ChannelsPanel({ config, saved, onChange, selected, select, confi
               <Badge>{providers[channel.config.provider].name}</Badge>
               {problem && <Badge tone="warning">待补全</Badge>}
             </span>
-            <span className="mt-1 block break-all text-xs leading-5 text-muted-foreground">{channel.config.model || '未填写模型'} · 阶段 {index + 1}</span>
+            <span className="mt-1 block break-all text-xs leading-5 text-muted-foreground">{channel.config.model || (channel.config.provider === 'safety_gateway' ? providers.safety_gateway.name : '未填写模型')} · 阶段 {index + 1}</span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
         </button>

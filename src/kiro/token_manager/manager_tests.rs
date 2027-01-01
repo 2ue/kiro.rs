@@ -2307,17 +2307,14 @@ fn startup_quota_guard_skips_fresh_exhausted_api_key_and_keeps_runtime_enabled()
     let entries = manager.entries.lock();
     let exhausted = entries.iter().find(|entry| entry.id == 1).unwrap();
     let healthy = entries.iter().find(|entry| entry.id == 2).unwrap();
-    assert!(exhausted.account_quota_blocked);
-    assert_eq!(
-        exhausted.account_quota_block_reason.as_deref(),
-        Some("fresh_account_info_remaining_exhausted_overage_disabled")
-    );
+    assert!(exhausted.account_quota_blocked());
+    assert!(exhausted.account_quota_block_until.is_some());
     assert!(!exhausted.disabled);
-    assert!(!healthy.account_quota_blocked);
+    assert!(!healthy.account_quota_blocked());
 }
 
 #[test]
-fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() {
+fn quota_guard_ignores_stale_missing_overage_and_incomplete_oauth_snapshots() {
     let mut api_key = api_key_credential("quota-guard-matrix");
     api_key.id = Some(1);
     let oauth = KiroCredentials {
@@ -2350,7 +2347,7 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
         ..Default::default()
     };
     assert!(
-        MultiTokenManager::account_info_quota_block_reason(
+        MultiTokenManager::account_info_quota_block_until(
             &manager.entries.lock()[0],
             &stale,
             Utc::now()
@@ -2358,7 +2355,7 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
         .is_none()
     );
     assert!(
-        MultiTokenManager::account_info_quota_block_reason(
+        MultiTokenManager::account_info_quota_block_until(
             &manager.entries.lock()[0],
             &overage_enabled,
             Utc::now()
@@ -2366,7 +2363,7 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
         .is_none()
     );
     assert!(
-        MultiTokenManager::account_info_quota_block_reason(
+        MultiTokenManager::account_info_quota_block_until(
             &manager.entries.lock()[1],
             &CredentialAccountInfoRow {
                 remaining: 0.0,
@@ -2378,9 +2375,9 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
             Utc::now()
         )
         .is_none(),
-        "OAuth credentials must not use the API-key-only quota guard"
+        "missing OAuth usage breakdown must not block a healthy account"
     );
-    assert!(!manager.entries.lock()[0].account_quota_blocked);
+    assert!(!manager.entries.lock()[0].account_quota_blocked());
 
     let exhausted = CredentialAccountInfoRow {
         remaining: 0.0,
@@ -2390,9 +2387,9 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
         ..Default::default()
     };
     manager.apply_loaded_account_info(&HashMap::from([(1, exhausted)]));
-    assert!(manager.entries.lock()[0].account_quota_blocked);
+    assert!(manager.entries.lock()[0].account_quota_blocked());
     manager.apply_loaded_account_info(&HashMap::new());
-    assert!(!manager.entries.lock()[0].account_quota_blocked);
+    assert!(!manager.entries.lock()[0].account_quota_blocked());
 
     // 59138 2026-11-08：上游 782/782 已用尽，旧积分字段按档位 1000 推算还剩 218。
     // 兜底只看上游剩余额度，不能被推算值挡住。
@@ -2405,14 +2402,220 @@ fn quota_guard_ignores_stale_missing_non_disabled_and_oauth_account_snapshots() 
         checked_at: Utc::now().to_rfc3339(),
         ..Default::default()
     };
-    assert_eq!(
-        MultiTokenManager::account_info_quota_block_reason(
+    assert!(
+        MultiTokenManager::account_info_quota_block_until(
             &manager.entries.lock()[0],
             &real_exhausted_stale_credit,
             Utc::now()
-        ),
-        Some("fresh_account_info_remaining_exhausted_overage_disabled")
+        )
+        .is_some()
     );
+}
+
+fn quota_limits(
+    used: f64,
+    limit: f64,
+    overage: Option<&str>,
+    reset: Option<i64>,
+) -> UsageLimitsResponse {
+    serde_json::from_value(serde_json::json!({
+        "usageBreakdownList":[{"currentUsageWithPrecision":used,"usageLimitWithPrecision":limit}],
+        "overageConfiguration":{"overageStatus":overage},
+        "nextDateReset":reset
+    }))
+    .unwrap()
+}
+
+#[test]
+fn live_quota_only_disables_confirmed_exhaustion_and_respects_manual_state() {
+    for method in ["social", "idc", "api_key"] {
+        let mut credential = if method == "api_key" {
+            api_key_credential("quota-key")
+        } else {
+            KiroCredentials {
+                auth_method: Some(method.into()),
+                refresh_token: Some("test-refresh".into()),
+                client_id: (method == "idc").then(|| "client".into()),
+                client_secret: (method == "idc").then(|| "secret".into()),
+                ..Default::default()
+            }
+        };
+        credential.id = Some(1);
+        let manager =
+            MultiTokenManager::new(Config::default(), vec![credential], None, None, false).unwrap();
+        let disabled = Some("DISABLED");
+        let now = Utc::now().timestamp();
+        let exhausted = quota_limits(50., 50., disabled, Some(now + 1200));
+        let revision = manager.entries.lock()[0].credentials.storage_revision;
+        for invalid in [
+            quota_limits(0., 0., disabled, None),
+            quota_limits(49.99, 50., disabled, None),
+            quota_limits(50., 50., Some("ENABLED"), None),
+            quota_limits(50., 50., None, None),
+            quota_limits(50., 50., disabled, Some(now - 1)),
+        ] {
+            manager.apply_live_quota(1, revision, &invalid);
+            assert!(!manager.snapshot().entries[0].disabled, "{method}");
+        }
+        manager.apply_live_quota(1, revision + 1, &exhausted);
+        assert!(!manager.snapshot().entries[0].disabled);
+        // A loaded snapshot never writes a disable. Its guard expires without a reload.
+        let info = MultiTokenManager::account_info_row_from_usage_limits(&exhausted);
+        manager.apply_account_info_snapshot_for_credential(1, &info);
+        assert!(manager.is_credential_account_quota_blocked(1));
+        assert!(!manager.snapshot().entries[0].disabled);
+        assert_eq!(
+            manager.entries.lock()[0]
+                .account_quota_block_until
+                .unwrap()
+                .timestamp(),
+            now + 1200
+        );
+        manager.entries.lock()[0].account_quota_block_until =
+            Some(Utc::now() - chrono::Duration::seconds(1));
+        assert!(!manager.is_credential_account_quota_blocked(1));
+        manager.apply_live_quota(1, revision, &exhausted);
+        assert_eq!(
+            manager.snapshot().entries[0].disabled_reason.as_deref(),
+            Some("QuotaExceeded")
+        );
+        manager.set_disabled(1, true).unwrap();
+        manager.apply_live_quota(1, revision, &exhausted);
+        assert_eq!(
+            manager.snapshot().entries[0].disabled_reason.as_deref(),
+            Some("Manual")
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_quota_persists_once_and_switches_away_from_exhausted_social() {
+    run_isolated_postgres_fixture(|store| async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(format!("http://{}/fake", listener.local_addr().unwrap()));
+        let app = axum::Router::new().route("/fake/GetUserUsageAndLimits", axum::routing::post(|| async {
+            let mut bytes = Vec::new();
+            ciborium::ser::into_writer(&serde_json::json!({
+                "userInfo":{"email":"fixture@example.invalid"},
+                "overageConfiguration":{"overageStatus":"DISABLED"},
+                "usageBreakdownList":[{"currentUsageWithPrecision":50.0,"usageLimitWithPrecision":50.0}]
+            }), &mut bytes).unwrap();
+            ([("content-type", "application/cbor")], bytes)
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let first = store
+            .insert_credential(&KiroCredentials {
+                auth_method: Some("social".into()),
+                refresh_token: Some("live-quota-social".into()),
+                provider: Some("Google".into()),
+                access_token: Some("test-access".into()),
+                expires_at: Some((Utc::now() + chrono::Duration::hours(2)).to_rfc3339()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let id = first.id.unwrap();
+        let mut second = api_key_credential("quota-healthy");
+        second.id = None;
+        second.priority = 5;
+        let second = store.insert_credential(&second).await.unwrap();
+        let healthy = second.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            config,
+            vec![first, second],
+            Some(ProxyConfig::new(ProxyConfig::DIRECT)),
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(manager.current_id(), id);
+        // Startup backfills identity fields and may have advanced the insert revision.
+        // Fetch with the actual post-startup context, including the duplicate response.
+        manager.get_usage_limits_for(id).await.unwrap();
+        manager.get_usage_limits_for(id).await.unwrap();
+        server.abort();
+        assert_eq!(manager.current_id(), healthy);
+        assert!(store.load_credential(id).await.unwrap().unwrap().disabled);
+        let runtime = store.load_credential_runtime_state().await.unwrap();
+        assert_eq!(
+            runtime[&id].disabled_reason.as_deref(),
+            Some("QuotaExceeded")
+        );
+        let writes: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM credential_runtime_mutations
+             WHERE credential_id=$1 AND mutation_kind='disable'",
+        )
+        .bind(id as i64)
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(writes, 1);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_sync_rechecks_fresh_catalog_and_preserves_a_newer_disable() {
+    run_isolated_postgres_fixture(|store| async move {
+        let mut first = api_key_credential("model-sync-loss");
+        first.id = None;
+        let first = store.insert_credential(&first).await.unwrap();
+        let id = first.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            Config::default(),
+            vec![first],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let positive = manager.model_sync_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(positive, vec![SONNET_MODEL.into()])
+                .await
+                .unwrap()
+        );
+        assert!(manager.model_access_review_snapshot(id).is_none());
+        let stale = manager.model_sync_snapshot(id).unwrap();
+        let unknown = manager.model_sync_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(unknown, vec!["future-claude-generation".into()])
+                .await
+                .is_err()
+        );
+        assert!(!manager.snapshot().entries[0].disabled);
+        let lost = manager.model_sync_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(lost, vec!["grok-4.7".into()])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec![SONNET_MODEL.into()])
+                .await
+                .unwrap()
+        );
+        let saved = store.load_credential(id).await.unwrap().unwrap();
+        assert!(saved.disabled);
+        assert_eq!(saved.supported_models, ["grok-4.7"]);
+        assert_eq!(saved.tags, ["NoClaudeModels"]);
+        let state = store.load_credential_runtime_state().await.unwrap();
+        assert_eq!(
+            state[&id].disabled_reason.as_deref(),
+            Some("NoClaudeModels")
+        );
+        assert!(manager.model_sync_snapshot(id).is_none());
+    })
+    .await;
 }
 
 #[test]
@@ -2551,12 +2754,9 @@ async fn reload_account_info_quota_guard_reselects_healthy_credential() {
         assert!(manager.is_credential_account_quota_blocked(1));
         let entries = manager.entries.lock();
         let exhausted = entries.iter().find(|entry| entry.id == 1).unwrap();
-        assert!(exhausted.account_quota_blocked);
+        assert!(exhausted.account_quota_blocked());
         assert!(!exhausted.disabled);
-        assert_eq!(
-            exhausted.account_quota_block_reason.as_deref(),
-            Some("fresh_account_info_remaining_exhausted_overage_disabled")
-        );
+        assert!(exhausted.account_quota_block_until.is_some());
     })
     .await;
 }
@@ -7758,8 +7958,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         removal_in_progress: false,
         disabled: false,
         disabled_reason: None,
-        account_quota_blocked: false,
-        account_quota_block_reason: None,
+        account_quota_block_until: None,
         success_count: 0,
         total_selection_count: 100,
         last_used_at: None,
@@ -7798,8 +7997,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         removal_in_progress: false,
         disabled: false,
         disabled_reason: None,
-        account_quota_blocked: false,
-        account_quota_block_reason: None,
+        account_quota_block_until: None,
         success_count: 0,
         total_selection_count: 0,
         last_used_at: None,
@@ -14358,6 +14556,83 @@ fn test_multi_token_manager_report_refresh_failure() {
     assert!(first.disabled);
     assert_eq!(first.refresh_failure_count, MAX_FAILURES_PER_CREDENTIAL);
     assert_eq!(snapshot.current_id, 2);
+}
+
+#[tokio::test]
+async fn credential_auth_refresh_health_action_counts_until_disabled() {
+    let manager = MultiTokenManager::new(
+        Config::default(),
+        vec![KiroCredentials::default(), KiroCredentials::default()],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let failure = RefreshFailure::new(
+        RefreshFailureStage::ResponseStatus,
+        RefreshFailureKind::CredentialAuth,
+        Some(401),
+        None,
+        true,
+    );
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(5);
+    for expected in 1..=MAX_FAILURES_PER_CREDENTIAL {
+        manager
+            .apply_refresh_health_action(1, &failure, None, deadline)
+            .await
+            .unwrap();
+        let snapshot = manager.snapshot();
+        let first = snapshot.entries.iter().find(|entry| entry.id == 1).unwrap();
+        assert_eq!(first.refresh_failure_count, expected);
+        if expected < MAX_FAILURES_PER_CREDENTIAL {
+            assert!(!first.disabled);
+        } else {
+            assert!(first.disabled);
+            assert_eq!(
+                first.disabled_reason.as_deref(),
+                Some(DisabledReason::TooManyRefreshFailures.as_str())
+            );
+        }
+    }
+    assert_eq!(manager.available_count(), 1);
+}
+
+#[test]
+fn shared_refresh_failure_without_local_candidates_normalizes_to_scheduler_error() {
+    let manager = MultiTokenManager::new(
+        Config::default(),
+        vec![KiroCredentials::default(), KiroCredentials::default()],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let failure = RefreshFailure::new(
+        RefreshFailureStage::ResponseStatus,
+        RefreshFailureKind::CredentialAuth,
+        Some(401),
+        None,
+        true,
+    );
+
+    let normalized =
+        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure.clone()), None);
+    let scheduler = normalized
+        .downcast_ref::<LocalSchedulerError>()
+        .expect("health-neutral refresh failure must become a typed scheduler error");
+    assert_eq!(scheduler.kind(), LocalSchedulerErrorKind::AllCoolingDown);
+    assert!(normalized.to_string().contains("token refresh failed"));
+
+    for _ in 0..MAX_FAILURES_PER_CREDENTIAL {
+        manager.report_refresh_failure(1);
+        manager.report_refresh_failure(2);
+    }
+    let normalized =
+        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure), None);
+    let scheduler = normalized
+        .downcast_ref::<LocalSchedulerError>()
+        .expect("all-disabled refresh failure must become a typed scheduler error");
+    assert_eq!(scheduler.kind(), LocalSchedulerErrorKind::AllDisabled);
 }
 
 #[tokio::test]
