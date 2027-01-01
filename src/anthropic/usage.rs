@@ -3050,6 +3050,12 @@ impl UsageRecorder {
         record.external_outbound_model = record
             .external_outbound_model
             .map(|model| crate::model::model_identity::canonical_model_id(&model));
+        record.upstream_response_model = record
+            .upstream_response_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
+        record.pricing_model = record
+            .pricing_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
         record.settle_key_credits();
         crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
             serde_json::to_value(&record).unwrap_or(Value::Null)
@@ -6210,6 +6216,33 @@ mod tests {
                 .and_then(Value::as_u64),
             Some(7)
         );
+    }
+
+    #[test]
+    fn recorder_canonicalizes_upstream_response_and_pricing_model_names() {
+        let recorder = UsageRecorder::new(10);
+        let mut usage = record("model-canonical", 0, UsageSource::None);
+        usage.model = "Claude-Opus-4.5".to_string();
+        usage.upstream_model = Some("Claude-Opus-4.5".to_string());
+        usage.external_outbound_model = Some("Claude-Opus-4.5".to_string());
+        usage.upstream_response_model = Some("Claude-Opus-4.5".to_string());
+        usage.pricing_model = Some("Claude-Opus-4.5".to_string());
+
+        recorder.record(usage);
+
+        let records = recorder.query(UsageRecordQuery::default()).records;
+        let record = &records[0];
+        assert_eq!(record.model, "claude-opus-4-5");
+        assert_eq!(record.upstream_model.as_deref(), Some("claude-opus-4-5"));
+        assert_eq!(
+            record.external_outbound_model.as_deref(),
+            Some("claude-opus-4-5")
+        );
+        assert_eq!(
+            record.upstream_response_model.as_deref(),
+            Some("claude-opus-4-5")
+        );
+        assert_eq!(record.pricing_model.as_deref(), Some("claude-opus-4-5"));
     }
 
     #[test]
