@@ -2068,7 +2068,6 @@ enum PendingCredentialRuntimeMutation {
         expected_generation: u64,
         last_used_at: String,
     },
-    #[cfg(test)]
     RefreshFailure {
         operation_id: uuid::Uuid,
         expected_generation: u64,
@@ -5273,6 +5272,7 @@ impl MultiTokenManager {
                     failure.retry_after,
                     "token_refresh_credential_auth",
                 )?;
+                let _ = self.report_refresh_failure(id);
             }
             RefreshFailureKind::RateLimited => {
                 self.report_transient_failure_kind(
@@ -7377,6 +7377,44 @@ impl MultiTokenManager {
         })
     }
 
+    fn normalize_health_neutral_refresh_error(
+        &self,
+        error: anyhow::Error,
+        model: Option<&str>,
+    ) -> anyhow::Error {
+        let Some(failure) = error.downcast_ref::<RefreshFailure>() else {
+            return error;
+        };
+        if !refresh_failure_requires_health_action(failure) {
+            return error;
+        }
+        let kind = {
+            let entries = self.entries.lock();
+            let tiers = self.config.read().subscription_model_lists.clone();
+            let any_enabled = entries.iter().any(|entry| !entry.disabled);
+            let any_model_compatible = entries
+                .iter()
+                .any(|entry| credential_is_usable_for_model(entry, model, &tiers));
+            if !any_enabled {
+                LocalSchedulerErrorKind::AllDisabled
+            } else if !any_model_compatible {
+                LocalSchedulerErrorKind::NoModelCompatible
+            } else {
+                LocalSchedulerErrorKind::AllCoolingDown
+            }
+        };
+        let message = match kind {
+            LocalSchedulerErrorKind::AllDisabled => {
+                format!("所有账号均已禁用（Token 刷新失败已排除）: {error}")
+            }
+            LocalSchedulerErrorKind::NoModelCompatible => {
+                format!("没有支持当前模型的可用账号（Token 刷新失败已排除）: {error}")
+            }
+            _ => format!("所有可用账号均处于上游临时冷却（Token 刷新失败已排除）: {error}"),
+        };
+        anyhow::Error::new(LocalSchedulerError::new(kind, message))
+    }
+
     /// 根据负载均衡模式选择下一个凭据，并排除本次请求已临时失败的凭据。
     fn select_next_credential_excluding(
         &self,
@@ -8279,9 +8317,10 @@ impl MultiTokenManager {
                 && !self
                     .has_usable_credential_excluding_from_current_state(model, &local_excluded_ids)
             {
-                return Err(health_neutral_refresh_error
+                let error = health_neutral_refresh_error
                     .take()
-                    .expect("checked health-neutral refresh error"));
+                    .expect("checked health-neutral refresh error");
+                return Err(self.normalize_health_neutral_refresh_error(error, model));
             }
             if attempt_count >= max_attempts {
                 local_scheduler_bail!(
@@ -9536,8 +9575,8 @@ impl MultiTokenManager {
                             RefreshFailureKind::InvalidGrant => {
                                 self.report_refresh_token_invalid_deferred(id)
                             }
-                            RefreshFailureKind::CredentialAuth => self
-                                .report_transient_failure_kind(
+                            RefreshFailureKind::CredentialAuth => {
+                                self.report_transient_failure_kind(
                                     id,
                                     None,
                                     TransientFailureKind::Auth,
@@ -9546,7 +9585,9 @@ impl MultiTokenManager {
                                         "token_refresh_{}",
                                         RefreshFailureKind::CredentialAuth.as_str()
                                     ),
-                                )?,
+                                )?;
+                                self.report_refresh_failure(id)
+                            }
                             RefreshFailureKind::RateLimited => self.report_transient_failure_kind(
                                 id,
                                 None,
@@ -12278,7 +12319,6 @@ impl MultiTokenManager {
                     credential_disabled: Some(result.credential_disabled),
                     applied: result.applied,
                 }),
-            #[cfg(test)]
             PendingCredentialRuntimeMutation::RefreshFailure {
                 operation_id,
                 expected_generation,
@@ -14987,7 +15027,6 @@ impl MultiTokenManager {
     ///
     /// 连续刷新失败达到阈值后禁用凭据并切换，阈值内保持当前凭据不切换，
     /// 与 API 401/403 的累计失败策略保持一致。
-    #[cfg(test)]
     pub fn report_refresh_failure(&self, id: u64) -> bool {
         let expected_generation = {
             let entries = self.entries.lock();
