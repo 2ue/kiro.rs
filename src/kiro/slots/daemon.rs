@@ -1078,6 +1078,34 @@ fn extract_acp_content_text(content: &Value) -> Option<String> {
     }
 }
 
+/// 解析 v3 `turn_completion` 的 credits。
+///
+/// 实测 3.14.0：`promptTurnSummaries[0].usage` 直接是数字（如 `0.1711589`）；
+/// 旧版/兼容形态可能是 `usage: { value: 1.25 }`；再兜底 `credits[0].usage`。
+fn extract_acp_turn_credits(meta: &Value) -> Option<f64> {
+    let summary = meta
+        .get("promptTurnSummaries")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("usage"))
+        .and_then(|usage| {
+            usage
+                .as_f64()
+                .or_else(|| usage.get("value").and_then(Value::as_f64))
+        });
+    summary.or_else(|| {
+        meta.get("credits")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("usage"))
+            .and_then(|usage| {
+                usage
+                    .as_f64()
+                    .or_else(|| usage.get("value").and_then(Value::as_f64))
+            })
+    })
+}
+
 async fn emit_acp_update<W: AsyncWriteExt + Unpin>(update: &Value, writer: &mut W) -> Result<()> {
     let kind = update
         .get("sessionUpdate")
@@ -1103,12 +1131,7 @@ async fn emit_acp_update<W: AsyncWriteExt + Unpin>(update: &Value, writer: &mut 
             let meta = update.get("_meta").and_then(|value| value.get("kiro"));
             if let Some(meta) = meta
                 && meta.get("kind").and_then(Value::as_str) == Some("turn_completion")
-                && let Some(credits) = meta
-                    .get("promptTurnSummaries")
-                    .and_then(Value::as_array)
-                    .and_then(|items| items.first())
-                    .and_then(|item| item.pointer("/usage/value"))
-                    .and_then(Value::as_f64)
+                && let Some(credits) = extract_acp_turn_credits(meta)
             {
                 write_frame(
                     writer,
@@ -1469,5 +1492,29 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("\"credits\":1.25"));
+    }
+
+    #[tokio::test]
+    async fn acp_update_reads_numeric_turn_completion_usage() {
+        let mut out: Vec<u8> = Vec::new();
+        emit_acp_update(
+            &json!({
+                "sessionUpdate": "session_info_update",
+                "_meta": {"kiro": {"kind": "turn_completion", "promptTurnSummaries": [{"unit": "credit", "unitPlural": "credits", "usage": 0.17115890000000003}]}}
+            }),
+            &mut out,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("\"credits\":0.1711589"));
+    }
+
+    #[test]
+    fn acp_turn_credits_fall_back_to_session_usage() {
+        let meta = json!({"kind": "session_usage", "credits": [{"usage": 0.5, "unit": "credit"}]});
+        assert_eq!(extract_acp_turn_credits(&meta), Some(0.5));
+        let meta = json!({"kind": "turn_completion", "promptTurnSummaries": []});
+        assert_eq!(extract_acp_turn_credits(&meta), None);
     }
 }

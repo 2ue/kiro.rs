@@ -3792,6 +3792,11 @@ impl AdminService {
     ) -> Result<String, AdminServiceError> {
         let runtime_config = self.token_manager.runtime_config();
         let (response, completion) = api_response.into_parts();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let body_bytes = match response_bytes_with_limit_and_body_timeout(
             response,
             runtime_config.kiro_upstream_response_timeout_secs,
@@ -3808,7 +3813,7 @@ impl AdminService {
                 )));
             }
         };
-        let response_text = parse_model_test_response(&body_bytes)?;
+        let response_text = parse_model_test_response(&body_bytes, content_type.as_deref())?;
         completion.release();
         Ok(response_text)
     }
@@ -9310,8 +9315,96 @@ fn validate_manual_model_id(model: &str) -> Result<(), AdminServiceError> {
     Ok(())
 }
 
-fn parse_model_test_response(body_bytes: &[u8]) -> Result<String, AdminServiceError> {
-    let mut decoder = EventStreamDecoder::new();
+fn parse_json_model_test_response(body_bytes: &[u8]) -> Result<String, AdminServiceError> {
+    let value: serde_json::Value = serde_json::from_slice(body_bytes)
+        .map_err(|e| AdminServiceError::UpstreamError(format!("解析测试响应失败: {}", e)))?;
+    if let Some(message) = json_model_test_error_message(&value) {
+        return Err(AdminServiceError::UpstreamError(message));
+    }
+    let mut text = String::new();
+    collect_json_model_test_text(&value, &mut text);
+    if text.trim().is_empty() {
+        return Err(AdminServiceError::UpstreamError(
+            "模型调用成功但响应为空".to_string(),
+        ));
+    }
+    Ok(text)
+}
+
+fn json_model_test_error_message(value: &serde_json::Value) -> Option<String> {
+    let error = value.get("error")?;
+    if error.is_null() {
+        return None;
+    }
+    let message = error
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| {
+            error
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            error
+                .get("Message")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| error.to_string());
+    Some(message)
+}
+
+fn collect_json_model_test_text(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(text) = map.get("text").and_then(serde_json::Value::as_str) {
+                out.push_str(text);
+            }
+            for (key, child) in map {
+                if key != "text" {
+                    collect_json_model_test_text(child, out);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_model_test_text(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_model_test_response(
+    body_bytes: &[u8],
+    content_type: Option<&str>,
+) -> Result<String, AdminServiceError> {
+    let media_type = content_type
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .map(str::to_ascii_lowercase);
+    let trimmed_start = body_bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .map(|index| &body_bytes[index..])
+        .unwrap_or_default();
+    let is_json = media_type
+        .as_deref()
+        .is_some_and(|media| media == "application/json" || media.ends_with("+json"))
+        || trimmed_start.starts_with(b"{");
+    if is_json {
+        return parse_json_model_test_response(body_bytes);
+    }
+    let is_sse = media_type.as_deref() == Some("text/event-stream")
+        || trimmed_start.starts_with(b"event:")
+        || trimmed_start.starts_with(b"data:")
+        || trimmed_start.starts_with(b":");
+    let mut decoder = if is_sse {
+        EventStreamDecoder::new_sse()
+    } else {
+        EventStreamDecoder::new()
+    };
     decoder
         .feed(body_bytes)
         .map_err(|e| AdminServiceError::UpstreamError(format!("解析测试响应失败: {}", e)))?;
@@ -13301,5 +13394,37 @@ pub(super) fn resolve_empty_turn_settings(
             .empty_turn_retry_jitter_percent
             .unwrap_or(current.empty_turn_retry_jitter_percent)
             .min(100),
+    }
+}
+
+#[cfg(test)]
+mod model_test_response_parse_tests {
+    use super::parse_model_test_response;
+
+    #[test]
+    fn parses_responses_sse_text() {
+        let body = concat!(
+            "event: response.output_text.delta\n",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\n",
+            "event: response.completed\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+        );
+        let text = parse_model_test_response(body.as_bytes(), Some("text/event-stream"))
+            .expect("sse parse");
+        assert_eq!(text, "OK");
+    }
+
+    #[test]
+    fn parses_json_text_and_error() {
+        let body =
+            br#"{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}"#;
+        let text = parse_model_test_response(body, Some("application/json")).expect("json parse");
+        assert_eq!(text, "hello");
+        let err = parse_model_test_response(
+            br#"{"error":{"message":"invalid profileArn"}}"#,
+            Some("application/json"),
+        )
+        .expect_err("json error");
+        assert!(err.to_string().contains("invalid profileArn"));
     }
 }
