@@ -3,12 +3,13 @@ import { useConfirm } from '@/components/patterns'
 import { Badge, Button, Input } from '@/components/ui'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
 import {
-  changeDestination, changeProvider, channelConnectionProblem, channelProviderPatch, maxModerationInputChars, moderationStages, newStage,
+  aliyunEndpoint, aliyunRegions, aliyunServices, changeAliyunDestination, changeAliyunRegion, changeDestination, changeProvider,
+  channelConnectionProblem, channelProviderPatch, maxModerationInputChars, moderationStages, newStage,
   providers, qwenActions, replaceStages, scopeNames, supportsReviewScore, validChannelWeight,
 } from '@/lib/screening-settings'
 import { cn } from '@/lib/utils'
 import type { ModerationChannel, RequestScreeningConfig, ThirdPartyModerationConfig, ThirdPartyModerationProvider } from '@/types/api'
-import { Choice, Disclosure, Field, Group, Notice, NumberField, Scopes, Toggle } from './controls'
+import { Choice, Disclosure, Field, Group, Notice, NumberField, PresetField, Scopes, Toggle } from './controls'
 
 const providerHints = {
   open_ai: 'Moderations',
@@ -23,8 +24,6 @@ const detection = {
   aliyun_guardrails: 'pass 放行，watch 仅记录并标记可疑。block 和 mask 执行命中动作，原文保持不变。',
   safety_gateway: 'block 按命中动作处理；allow 且风险为 suspicious 时仅记录并标记可疑；error 或 unavailable 按渠道故障处理。',
 }
-const aliyunServices = ['query_security_check_pro', 'query_security_check', 'query_security_check_cb']
-
 type Actions = NonNullable<ModerationChannel['qwenActions']>
 const riskOptions = { observe: '仅记录，标记可疑', force_review: '强制复核', block: '拦截，统一处置' }
 
@@ -101,12 +100,20 @@ export function ChannelEditor({ channel, savedChannel, change }: {
         {destinationChanged ? '更换服务或地址后不会沿用原凭据。' : '已标记清除凭据。'}保存后原凭据将被移除。
       </Notice>}
       {ali ? <>
-        <div className="grid gap-4 @lg:grid-cols-[1.5fr_1fr]">
-          <Choice label="输入检测服务" value={m.model} onChange={model => update({ model })}
-            options={Object.fromEntries(aliyunServices.map(name => [name, name]))} />
-          <Choice label="阿里云地域" value={m.aliyunRegion} onChange={aliyunRegion => update({ aliyunRegion })}
-            options={{ 'cn-shanghai': '上海', 'cn-beijing': '北京', 'cn-shenzhen': '深圳', 'ap-southeast-1': '新加坡' }} />
+        <div className="grid gap-4 @lg:grid-cols-2">
+          <PresetField label="输入检测服务" value={m.model} options={aliyunServices}
+            onChange={model => update({ model })} placeholder="例如 query_security_check_pro"
+            hint="可从预设选择，也可直接输入服务名。" />
+          <PresetField label="阿里云地域" value={m.aliyunRegion} options={aliyunRegions}
+            onChange={aliyunRegion => update(changeAliyunRegion(m, aliyunRegion))} placeholder="例如 us-east-1"
+            hint="可从预设选择，也可直接输入地域 ID。" />
         </div>
+        <Field label="服务地址（可选）"
+          hint="留空时按地域自动生成；填写后将覆盖地域生成的地址，支持自定义 HTTPS 根地址（如 VPC 端点）。更改地址后需重新填写 AccessKey。">
+          <Input aria-label="服务地址（可选）" value={m.baseUrl}
+            onChange={e => update(changeAliyunDestination(m, e.target.value))}
+            placeholder={m.aliyunRegion ? aliyunEndpoint(m.aliyunRegion) : 'https://green-cip.cn-shanghai.aliyuncs.com'} />
+        </Field>
         <div className="grid gap-4 @lg:grid-cols-2">
           <Field label="AccessKey ID">
             <Input aria-label="AccessKey ID" value={m.aliyunAccessKeyId ?? ''} autoComplete="off"

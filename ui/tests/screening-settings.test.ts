@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { emptyRuntimeConfig } from '../src/lib/runtime-config-defaults.ts'
 import {
-  changeDestination, changeProvider, changeStageAudience, channelProblem, channelProviderPatch, feeGroups, feeProblem,
-  feeSummary, fullRule, importedRules, keywordGroups, localPreviewConfig, mergeRules, moderationStages, moveItem, newStage,
-  nextEnabledStage, protectionSettings, qwenActions, relocateModerationChannel, removeModerationStage, replaceStages, screeningProblem, screeningSummary, stageAudience,
-  ruleProblem, stageSummary, stageTrigger,
+  aliyunBaseUrlProblem, aliyunEndpoint, aliyunRegions, aliyunServices, changeAliyunDestination, changeAliyunRegion,
+  changeDestination, changeProvider, changeStageAudience, channelConnectionProblem, channelProblem, channelProviderPatch, feeGroups, feeProblem,
+  feeSummary, fullRule, importedRules, keywordGroups, localPreviewConfig, mergeRules,
+  moderationStages, moveItem, newStage, nextEnabledStage, protectionSettings, qwenActions,
+  relocateModerationChannel, removeModerationStage, replaceStages, screeningProblem, screeningSummary, stageAudience,
+  ruleProblem, stageSummary, stageTrigger, validAliyunRegion,
 } from '../src/lib/screening-settings.ts'
 import type { ModerationChannel, RequestScreeningConfig } from '../src/types/api.ts'
 
@@ -325,6 +327,81 @@ test('credentials only follow the same provider and destination and never enter 
   assert(!JSON.stringify(localPreviewConfig(config)).includes('demo-draft-key'))
 })
 
+test('Aliyun presets cover the reference regions and services and allow custom values', () => {
+  assert.deepEqual(Object.keys(aliyunRegions), [
+    'cn-beijing', 'cn-shanghai', 'cn-hangzhou', 'cn-shenzhen', 'cn-chengdu',
+    'cn-hongkong', 'ap-southeast-1', 'eu-central-1', 'us-east-1',
+  ])
+  assert.deepEqual(Object.keys(aliyunServices), [
+    'query_security_check_pro', 'query_security_check', 'query_security_check_cb', 'text_img_security_check',
+  ])
+  assert.equal(aliyunEndpoint('us-east-1'), 'https://green-cip.us-east-1.aliyuncs.com')
+  assert.equal(aliyunEndpoint(' US-EAST-1 '), 'https://green-cip.us-east-1.aliyuncs.com')
+  assert.equal(validAliyunRegion('us-east-1'), true)
+  assert.equal(validAliyunRegion('us-west-1'), true)
+  assert.equal(validAliyunRegion('us east 1'), false)
+})
+
+test('Aliyun connections accept presets, existing values and custom inputs and reject invalid endpoints', () => {
+  const ali = {
+    ...changeProvider(channel.config, 'aliyun_guardrails'),
+    enabled: true, model: 'text_img_security_check', aliyunRegion: 'us-east-1', baseUrl: '',
+    aliyunAccessKeyId: 'ExampleAccessId', aliyunAccessKeySecret: 'ExampleAccessSecret',
+  }
+  const check = (patch: Partial<typeof ali>) => channelConnectionProblem({ ...channel, config: { ...ali, ...patch } })
+  assert.equal(check({}), undefined)
+  assert.equal(check({ aliyunRegion: 'us-west-1', model: 'custom_guard_service', baseUrl: '' }), undefined)
+  assert.equal(check({ baseUrl: 'https://green-cip-vpc.cn-hangzhou.aliyuncs.com', aliyunRegion: 'cn-hangzhou' }), undefined)
+  assert.equal(check({ baseUrl: 'https://moderation-proxy.example.com', model: 'custom_service_v2' }), undefined)
+  assert.equal(check({
+    model: 'query_security_check_cb', aliyunRegion: 'us-east-1',
+    baseUrl: 'https://green-cip.us-east-1.aliyuncs.com',
+    aliyunAccessKeyId: undefined, aliyunAccessKeySecret: undefined,
+    aliyunAccessKeyConfigured: true, aliyunAccessKeySecretConfigured: true,
+  }), undefined)
+  assert.match(check({ aliyunRegion: '' })!, /阿里云地域/)
+  assert.match(check({ aliyunRegion: 'us east 1' })!, /阿里云地域/)
+  assert.match(check({ baseUrl: 'http://green-cip.us-east-1.aliyuncs.com' })!, /HTTPS 根地址/)
+  assert.match(check({ baseUrl: 'https://green-cip.us-east-1.aliyuncs.com/v1' })!, /HTTPS 根地址/)
+  assert.match(check({ baseUrl: 'https://green-cip.us-east-1.aliyuncs.com:8443' })!, /HTTPS 根地址/)
+  assert.match(check({ baseUrl: 'https://user:pass@green-cip.us-east-1.aliyuncs.com' })!, /服务地址/)
+  assert.equal(aliyunBaseUrlProblem('https://green-cip.us-east-1.aliyuncs.com/'), undefined)
+  assert.match(aliyunBaseUrlProblem('https://green-cip.us-east-1.aliyuncs.com/path')!, /HTTPS 根地址/)
+})
+
+test('Aliyun region presets update standard addresses and address changes require fresh credentials', () => {
+  const saved = {
+    ...changeProvider(channel.config, 'aliyun_guardrails'),
+    enabled: true, model: 'query_security_check_cb', aliyunRegion: 'cn-shanghai',
+    baseUrl: 'https://green-cip.cn-shanghai.aliyuncs.com',
+    aliyunAccessKeyId: undefined, aliyunAccessKeySecret: undefined,
+    aliyunAccessKeyConfigured: true, aliyunAccessKeySecretConfigured: true, clearAliyunAccessKey: false,
+  }
+  const moved = changeAliyunRegion(saved, 'us-east-1')
+  assert.equal(moved.aliyunRegion, 'us-east-1')
+  assert.equal(moved.baseUrl, 'https://green-cip.us-east-1.aliyuncs.com')
+  assert.equal(moved.clearAliyunAccessKey, true)
+  assert.equal(moved.aliyunAccessKeyConfigured, false)
+  assert.equal(moved.aliyunAccessKeySecretConfigured, false)
+  const derived = changeAliyunRegion({ ...saved, baseUrl: '' }, 'us-east-1')
+  assert.equal(derived.aliyunRegion, 'us-east-1')
+  assert.equal(derived.baseUrl, '')
+  assert.equal(derived.aliyunAccessKeyConfigured, true)
+  const custom = { ...saved, baseUrl: 'https://green-cip-vpc.cn-hangzhou.aliyuncs.com' }
+  const customMoved = changeAliyunRegion(custom, 'us-east-1')
+  assert.equal(customMoved.baseUrl, custom.baseUrl)
+  assert.equal(customMoved.aliyunAccessKeyConfigured, true)
+  const switched = changeAliyunDestination(saved, 'https://green-cip-vpc.us-east-1.aliyuncs.com')
+  assert.equal(switched.clearAliyunAccessKey, true)
+  assert.equal(switched.aliyunAccessKeyConfigured, false)
+  assert.equal(switched.aliyunAccessKeySecretConfigured, false)
+  assert.equal(switched.aliyunAccessKeyId, '')
+  assert.equal(switched.aliyunAccessKeySecret, '')
+  const same = changeAliyunDestination(saved, 'https://green-cip.cn-shanghai.aliyuncs.com/')
+  assert.equal(same.aliyunAccessKeyConfigured, true)
+  assert.equal(same.clearAliyunAccessKey, false)
+})
+
 test('stage summaries and validation distinguish suspicious escalation, sampling and weighted routing', () => {
   const stage = newStage(channel)
   assert.equal(stageSummary(stage), '测试渠道 · 全量')
@@ -402,4 +479,27 @@ test('local screening rules have no configured rule, entry, or text capacity cap
   assert.equal(rules.length, 641)
   assert.equal(screeningProblem({ ...current, rules }), undefined)
   assert.equal(localPreviewConfig(current, rules).rules[640].id, 'rule-640')
+})
+
+test('import preserves an indivisible fingerprint pair, group binding and transfer policy', () => {
+  const entry = {
+    id: 'pair', name: '双指纹', matchType: 'lanjie', action: 'block', transferOverride: false,
+    scopes: ['system'], windowChars: 0, downstreamGroups: { partner: [5] },
+    ignoreQuoted: false, ignoreNegated: false, ignoreDiscussion: false,
+    lanjie: { unit: 'message', match: 'all', conditions: [], fingerprint_protocol: 'anthropic_messages',
+      source_sha256: 'a'.repeat(64), require_current_user_sha256: 'b'.repeat(64) },
+  }
+  const [rule] = importedRules(JSON.stringify([entry]))
+  assert.equal(ruleProblem(rule), undefined)
+  assert.equal(rule.transferOverride, false)
+  assert.deepEqual(rule.downstreamGroups, entry.downstreamGroups)
+  assert.deepEqual(rule.lanjie, entry.lanjie)
+  assert.equal(rule.action, 'block')
+  assert.match(ruleProblem({ ...rule, requireEmptySystem: true })!, /双指纹/)
+  assert.match(ruleProblem({ ...rule, downstreamGroups: { partner: [0] } })!, /下游分组/)
+  assert.match(ruleProblem({ ...rule, plainUserExceptions: ['example'] })!, /单轮纯文本/)
+  assert.match(ruleProblem({ ...rule, lanjie: { ...rule.lanjie!, source_sha256: '' } })!, /双指纹/)
+  const [replacement] = importedRules(JSON.stringify({ id: 'pair', keywordGroups: [['x']] }))
+  assert.equal(replacement.lanjie, null)
+  assert.deepEqual(replacement.downstreamGroups, {})
 })

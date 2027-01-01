@@ -56,10 +56,27 @@ pub(super) struct RefusalHealthState {
     accounts: HashMap<u64, RefusalAccountWindow>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewSource {
+    ModelRejection,
+    PaymentRequired,
+    AccountSync,
+}
+
+impl ReviewSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::ModelRejection => "model_access_restricted_review",
+            Self::PaymentRequired => API_PAYMENT_REQUIRED,
+            Self::AccountSync => "sync_credential_supported_models",
+        }
+    }
+}
+
 pub(crate) struct ModelAccessReview {
     pub credential: KiroCredentials,
     pub runtime_generation: u64,
-    payment_required: bool,
+    source: ReviewSource,
 }
 
 pub(crate) type ModelAccessObserver = Box<dyn Fn(ModelAccessReview) + Send + Sync>;
@@ -110,8 +127,24 @@ fn fresh_verified_catalog_mentions_claude(credential: &KiroCredentials) -> bool 
             })
 }
 
-fn non_claude_catalog_remains_servable(forced_enabled: bool, model_ids: &[String]) -> bool {
-    forced_enabled && !model_ids.is_empty()
+fn non_claude_catalog_remains_servable(
+    config: &Config,
+    credential: &KiroCredentials,
+    model_ids: &[String],
+) -> bool {
+    let mapping = &config.forced_model_mapping;
+    if !mapping.any_route_enabled() || model_ids.is_empty() {
+        return false;
+    }
+    let supported = |target: &str| {
+        !target.trim().is_empty()
+            && crate::model::model_support::model_is_supported_by_list(model_ids, &[Some(target)])
+    };
+    credential
+        .forced_target_model
+        .as_deref()
+        .is_some_and(supported)
+        || mapping.targets().iter().any(|target| supported(target))
 }
 
 impl MultiTokenManager {
@@ -120,14 +153,14 @@ impl MultiTokenManager {
     }
 
     pub(crate) fn request_model_access_review(&self, id: u64) {
-        self.start_model_access_review(id, false);
+        self.start_model_access_review(id, ReviewSource::ModelRejection);
     }
 
     pub(crate) fn request_payment_required_review(&self, id: u64) {
-        self.start_model_access_review(id, true);
+        self.start_model_access_review(id, ReviewSource::PaymentRequired);
     }
 
-    fn start_model_access_review(&self, id: u64, payment_required: bool) {
+    fn start_model_access_review(&self, id: u64, source: ReviewSource) {
         let enabled = self
             .runtime_config_snapshot()
             .refusal_protection
@@ -138,12 +171,30 @@ impl MultiTokenManager {
             && let Some(observer) = self.model_access_observer.get()
             && let Some(mut review) = self.model_access_review_snapshot(id)
         {
-            review.payment_required = payment_required;
+            review.source = source;
             observer(review);
         }
     }
 
     pub(crate) fn model_access_review_snapshot(&self, id: u64) -> Option<ModelAccessReview> {
+        self.review_snapshot(id, ReviewSource::ModelRejection)
+    }
+
+    /// Explicit sync already fetches a new complete catalog. Do not let an older positive
+    /// cache suppress it. The adjacent read-only preview never takes this path.
+    pub(crate) fn model_sync_snapshot(&self, id: u64) -> Option<ModelAccessReview> {
+        if self.postgres_store.is_none()
+            || !self
+                .runtime_config_snapshot()
+                .refusal_protection
+                .model_discovery_enabled
+        {
+            return None;
+        }
+        self.review_snapshot(id, ReviewSource::AccountSync)
+    }
+
+    fn review_snapshot(&self, id: u64, source: ReviewSource) -> Option<ModelAccessReview> {
         self.entries
             .lock()
             .iter()
@@ -153,12 +204,13 @@ impl MultiTokenManager {
                     // A complete Claude-positive catalog is cached for five minutes by
                     // apply_model_access_review. A refusal during that window is not a reason
                     // to issue another ListAvailableModels fan-out for the same account.
-                    && !fresh_verified_catalog_mentions_claude(&entry.credentials)
+                    && !entry.removal_in_progress
+                    && (source == ReviewSource::AccountSync || !fresh_verified_catalog_mentions_claude(&entry.credentials))
             })
             .map(|entry| ModelAccessReview {
                 credential: entry.credentials.clone(),
                 runtime_generation: entry.runtime_generation,
-                payment_required: false,
+                source,
             })
     }
 
@@ -383,9 +435,8 @@ impl MultiTokenManager {
         let has_claude = catalog_contains_claude(&model_ids)?;
         let has_servable_models = has_claude
             || non_claude_catalog_remains_servable(
-                self.runtime_config_snapshot()
-                    .forced_model_mapping
-                    .any_route_enabled(),
+                &self.runtime_config_snapshot(),
+                &review.credential,
                 &model_ids,
             );
         let Some(store) = self.postgres_store.clone() else {
@@ -394,23 +445,30 @@ impl MultiTokenManager {
         if !self.entries.lock().iter().any(|entry| {
             entry.id == id
                 && !entry.disabled
+                && !entry.removal_in_progress
                 && entry.runtime_generation == review.runtime_generation
                 && entry.credentials.storage_revision == review.credential.storage_revision
         }) {
             return Ok(false);
         }
         let mut credential = review.credential;
+        if review.source == ReviewSource::AccountSync {
+            credential.model_filter_mode = crate::model::model_support::ModelFilterMode::Allowlist;
+            credential.supported_models =
+                crate::model::model_support::normalize_supported_models(model_ids.clone());
+        }
         credential.verified_model_catalog = Some(model_ids.clone());
         credential.verified_model_catalog_expires_at_ms =
             Some(Utc::now().timestamp_millis().saturating_add(300_000));
         credential.disabled = !has_servable_models;
-        // Keep the two searchable tags, catalog and disable reason in one fenced write.
-        // A 402 alone cannot establish the absence of Claude or of a usable forced target.
-        if review.payment_required && credential.disabled {
-            credential.tags.extend([
-                DisabledReason::NoClaudeModels.as_str().to_owned(),
-                API_PAYMENT_REQUIRED.to_owned(),
-            ]);
+        // Persist the observed loss and the optional payment trigger in the same fenced write.
+        if credential.disabled {
+            credential
+                .tags
+                .push(DisabledReason::NoClaudeModels.as_str().to_owned());
+            if review.source == ReviewSource::PaymentRequired {
+                credential.tags.push(API_PAYMENT_REQUIRED.to_owned());
+            }
             credential.normalize_tags().map_err(anyhow::Error::msg)?;
         }
         let outcome = store
@@ -450,12 +508,25 @@ impl MultiTokenManager {
         };
         if clear_disabled_request_state {
             self.clear_disabled_credential_request_state(id);
+            self.select_highest_priority();
+            self.record_scheduler_credential_audit(
+                "auto_disable_credential",
+                id,
+                DisabledReason::NoClaudeModels,
+                review.source.label(),
+                "完整模型目录确认无可用 Claude 模型，已禁用账号",
+                serde_json::json!({"modelCount": model_ids.len()}),
+            );
         }
         // The transaction has committed even when a newer local Admin update
         // won before this projection. Always publish the committed change;
         // skipping this event would leave other instances on the old catalog.
         self.invalidate_model_capability_cohorts();
-        self.publish_credentials_changed("credential_no_claude_models");
+        self.publish_credentials_changed(if has_servable_models {
+            "credential_model_catalog_updated"
+        } else {
+            "credential_no_claude_models"
+        });
         self.notify_dispatch_state_changed();
         let reason = if has_claude {
             "claude_models_available"
@@ -464,11 +535,7 @@ impl MultiTokenManager {
         } else {
             DisabledReason::NoClaudeModels.as_str()
         };
-        let source = if review.payment_required {
-            API_PAYMENT_REQUIRED
-        } else {
-            "model_access_restricted_review"
-        };
+        let source = review.source.label();
         store
             .record_credential_event(
                 Some(id),
@@ -523,15 +590,19 @@ mod tests {
 
     #[test]
     fn forced_qcoder_only_catalog_does_not_disable_a_valid_text_account() {
-        assert!(non_claude_catalog_remains_servable(
-            true,
-            &["qwen3-coder-next".into()]
-        ));
-        assert!(!non_claude_catalog_remains_servable(true, &[]));
-        assert!(!non_claude_catalog_remains_servable(
-            false,
-            &["qwen3-coder-next".into()]
-        ));
+        let mut config = Config::default();
+        let mut account = KiroCredentials::default();
+        let models = ["qwen3-coder-next".into()];
+        let valid = non_claude_catalog_remains_servable;
+        assert!(!valid(&config, &account, &models));
+        config.forced_model_mapping.enabled = true;
+        assert!(!valid(&config, &account, &models));
+        account.forced_target_model = Some("qwen3-coder-next".into());
+        assert!(valid(&config, &account, &models));
+        assert!(!valid(&config, &account, &[]));
+        account.forced_target_model = None;
+        config.forced_model_mapping.default_target = "qwen3-coder-next".into();
+        assert!(valid(&config, &account, &models));
     }
 
     #[test]
@@ -567,7 +638,7 @@ mod tests {
         let observed = calls.clone();
         manager.set_model_access_observer(Box::new(move |review| {
             assert_eq!(review.credential.id, Some(1));
-            assert!(!review.payment_required);
+            assert!(review.source == ReviewSource::ModelRejection);
             observed.fetch_add(1, Ordering::Relaxed);
         }));
         manager.request_model_access_review(1);

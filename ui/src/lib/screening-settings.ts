@@ -45,6 +45,61 @@ export const providers = {
   safety_gateway: { name: 'Safety Gateway', baseUrl: 'http://127.0.0.1:8082', model: 'safety-gateway' },
 }
 
+export const aliyunRegions = {
+  'cn-beijing': '华北 2（北京）',
+  'cn-shanghai': '华东 2（上海）',
+  'cn-hangzhou': '华东 1（杭州）',
+  'cn-shenzhen': '华南 1（深圳）',
+  'cn-chengdu': '西南 1（成都）',
+  'cn-hongkong': '中国香港',
+  'ap-southeast-1': '新加坡',
+  'eu-central-1': '德国（法兰克福）',
+  'us-east-1': '美国（弗吉尼亚）',
+} as const
+
+export const aliyunServices = {
+  query_security_check_pro: '文本输入 Pro（国内）',
+  query_security_check: '文本输入（国内）',
+  query_security_check_cb: '文本输入（出海）',
+  text_img_security_check: '文本与图片（国内）',
+} as const
+
+export function validAliyunRegion(region: string) {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?$/.test(region.trim())
+}
+
+export function aliyunEndpoint(region: string) {
+  return 'https://green-cip.' + region.trim().toLowerCase() + '.aliyuncs.com'
+}
+
+export function aliyunBaseUrlProblem(value: string) {
+  if (!value) return
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || /[?#]/.test(value))
+      return '阿里云服务地址须为 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段'
+  } catch { return '请填写正确的服务地址' }
+}
+
+export function changeAliyunRegion(config: ThirdPartyModerationConfig, aliyunRegion: string) {
+  if (config.aliyunRegion === aliyunRegion) return config
+  const presetBase = /^https:\/\/green-cip\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\.aliyuncs\.com\/?$/i
+  if (presetBase.test(config.baseUrl.trim()) && validAliyunRegion(aliyunRegion))
+    return changeAliyunDestination({ ...config, aliyunRegion }, aliyunEndpoint(aliyunRegion))
+  return { ...config, aliyunRegion }
+}
+
+export function changeAliyunDestination(config: ThirdPartyModerationConfig, baseUrl: string) {
+  const next = { ...config, baseUrl }
+  if (config.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '')) return next
+  return {
+    ...next,
+    aliyunAccessKeyId: '', aliyunAccessKeySecret: '', aliyunAccessKeyIdMasked: '',
+    aliyunAccessKeyConfigured: false, aliyunAccessKeySecretConfigured: false,
+    clearAliyunAccessKey: true,
+  }
+}
+
 export function changeProvider(config: ThirdPartyModerationConfig, provider: ThirdPartyModerationProvider) {
   if (config.provider === provider) return config
   const { baseUrl, model } = providers[provider]
@@ -273,6 +328,11 @@ export function channelConnectionProblem({ name, config: m }: ModerationChannel)
   if (!m.model.trim() && m.provider !== 'safety_gateway') return '请填写模型名称'
   if (m.apiKey && /[^!-~]/.test(m.apiKey)) return 'API Key 仅允许可见的 ASCII 字符，不能有空格'
   if (m.provider === 'aliyun_guardrails') {
+    if (!validAliyunRegion(m.aliyunRegion)) return '请填写有效的阿里云地域，例如 us-east-1'
+    if (m.baseUrl) {
+      const problem = aliyunBaseUrlProblem(m.baseUrl)
+      if (problem) return problem
+    }
     if (!m.aliyunAccessKeyId?.trim() && !m.aliyunAccessKeyConfigured) return '请填写 AccessKey ID'
     if (!m.aliyunAccessKeySecret?.trim() && !m.aliyunAccessKeySecretConfigured) return '请填写 AccessKey Secret'
     if ([m.aliyunAccessKeyId, m.aliyunAccessKeySecret].some(key => key && !/^[a-zA-Z0-9]{1,128}$/.test(key)))
@@ -293,6 +353,25 @@ export function feeProblem(fee: ProtectionSettings['handlingFee']) {
 export function ruleProblem(r: ScreeningRule) {
   if (!r.name.trim()) return '请填写规则名称'
   if (!r.scopes.length) return '至少选择一种检测范围'
+  if (Object.entries(r.downstreamGroups ?? {}).some(([key, groups]) =>
+    !key.trim() || !Array.isArray(groups) || !groups.length || groups.some(id => !Number.isSafeInteger(id) || id <= 0)))
+    return '下游分组须绑定 Key ID 并填写正整数分组 ID'
+  if (r.plainUserExceptions?.length && (!['keywords', 'regex'].includes(r.matchType) || !r.scopes.includes('current_user')))
+    return '单轮纯文本例外只适用于检测当前用户的关键词或正则规则'
+  if (r.matchType === 'lanjie') {
+    const m = r.lanjie
+    if (!m || m.unit !== 'message' || !Array.isArray(m.conditions)) return '请导入完整的 Lanjie 消息条件'
+    if (m.latest_user_history_only && (r.scopes.length !== 1 || r.scopes[0] !== 'user_history' || !m.require_current_user?.length))
+      return '最近一轮历史必须配合当前用户条件'
+    if (m.source_sha256 || m.require_current_user_sha256 || m.fingerprint_protocol) {
+      const sha = /^[a-f0-9]{64}$/
+      if (!sha.test(m.source_sha256 ?? '') || !sha.test(m.require_current_user_sha256 ?? '') ||
+        m.fingerprint_protocol !== 'anthropic_messages' || r.scopes.length !== 1 || r.scopes[0] !== 'system' ||
+        m.match !== 'all' || r.windowChars !== 0 || m.conditions.length || m.decode_base64 ||
+        r.requireEmptySystem || m.exceptions?.length || m.not?.length || m.require_current_user?.length)
+        return '双指纹须同时匹配系统和当前用户原文，且只适用于 Anthropic Messages'
+    } else if (!m.conditions.length) return '缺少消息匹配条件'
+  } else if (r.lanjie) return '匹配方式与导入的消息条件不一致'
   if (r.matchType === 'keywords' && !r.keywordGroups.length) return '请填写关键词组合'
   if (r.keywordGroups.some(g => !g.length)) return '每组至少需要一个关键词'
   if (r.matchType === 'regex' && !r.patterns.length) return '请填写正则表达式'
@@ -405,7 +484,7 @@ export function importedRules(text: string) {
   if (!Array.isArray(entries)) throw new Error('rules 必须是数组')
   return entries.map(entry => {
     if (!entry || typeof entry.id !== 'string' || !entry.id) throw new Error('每条规则都需要 ID')
-    return fullRule({ requiredUserPatterns: [], requiredUserRawFullMatch: false, requiredSequence: null, ...entry })
+    return fullRule({ lanjie: null, downstreamGroups: {}, plainUserExceptions: [], requiredUserPatterns: [], requiredUserRawFullMatch: false, requiredSequence: null, ...entry })
   })
 }
 

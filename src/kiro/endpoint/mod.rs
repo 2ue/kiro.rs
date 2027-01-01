@@ -532,68 +532,47 @@ impl<'a> RequestContext<'a> {
     }
 }
 
-/// 默认的额度用尽判断逻辑
-///
-/// 同时识别顶层 `reason` 字段、嵌套 `error.reason` 字段和 Kiro overage 限制。
-pub fn default_is_quota_exhausted(body: &str) -> bool {
-    if body.contains("MONTHLY_REQUEST_COUNT") || body.contains("OVERAGE_REQUEST_LIMIT_EXCEEDED") {
-        return true;
+/// Kiro Responses uses namespaced lower-case codes, legacy endpoints use upper-case reasons.
+/// Never search an echoed prompt, free-text message or arbitrary nested object for these codes.
+pub(crate) fn kiro_error_code(value: &str) -> &str {
+    let value = value.trim();
+    match value.split_once(':') {
+        Some((prefix, code)) if prefix.eq_ignore_ascii_case("kiro") => code,
+        _ => value,
     }
+}
 
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return false;
-    };
+fn is_quota_code(value: &str) -> bool {
+    let code = kiro_error_code(value);
+    code.eq_ignore_ascii_case("monthly_request_count")
+        || code.eq_ignore_ascii_case("overage_request_limit_exceeded")
+}
 
-    if value
-        .get("reason")
-        .and_then(|v| v.as_str())
-        .is_some_and(|v| {
-            matches!(
-                v,
-                "MONTHLY_REQUEST_COUNT" | "OVERAGE_REQUEST_LIMIT_EXCEEDED"
-            )
-        })
-    {
-        return true;
-    }
-
-    value
-        .pointer("/error/reason")
-        .and_then(|v| v.as_str())
-        .is_some_and(|v| {
-            matches!(
-                v,
-                "MONTHLY_REQUEST_COUNT" | "OVERAGE_REQUEST_LIMIT_EXCEEDED"
-            )
+fn structured_quota_error(value: &serde_json::Value, payment_required: bool) -> bool {
+    ["/reason", "/error/reason", "/code", "/error/code"]
+        .into_iter()
+        .filter_map(|path| value.pointer(path)?.as_str())
+        .any(|code| {
+            is_quota_code(code)
+                || (payment_required
+                    && kiro_error_code(code).eq_ignore_ascii_case("insufficient_quota"))
         })
 }
 
-/// 向后兼容旧名称：语义已扩展为额度用尽。
+/// A 402 may be a subscription or permission problem. Require an explicit quota code.
+/// Legacy plain-text bodies are accepted only when the entire body is a quota marker.
+pub fn default_is_quota_exhausted(body: &str) -> bool {
+    is_quota_code(body)
+        || serde_json::from_str(body).is_ok_and(|value| structured_quota_error(&value, true))
+}
+
 pub fn default_is_monthly_request_limit(body: &str) -> bool {
     default_is_quota_exhausted(body)
 }
 
-/// 400 响应体是否是额度用尽。
-///
-/// cli 端点（api_key 账号）额度用尽时返回 400 `ServiceQuotaExceededException`，
-/// 带 `reason: MONTHLY_REQUEST_COUNT`，而不是 402。400 大多是请求本身的问题，
-/// 所以这里只认结构化的 `reason` 字段，不做子串匹配，避免把回显了这些字样的
-/// 请求错误误判成账号额度用尽。
+/// A generic 400 or an echoed error in the message cannot establish account exhaustion.
 pub fn is_quota_exhausted_bad_request(body: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return false;
-    };
-    ["/reason", "/error/reason"].into_iter().any(|pointer| {
-        value
-            .pointer(pointer)
-            .and_then(|v| v.as_str())
-            .is_some_and(|v| {
-                matches!(
-                    v,
-                    "MONTHLY_REQUEST_COUNT" | "OVERAGE_REQUEST_LIMIT_EXCEEDED"
-                )
-            })
-    })
+    serde_json::from_str(body).is_ok_and(|value| structured_quota_error(&value, false))
 }
 
 /// 默认的 bearer token 失效判断逻辑
@@ -889,6 +868,32 @@ mod tests {
         assert!(!is_quota_exhausted_bad_request(
             r#"{"message":"Input content length exceeds threshold.","reason":"CONTENT_LENGTH_EXCEEDS_THRESHOLD"}"#
         ));
+    }
+
+    #[test]
+    fn responses_quota_codes_are_structured_and_scoped() {
+        for body in [
+            r#"{"error":{"code":"kiro:monthly_request_count","message":"You have reached the limit.","param":null,"type":"insufficient_quota"}}"#,
+            r#"{"code":"KIRO:OVERAGE_REQUEST_LIMIT_EXCEEDED"}"#,
+            r#"{"error":{"reason":"monthly_request_count"}}"#,
+        ] {
+            assert!(default_is_quota_exhausted(body));
+            assert!(is_quota_exhausted_bad_request(body));
+        }
+        let insufficient = r#"{"error":{"code":"insufficient_quota"}}"#;
+        assert!(default_is_quota_exhausted(insufficient));
+        assert!(!is_quota_exhausted_bad_request(insufficient));
+        for body in [
+            r#"{"message":"MONTHLY_REQUEST_COUNT","error":{"code":"payment_required"}}"#,
+            r#"{"error":{"type":"insufficient_quota","code":"kiro:payment_required"}}"#,
+            r#"{"error":{"code":"other:monthly_request_count"}}"#,
+            r#"{"error":{"code":"kiro:monthly_request_count_reset"}}"#,
+            r#"{"input":{"code":"kiro:monthly_request_count"}}"#,
+            "bad request: MONTHLY_REQUEST_COUNT",
+        ] {
+            assert!(!default_is_quota_exhausted(body));
+            assert!(!is_quota_exhausted_bad_request(body));
+        }
     }
 
     #[test]

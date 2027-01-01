@@ -3375,17 +3375,31 @@ impl AdminService {
         &self,
         id: u64,
     ) -> Result<SupportedModelsResponse, AdminServiceError> {
-        let supported_models = self
-            .discover_credential_supported_model_variants(id)
-            .await?;
-        let supported_models = self
-            .token_manager
-            .set_credential_model_filter(
-                id,
-                Some(crate::model::model_support::ModelFilterMode::Allowlist),
-                supported_models,
-            )
-            .map_err(|e| self.classify_error(e, id))?;
+        let review = self.token_manager.model_sync_snapshot(id);
+        let models = self.discover_credential_model_ids(id).await?;
+        let supported_models = Self::normalize_discovered_supported_models(models.clone());
+        let supported_models = if let Some(review) = review {
+            // The explicit filter, catalog and any confirmed disable share one CAS.
+            if !self
+                .token_manager
+                .apply_model_access_review(review, models)
+                .await
+                .map_err(|e| self.classify_error(e, id))?
+            {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "账号 #{id} 已变更，请重新同步模型"
+                )));
+            }
+            supported_models
+        } else {
+            self.token_manager
+                .set_credential_model_filter(
+                    id,
+                    Some(crate::model::model_support::ModelFilterMode::Allowlist),
+                    supported_models,
+                )
+                .map_err(|e| self.classify_error(e, id))?
+        };
         self.audit(
             "sync_credential_supported_models",
             "credential",
@@ -3406,9 +3420,9 @@ impl AdminService {
         &self,
         id: u64,
     ) -> Result<SupportedModelsResponse, AdminServiceError> {
-        let supported_models = self
-            .discover_credential_supported_model_variants(id)
-            .await?;
+        let supported_models = Self::normalize_discovered_supported_models(
+            self.discover_credential_model_ids(id).await?,
+        );
         Ok(SupportedModelsResponse {
             count: supported_models.len(),
             model_filter_mode: crate::model::model_support::ModelFilterMode::Allowlist,
@@ -3416,7 +3430,7 @@ impl AdminService {
         })
     }
 
-    async fn discover_credential_supported_model_variants(
+    async fn discover_credential_model_ids(
         &self,
         id: u64,
     ) -> Result<Vec<String>, AdminServiceError> {
@@ -3430,12 +3444,7 @@ impl AdminService {
                     id, err
                 ))
             })?;
-        Ok(Self::normalize_discovered_supported_models(
-            models
-                .into_iter()
-                .map(|model| model.model_id)
-                .collect::<Vec<_>>(),
-        ))
+        Ok(models.into_iter().map(|model| model.model_id).collect())
     }
 
     fn normalize_discovered_supported_models(model_ids: Vec<String>) -> Vec<String> {

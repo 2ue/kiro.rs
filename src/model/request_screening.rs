@@ -70,6 +70,7 @@ pub enum ScreeningMatch {
     Keywords,
     Regex,
     RepeatedRequest,
+    Lanjie,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -421,6 +422,12 @@ pub struct ScreeningRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer_override: Option<bool>,
     pub match_type: ScreeningMatch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lanjie: Option<super::lanjie::Matcher>,
+    /// K1 key ID -> allowed downstream group IDs. Unlisted keys retain
+    /// normal screening. A missing group never silently exempts a request.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub downstream_groups: std::collections::BTreeMap<String, Vec<u64>>,
     pub scopes: Vec<ScreeningScope>,
     pub keyword_groups: Vec<Vec<String>>,
     pub patterns: Vec<String>,
@@ -431,6 +438,10 @@ pub struct ScreeningRule {
     /// text as well as the existing active-context view. Off preserves legacy matching.
     #[serde(skip_serializing_if = "is_false")]
     pub required_user_raw_full_match: bool,
+    /// Full-text exceptions apply only to a sole plain user task, with no
+    /// system, tools or history. They never suppress a separate rule.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plain_user_exceptions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_sequence: Option<ScreeningSequence>,
     pub exclusions: Vec<String>,
@@ -448,6 +459,22 @@ pub struct ScreeningRule {
     pub min_matches: usize,
     pub repeat_window_seconds: u64,
 }
+pub(crate) fn compile_plain_exception(pattern: &str) -> Result<regex::Regex, ()> {
+    if pattern.trim().is_empty() || pattern.len() > 4096 {
+        return Err(());
+    }
+    let re = regex::RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
+        .case_insensitive(true)
+        .size_limit(512 * 1024)
+        .dfa_size_limit(512 * 1024)
+        .build()
+        .map_err(|_| ())?;
+    if re.is_match("") {
+        return Err(());
+    }
+    Ok(re)
+}
+
 impl Default for ScreeningRule {
     fn default() -> Self {
         Self {
@@ -458,11 +485,14 @@ impl Default for ScreeningRule {
             action: ScreeningAction::Off,
             transfer_override: None,
             match_type: ScreeningMatch::Keywords,
+            lanjie: None,
+            downstream_groups: Default::default(),
             scopes: vec![ScreeningScope::System, ScreeningScope::CurrentUser],
             keyword_groups: vec![],
             patterns: vec![],
             required_user_patterns: vec![],
             required_user_raw_full_match: false,
+            plain_user_exceptions: vec![],
             required_sequence: None,
             exclusions: vec![],
             routes: vec![],
@@ -672,9 +702,16 @@ fn merge_moderation_config(
 ) -> Result<(), String> {
     use serde_json::{Value, json};
     let fields = update.as_object_mut().ok_or("审核渠道配置必须为对象")?;
-    let changed_destination = fields
+    let provider_changed = fields
         .get("provider")
-        .is_some_and(|v| *v != json!(old.provider))
+        .is_some_and(|v| *v != json!(old.provider));
+    if provider_changed
+        && fields.get("provider") == Some(&json!(ThirdPartyModerationProvider::AliyunGuardrails))
+        && !fields.contains_key("baseUrl")
+    {
+        fields.insert("baseUrl".into(), Value::String(String::new()));
+    }
+    let changed_destination = provider_changed
         || fields
             .get("baseUrl")
             .and_then(Value::as_str)
@@ -815,6 +852,14 @@ impl RequestScreeningUpdate {
                     .unwrap_or_else(|| {
                         serde_json::to_value(ScreeningRule::default()).expect("rule serializes")
                     });
+                // A paired fingerprint or gate is atomic. Never splice a new
+                // half into a predicate left over from a previous import.
+                if let Some(matcher) = update.get("lanjie") {
+                    base["lanjie"] = matcher.clone();
+                }
+                if let Some(groups) = update.get("downstreamGroups") {
+                    base["downstreamGroups"] = groups.clone();
+                }
                 merge(&mut base, update)?;
                 next.push(base);
             }
@@ -1179,14 +1224,6 @@ impl RequestScreeningConfig {
                     {
                         return Err("阿里云审核须配置AccessKey ID和AccessKey Secret".into());
                     }
-                    if !matches!(
-                        moderation.model.as_str(),
-                        "query_security_check"
-                            | "query_security_check_pro"
-                            | "query_security_check_cb"
-                    ) {
-                        return Err("请选择阿里云 AI 安全围栏支持的输入检测服务".into());
-                    }
                     if ![
                         &moderation.aliyun_access_key_id,
                         &moderation.aliyun_access_key_secret,
@@ -1196,11 +1233,11 @@ impl RequestScreeningConfig {
                     {
                         return Err("阿里云 AccessKey 格式无效".into());
                     }
-                    if !matches!(
-                        moderation.aliyun_region.as_str(),
-                        "cn-shanghai" | "ap-southeast-1" | "cn-beijing" | "cn-shenzhen"
-                    ) {
-                        return Err("阿里云审核地域无效".into());
+                    if !validate_aliyun_region(&moderation.aliyun_region) {
+                        return Err("阿里云审核地域无效，请填写地域 ID（例如 us-east-1）".into());
+                    }
+                    if !moderation.base_url.trim().is_empty() {
+                        validate_aliyun_base_url(&moderation.base_url)?;
                     }
                 }
             }
@@ -1321,6 +1358,14 @@ impl RequestScreeningConfig {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.validated_matchers().map(drop)
+    }
+
+    pub(crate) fn validated_matchers(
+        &self,
+    ) -> Result<std::collections::HashMap<&str, super::lanjie::Compiled>, String> {
+        let mut imported = std::collections::HashMap::new();
+        let mut patterns = std::collections::HashMap::new();
         if let Some(global) = self.global_policy {
             global.validate()?;
         }
@@ -1345,6 +1390,23 @@ impl RequestScreeningConfig {
         }
         let mut ids = std::collections::HashSet::new();
         for r in &self.rules {
+            match (r.match_type, &r.lanjie) {
+                (ScreeningMatch::Lanjie, Some(matcher)) => {
+                    imported.insert(r.id.as_str(), matcher.compile(r, &mut patterns)?);
+                }
+                (ScreeningMatch::Lanjie, None) | (_, Some(_)) => {
+                    return Err(format!("规则 {} 的匹配方式与 Lanjie 条件不一致", r.id));
+                }
+                _ => {}
+            }
+            if r.downstream_groups.iter().any(|(key, groups)| {
+                key.trim().is_empty() || groups.is_empty() || groups.contains(&0)
+            }) {
+                return Err(format!(
+                    "规则 {} 的下游分组必须绑定请求 Key ID 和正整数分组",
+                    r.id
+                ));
+            }
             if let Some(sequence) = &r.required_sequence {
                 if r.scopes != vec![ScreeningScope::CurrentUser]
                     || r.match_type == ScreeningMatch::RepeatedRequest
@@ -1404,6 +1466,22 @@ impl RequestScreeningConfig {
                 || r.repeat_window_seconds > 3600
             {
                 return Err(format!("规则 {} 次数/时间窗无效", r.id));
+            }
+            if !r.plain_user_exceptions.is_empty() {
+                if !matches!(
+                    r.match_type,
+                    ScreeningMatch::Keywords | ScreeningMatch::Regex
+                ) || !r.scopes.contains(&ScreeningScope::CurrentUser)
+                {
+                    return Err(format!(
+                        "规则 {} 纯文本例外只适用于当前用户的关键词或正则",
+                        r.id
+                    ));
+                }
+                for pattern in &r.plain_user_exceptions {
+                    compile_plain_exception(pattern)
+                        .map_err(|_| format!("规则 {} 的纯文本例外无效", r.id))?;
+                }
             }
             if r.required_user_raw_full_match && r.required_user_patterns.is_empty() {
                 return Err(format!(
@@ -1488,7 +1566,7 @@ impl RequestScreeningConfig {
                 }
             }
         }
-        Ok(())
+        Ok(imported)
     }
 
     pub fn response_view(&self) -> RequestScreeningConfigResponse {
@@ -1520,6 +1598,36 @@ fn validate_moderation_url(value: &str) -> Result<(), String> {
         || parsed.fragment().is_some()
     {
         return Err("第三方审核地址须为有效HTTP(S)根地址，不能包含凭据、查询或片段".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_aliyun_region(value: &str) -> bool {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+pub(crate) fn validate_aliyun_base_url(value: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(value).map_err(|_| "阿里云审核服务地址无效".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.port().is_some()
+        || parsed.path() != "/"
+    {
+        return Err(
+            "阿里云审核服务地址须为 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段".into(),
+        );
     }
     Ok(())
 }
@@ -1708,6 +1816,85 @@ mod tests {
         assert_eq!(
             RequestScreeningUpdate(view).merge_update(&old).unwrap(),
             old
+        );
+    }
+
+    #[test]
+    fn aliyun_moderation_accepts_preset_and_custom_connections() {
+        let mut config = RequestScreeningConfig::new_install();
+        let moderation = &mut config.third_party_moderation;
+        moderation.enabled = true;
+        moderation.provider = ThirdPartyModerationProvider::AliyunGuardrails;
+        moderation.aliyun_access_key_id = "ExampleAccessId".into();
+        moderation.aliyun_access_key_secret = "ExampleAccessSecret".into();
+        moderation.model = "text_img_security_check".into();
+        moderation.aliyun_region = "us-east-1".into();
+        moderation.base_url = String::new();
+        config.validate().unwrap();
+
+        for (region, model, base_url) in [
+            ("cn-hangzhou", "query_security_check_cb", ""),
+            ("us-west-1", "custom_guard_service", ""),
+            (
+                "cn-hangzhou",
+                "text_img_security_check",
+                "https://green-cip-vpc.cn-hangzhou.aliyuncs.com",
+            ),
+            (
+                "US-EAST-1",
+                "custom_guard_service_v2",
+                "https://moderation-proxy.example.com",
+            ),
+        ] {
+            config.third_party_moderation.aliyun_region = region.into();
+            config.third_party_moderation.model = model.into();
+            config.third_party_moderation.base_url = base_url.into();
+            config.validate().unwrap();
+        }
+
+        for region in ["", "us east 1", "-us-east-1", "us-east-1-", "us_east_1"] {
+            config.third_party_moderation.aliyun_region = region.into();
+            assert!(config.validate().is_err(), "region {region:?}");
+        }
+        config.third_party_moderation.aliyun_region = "us-east-1".into();
+        for base_url in [
+            "http://green-cip.us-east-1.aliyuncs.com",
+            "https://green-cip.us-east-1.aliyuncs.com/v1",
+            "https://user:pass@green-cip.us-east-1.aliyuncs.com",
+            "https://green-cip.us-east-1.aliyuncs.com:8443",
+            "https://green-cip.us-east-1.aliyuncs.com?debug=1",
+            "not-a-url",
+        ] {
+            config.third_party_moderation.base_url = base_url.into();
+            assert!(config.validate().is_err(), "base_url {base_url:?}");
+        }
+    }
+
+    #[test]
+    fn aliyun_provider_switch_defaults_to_region_derived_endpoint_unless_base_url_is_explicit() {
+        use serde_json::json;
+        let switched = RequestScreeningUpdate(json!({
+            "thirdPartyModeration": {"provider": "aliyun_guardrails"}
+        }))
+        .merge_update(&RequestScreeningConfig::new_install())
+        .unwrap();
+        assert_eq!(
+            switched.third_party_moderation.provider,
+            ThirdPartyModerationProvider::AliyunGuardrails
+        );
+        assert!(switched.third_party_moderation.base_url.is_empty());
+
+        let explicit = RequestScreeningUpdate(json!({
+            "thirdPartyModeration": {
+                "provider": "aliyun_guardrails",
+                "baseUrl": "https://green-cip-vpc.cn-hangzhou.aliyuncs.com"
+            }
+        }))
+        .merge_update(&RequestScreeningConfig::new_install())
+        .unwrap();
+        assert_eq!(
+            explicit.third_party_moderation.base_url,
+            "https://green-cip-vpc.cn-hangzhou.aliyuncs.com"
         );
     }
 

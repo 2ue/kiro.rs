@@ -307,6 +307,7 @@ async fn handle_messages_endpoint_inner(
         );
         return error.to_response(&request_id);
     }
+    let downstream_group = super::super::screening_identity::downstream_group(&headers);
     let explicit_global = runtime_config.request_screening.global_policy.is_some();
     if explicit_global && inference_attempt_budget.pool_screening().is_none() {
         let external = &runtime_config.external_pools;
@@ -314,7 +315,7 @@ async fn handle_messages_endpoint_inner(
             && external.external_direct_policy_enabled
             && external.external_pool_route_allowed(&endpoint);
         inference_attempt_budget.set_pool_screening(
-            super::super::pool_screening::RequestPoolScreening::new(
+            super::super::pool_screening::RequestPoolScreening::new_with_group(
                 runtime_config.request_screening.clone(),
                 raw_body.clone(),
                 runtime_config.reasoning_extraction_guard,
@@ -323,6 +324,7 @@ async fn handle_messages_endpoint_inner(
                 inference_attempt_budget.request_id().to_string(),
                 external.local_pool_route_allowed(&endpoint) && !strict_external,
                 external.external_pools_enabled && external.external_pool_route_allowed(&endpoint),
+                downstream_group,
             ),
         );
     }
@@ -473,6 +475,7 @@ async fn handle_messages_endpoint_inner(
             session_protection
                 .as_ref()
                 .and_then(|p| p.downstream_user()),
+            downstream_group,
             false,
         ) {
             Ok(hits) => hits,

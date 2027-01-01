@@ -61,7 +61,7 @@ pub(super) fn credential_is_usable_for_model(
 ) -> bool {
     !entry.disabled
         && !entry.removal_in_progress
-        && !entry.account_quota_blocked
+        && !entry.account_quota_blocked()
         && entry
             .credentials
             .supports_model_with_tier_lists(&[model], tiers)

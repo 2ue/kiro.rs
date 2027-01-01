@@ -1742,6 +1742,7 @@ mod tests {
         BadRequest,
         /// cli 端点 api_key 账号额度用尽的真实形态：400 而不是 402。
         QuotaExhausted400,
+        ResponsesQuota402,
         Forbidden,
         Success,
     }
@@ -1955,6 +1956,13 @@ mod tests {
                 Json(serde_json::json!({"message": "malformed"})),
             )
                 .into_response(),
+            RotationReply::ResponsesQuota402 => (
+                StatusCode::PAYMENT_REQUIRED,
+                Json(serde_json::json!({"error":{
+                    "message":"You have reached the limit.",
+                    "type":"insufficient_quota","code":"kiro:monthly_request_count","param":null
+                }})),
+            ).into_response(),
             RotationReply::QuotaExhausted400 => (
                 StatusCode::BAD_REQUEST,
                 Json(serde_json::json!({
@@ -3406,9 +3414,18 @@ mod tests {
     /// 现在 400 额度用尽要和 402 一样禁用账号并换号；fast 值本身不被改写。
     #[tokio::test]
     async fn quota_exhausted_400_disables_fast_tier_account_and_fails_over() {
-        let rule: RotationRule = Arc::new(|attempt: &RotationAttempt| {
+        verify_quota_failover(RotationReply::QuotaExhausted400).await;
+    }
+
+    #[tokio::test]
+    async fn responses_quota_402_disables_once_and_fails_over() {
+        verify_quota_failover(RotationReply::ResponsesQuota402).await;
+    }
+
+    async fn verify_quota_failover(reply: RotationReply) {
+        let rule: RotationRule = Arc::new(move |attempt: &RotationAttempt| {
             if attempt.account <= 2 {
-                RotationReply::QuotaExhausted400
+                reply
             } else {
                 RotationReply::Success
             }
@@ -4374,6 +4391,13 @@ mod tests {
             }
             // 每轮 3 次请求：带 reasoning → 签名错误；同账号去 reasoning 重试 → 容量不足；
             // 换号后（仍是去 reasoning 的请求体）→ 成功。
+            "thinking_signature_quota_then_switch"
+                if !has_history_reasoning_content && state.scenario_hits(&scenario) % 3 == 2 =>
+            {
+                return (StatusCode::PAYMENT_REQUIRED,
+                    Json(serde_json::json!({"error":{"code":"kiro:monthly_request_count","type":"insufficient_quota"}}))
+                ).into_response();
+            }
             "thinking_signature_model_unavailable_then_switch"
                 if !has_history_reasoning_content && state.scenario_hits(&scenario) % 3 == 2 =>
             {
@@ -4387,6 +4411,7 @@ mod tests {
                     .into_response();
             }
             "thinking_signature_model_unavailable_then_switch"
+            | "thinking_signature_quota_then_switch"
                 if !has_history_reasoning_content =>
             {
                 return (
@@ -4490,6 +4515,7 @@ mod tests {
             | "thinking_signature_unexpected_second"
             | "thinking_signature_rate_limited_second"
             | "thinking_signature_model_unavailable_then_switch"
+            | "thinking_signature_quota_then_switch"
             | "thinking_signature_too_long_second"
             | "thinking_signature_read_failure"
             | "thinking_signature_root_without_builder" => serde_json::json!({
@@ -5406,15 +5432,47 @@ mod tests {
         let Some(redis_url) = crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL") else {
             return;
         };
-        for (models, forced, disable) in [
-            (vec!["qwen3-coder"], false, true),
-            (vec!["claude-sonnet-4.6"], false, false),
-            (vec!["qwen3-coder"], true, false),
-            (vec![], true, true),
+        for (status, models, forced, disable) in [
+            (
+                StatusCode::PAYMENT_REQUIRED,
+                vec!["qwen3-coder"],
+                false,
+                true,
+            ),
+            (
+                StatusCode::PAYMENT_REQUIRED,
+                vec!["claude-sonnet-4.6"],
+                false,
+                false,
+            ),
+            (
+                StatusCode::PAYMENT_REQUIRED,
+                vec!["qwen3-coder"],
+                true,
+                false,
+            ),
+            (StatusCode::PAYMENT_REQUIRED, vec!["grok-4.7"], true, true),
+            (StatusCode::PAYMENT_REQUIRED, vec![], true, true),
+            (StatusCode::FORBIDDEN, vec!["qwen3-coder"], false, true),
+            (
+                StatusCode::FORBIDDEN,
+                vec!["claude-sonnet-4.6"],
+                false,
+                false,
+            ),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                vec!["grok-4.7"],
+                false,
+                true,
+            ),
         ] {
+            let payment = status == StatusCode::PAYMENT_REQUIRED;
             let app = Router::new()
-                .route("/generateAssistantResponse", post(|| async {
-                    (StatusCode::PAYMENT_REQUIRED, Json(serde_json::json!({"code":"payment_required"})))
+                .route("/generateAssistantResponse", post(move || async move {
+                    let error = if payment { serde_json::json!({"code":"payment_required"}) }
+                        else { serde_json::json!({"error":{"code":"kiro:model_access_restricted"}}) };
+                    (status, Json(error))
                 }))
                 .route("/ListAvailableModels", get(move || async move {
                     Json(serde_json::json!({"models":models.iter().map(|id| serde_json::json!({"modelId":id})).collect::<Vec<_>>()}))
@@ -5427,6 +5485,7 @@ mod tests {
             config.kiro_endpoint_fallback_enabled = false;
             config.credential_retry_max_attempts = 1;
             config.forced_model_mapping.enabled = forced;
+            config.forced_model_mapping.default_target = "qwen3-coder".into();
             config.postgres.url = Some(pg_url.clone());
             config.redis.url = Some(redis_url.clone());
             config.redis.key_prefix = format!("kiro_rs:test:payment:{}", uuid::Uuid::new_v4());
@@ -5484,7 +5543,7 @@ mod tests {
             let saved = store.load_credential(id).await.unwrap().unwrap();
             assert!(
                 saved.verified_model_catalog.is_some(),
-                "402 must start a catalog review"
+                "{status} must start a catalog review"
             );
             let entry = &manager.snapshot().entries[0];
             assert_eq!(saved.disabled, disable);
@@ -5495,17 +5554,27 @@ mod tests {
                 runtime[&id].disabled_reason.as_deref(),
                 disable.then_some("NoClaudeModels")
             );
-            if disable {
+            if disable && payment {
                 assert_eq!(
                     saved.tags,
                     ["operator", "NoClaudeModels", "api_payment_required"]
                 );
+            } else if disable {
+                assert_eq!(saved.tags, ["operator", "NoClaudeModels"]);
             } else {
                 assert_eq!(saved.tags, ["operator"]);
             }
             let source: String = sqlx::query_scalar("SELECT detail->>'source' FROM credential_events WHERE credential_id=$1 AND event_type='model_access_review'")
                 .bind(id as i64).fetch_one(store.pool()).await.unwrap();
-            assert_eq!(source, "api_payment_required");
+            assert_eq!(
+                source,
+                if payment {
+                    "api_payment_required"
+                } else {
+                    "model_access_restricted_review"
+                }
+            );
+            store.drop_test_schema().await.unwrap();
         }
     }
 
@@ -8107,6 +8176,55 @@ mod tests {
     }
 
     #[test]
+    fn responses_account_signals_do_not_confuse_transient_and_terminal_failures() {
+        let detect = KiroProvider::detect_risk_control_error;
+        for (code, reason) in [
+            (
+                "kiro:account_suspended",
+                CredentialRiskControlReason::AccountSuspended,
+            ),
+            (
+                "kiro:temporarily_suspended",
+                CredentialRiskControlReason::TemporarilySuspended,
+            ),
+            (
+                "kiro:account_locked",
+                CredentialRiskControlReason::AccountLocked,
+            ),
+        ] {
+            let body = serde_json::json!({"error":{"code":code}}).to_string();
+            assert_eq!(detect(StatusCode::FORBIDDEN, &body), Some(reason));
+        }
+        let quota = |body| {
+            KiroProvider::is_quota_exhausted_response(
+                &IdeEndpoint,
+                StatusCode::TOO_MANY_REQUESTS,
+                body,
+            )
+        };
+        assert!(quota(r#"{"error":{"code":"kiro:monthly_request_count"}}"#));
+        assert!(!quota(
+            r#"{"error":{"code":"kiro:user_request_rate_exceeded"}}"#
+        ));
+        assert!(!quota(r#"{"error":{"type":"insufficient_quota"}}"#));
+        let restricted = r#"{"error":{"code":"kiro:model_access_restricted"}}"#;
+        assert!(KiroProvider::explicit_model_access_error(restricted));
+        assert_eq!(
+            KiroProvider::classify_bad_request_reason(restricted),
+            "model_unavailable_bad_request"
+        );
+        assert!(!KiroProvider::explicit_model_access_error(
+            r#"{"message":"model_access_restricted"}"#
+        ));
+        assert!(!KiroProvider::explicit_model_access_error(
+            r#"{"error":{"code":"invalid_token"}}"#
+        ));
+        assert!(!KiroProvider::explicit_model_access_error(
+            r#"{"error":{"code":"kiro:model_temporarily_unavailable"}}"#
+        ));
+    }
+
+    #[test]
     fn detects_risk_controlled_upstream_errors() {
         assert_eq!(
             KiroProvider::detect_risk_control_error(
@@ -9132,6 +9250,39 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn thinking_signature_retry_quota_switches_without_extra_budget() {
+        let server = FakeBadRequestServer::start().await;
+        for stream in [false, true] {
+            let (provider, manager) = fake_thinking_signature_provider(&server.base_url, 3);
+            let body = thinking_signature_request_body("thinking_signature_quota_then_switch", 1);
+            let retry = strip_reasoning_content_for_provider_test(&body);
+            let budget = Arc::new(InferenceAttemptBudget::new(3));
+            let (id, attempts) = call_thinking_signature_retry(
+                &provider,
+                &body,
+                stream,
+                budget.clone(),
+                false,
+                None,
+                move || Ok(retry),
+            )
+            .await
+            .unwrap();
+            assert_eq!(budget.snapshot().consumed, 3);
+            assert_eq!(attempts[1].action, "disable_and_retry");
+            assert_eq!(attempts[1].error_type.as_deref(), Some("quota_exhausted"));
+            assert_ne!(id, attempts[1].credential_id);
+            let snapshot = manager.snapshot();
+            let failed = snapshot
+                .entries
+                .iter()
+                .find(|e| e.id == attempts[1].credential_id)
+                .unwrap();
+            assert_eq!(failed.disabled_reason.as_deref(), Some("QuotaExceeded"));
         }
     }
 
@@ -14342,6 +14493,8 @@ impl KiroProvider {
             status.as_u16(),
             400 | 404 | 405 | 415 | 422 | 500 | 501 | 503
         ) && !Self::body_is_account_level_failure(body)
+            && !Self::explicit_model_access_error(body)
+            && !crate::kiro::endpoint::is_quota_exhausted_bad_request(body)
     }
 
     fn body_is_account_level_failure(body: &str) -> bool {
@@ -20545,8 +20698,19 @@ impl KiroProvider {
                     return Err(Self::traced_error(message, &attempts));
                 }
 
-                if matches!(retry_status.as_u16(), 408 | 429) || retry_status.is_server_error() {
+                // Compatibility retries receive real account errors too. Charge the extra
+                // send to the same budget and never put an exhausted account on cooldown.
+                let exhausted = Self::is_quota_exhausted_response(
+                    endpoint.as_ref(),
+                    retry_status,
+                    &retry_upstream_body.text,
+                );
+                if exhausted
+                    || matches!(retry_status.as_u16(), 408 | 429)
+                    || retry_status.is_server_error()
+                {
                     let failure_kind = match retry_status.as_u16() {
+                        _ if exhausted => ApiUpstreamFailureKind::Quota,
                         408 => ApiUpstreamFailureKind::Timeout,
                         429 => ApiUpstreamFailureKind::RateLimit,
                         _ => ApiUpstreamFailureKind::Server,
@@ -20601,7 +20765,13 @@ impl KiroProvider {
                         ctx.id,
                         &credential_label,
                         Some(retry_status),
-                        if can_retry { "transient_retry" } else { "fail" },
+                        if !can_retry {
+                            "fail"
+                        } else if exhausted {
+                            "disable_and_retry"
+                        } else {
+                            "transient_retry"
+                        },
                         Some(failure_kind.as_error_type()),
                         Some(message.clone()),
                         retry_started_at,
@@ -20613,7 +20783,12 @@ impl KiroProvider {
                         retry_content_kind,
                         &retry_upstream_body.text,
                     );
-                    let cooldown = if self.cools_down_for(ctx.id, failure_kind, &ctx.credentials) {
+                    let cooldown = if exhausted {
+                        can_retry &= self
+                            .token_manager
+                            .report_quota_exhausted_deferred_with_account_info_refresh(ctx.id);
+                        Ok(true)
+                    } else if self.cools_down_for(ctx.id, failure_kind, &ctx.credentials) {
                         self.token_manager.report_transient_failure_kind(
                             ctx.id,
                             model.as_deref(),
@@ -20676,6 +20851,14 @@ impl KiroProvider {
                 if retry_status.is_client_error() {
                     let bad_request_reason =
                         Self::classify_bad_request_reason(&retry_upstream_body.text);
+                    if retry_status.as_u16() == 402 {
+                        self.token_manager.request_payment_required_review(ctx.id);
+                    } else if Self::should_retry_model_rejection(
+                        bad_request_reason,
+                        model.as_deref(),
+                    ) {
+                        self.refresh_account_after_model_rejection(ctx.id, model.as_deref());
+                    }
                     let message = Self::api_failure_diagnostic(
                         ApiUpstreamFailureKind::InvalidRequest,
                         retry_status,
@@ -20966,7 +21149,12 @@ impl KiroProvider {
             }
 
             // 404 Not Found - 只要 body 明确指向模型不可用/不匹配，也允许切到下一个账号。
-            if status.as_u16() == 404 {
+            // A structured model rejection on Responses may use 403 or 422. Treat it
+            // like a model-specific 404, never as a token failure or a blanket ban.
+            if status.as_u16() == 404
+                || (matches!(status.as_u16(), 403 | 422)
+                    && Self::explicit_model_access_error(&body))
+            {
                 let bad_request_reason = Self::classify_bad_request_reason(&body);
                 let message = Self::api_failure_diagnostic(
                     ApiUpstreamFailureKind::InvalidRequest,
@@ -21795,14 +21983,17 @@ impl KiroProvider {
             let Some(text) = value.pointer(pointer).and_then(|v| v.as_str()) else {
                 continue;
             };
-            match text {
+            match crate::kiro::endpoint::kiro_error_code(text)
+                .to_ascii_uppercase()
+                .as_str()
+            {
                 "TEMPORARILY_SUSPENDED" => {
                     return Some(CredentialRiskControlReason::TemporarilySuspended);
                 }
-                "ACCOUNT_SUSPENDED" | "PERMANENTLY_SUSPENDED" | "AccountSuspendedException" => {
+                "ACCOUNT_SUSPENDED" | "PERMANENTLY_SUSPENDED" | "ACCOUNTSUSPENDEDEXCEPTION" => {
                     return Some(CredentialRiskControlReason::AccountSuspended);
                 }
-                "ACCOUNT_LOCKED" | "LOCKED" | "AccountLockedException" => {
+                "ACCOUNT_LOCKED" | "LOCKED" | "ACCOUNTLOCKEDEXCEPTION" => {
                     return Some(CredentialRiskControlReason::AccountLocked);
                 }
                 _ => {}
@@ -21820,9 +22011,40 @@ impl KiroProvider {
     ) -> bool {
         match status.as_u16() {
             402 => endpoint.is_monthly_request_limit(body),
-            400 => crate::kiro::endpoint::is_quota_exhausted_bad_request(body),
+            // A rate limit alone is transient. Only explicit monthly/overage codes are terminal.
+            400 | 429 => crate::kiro::endpoint::is_quota_exhausted_bad_request(body),
             _ => false,
         }
+    }
+
+    fn explicit_model_access_error(body: &str) -> bool {
+        let Ok(error) = serde_json::from_str::<serde_json::Value>(body) else {
+            return false;
+        };
+        [
+            "/code",
+            "/error/code",
+            "/reason",
+            "/error/reason",
+            "/error/type",
+        ]
+        .into_iter()
+        .filter_map(|path| error.pointer(path)?.as_str())
+        .any(|code| {
+            matches!(
+                crate::kiro::endpoint::kiro_error_code(code)
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "model_access_restricted"
+                    | "model_access_denied"
+                    | "model_not_entitled"
+                    | "model_not_enabled"
+                    | "model_not_available"
+                    | "model_unavailable"
+                    | "model_not_found"
+                    | "invalid_model_id"
+            )
+        })
     }
 
     fn classify_bad_request_reason(body: &str) -> &'static str {
@@ -21858,6 +22080,9 @@ impl KiroProvider {
         }
         if Self::bad_request_body_indicates_invalid_model(&lower) {
             return "model_invalid_bad_request";
+        }
+        if Self::explicit_model_access_error(body) {
+            return "model_unavailable_bad_request";
         }
         if Self::bad_request_body_indicates_image_too_large(&lower) {
             return "image_too_large_bad_request";
