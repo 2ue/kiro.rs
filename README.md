@@ -671,6 +671,13 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:8990 bash scripts/dev-ui.sh ui
 - **管理后台 UI**
   - `GET /ui` - 访问管理页面。日常开发看 Vite 地址；该路由默认服务 embedded 发布产物。旧的 `/admin` 及其子路径永久重定向到 `/ui`。
 
+### 本地账号自动禁用
+
+- **额度耗尽**。上游返回明确的月额度或超额上限错误时，调度器立即禁用该账号并记录 `QuotaExceeded`。兼容旧端点的 `reason` 和 Responses 的 `error.code`，例如 `kiro:monthly_request_count`。普通 429 和缺少额度证据的 402 不会直接触发额度禁用。
+- **余额查询**。从上游实时查到有效额度上限、用量达到上限、余额为零且超额使用明确关闭时，Social、IdC 和 API Key 账号均会触发额度禁用。缓存和启动时加载的快照只用于临时阻止调度，最长 30 分钟，遇到更早的账期重置时间则提前失效。快照过期不会解除已经持久化的禁用。
+- **Claude 权限**。开启 `refusalProtection.modelDiscoveryEnabled` 时，Claude 模型权限错误会触发限频的账号级复核。完整模型列表确认无 Claude 且不支持已配置的强制映射目标时，账号被标记为 `NoClaudeModels`。查询失败、分页不完整或存在无法识别的 Claude 型号时不据此禁用。单账号 `supported-models/sync` 会用本次查询结果重新判断，`supported-models/discover` 仅提供预览。
+- **审计**。可按 `auto_disable_credential` 查询自动禁用原因。实时余额确认和请求返回的额度错误分别记录 `live_account_info_exhausted` 和 `upstream_quota_exhausted`。这些检查不会覆盖已禁用账号的手动禁用原因。
+
 ## 注意事项
 
 1. **凭证安全**: 凭据保存在 PgSQL 中，请妥善保管数据库和管理后台的 `adminApiKey`；导出的凭据文件不要提交到版本控制
