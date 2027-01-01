@@ -2339,7 +2339,6 @@ impl PendingCredentialRuntimeMutation {
             | Self::ApiFailure { operation_id, .. }
             | Self::Disable { operation_id, .. }
             | Self::Patch { operation_id, .. } => *operation_id,
-            #[cfg(test)]
             Self::RefreshFailure { operation_id, .. } => *operation_id,
         }
     }
@@ -2374,7 +2373,6 @@ impl PendingCredentialRuntimeMutation {
                     || (patch.advance_generation && !generation_only)
             }
             Self::Success { .. } | Self::ApiFailure { .. } => false,
-            #[cfg(test)]
             Self::RefreshFailure { .. } => false,
         }
     }
