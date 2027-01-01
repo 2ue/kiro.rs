@@ -6736,10 +6736,10 @@ impl ExternalPoolManager {
         &self,
         mut current_run_id: String,
     ) -> anyhow::Result<String> {
-        let mut postgres = self.postgres.pool().acquire().await?;
-        sqlx::query("SELECT pg_advisory_lock($1)")
+        let mut tx = self.postgres.pool().begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(EXTERNAL_POOL_COORDINATOR_POSTGRES_LOCK_ID)
-            .execute(&mut *postgres)
+            .execute(&mut *tx)
             .await?;
 
         let result = async {
@@ -6747,7 +6747,7 @@ impl ExternalPoolManager {
             let existing: Option<serde_json::Value> =
                 sqlx::query_scalar("SELECT config FROM runtime_config WHERE id = $1")
                     .bind(EXTERNAL_POOL_COORDINATOR_RUNTIME_CONFIG_ID)
-                    .fetch_optional(&mut *postgres)
+                    .fetch_optional(&mut *tx)
                     .await?;
             let existing_run_id = existing
                 .as_ref()
@@ -6793,7 +6793,7 @@ impl ExternalPoolManager {
             )
             .bind(EXTERNAL_POOL_COORDINATOR_RUNTIME_CONFIG_ID)
             .bind(coordination_record)
-            .execute(&mut *postgres)
+            .execute(&mut *tx)
             .await?;
             self.redis
                 .install_external_pool_coordinator_guard(
@@ -6814,18 +6814,14 @@ impl ExternalPoolManager {
             Ok(coordination_epoch)
         }
         .await;
-        let unlock = sqlx::query("SELECT pg_advisory_unlock($1)")
-            .bind(EXTERNAL_POOL_COORDINATOR_POSTGRES_LOCK_ID)
-            .execute(&mut *postgres)
-            .await;
         match result {
             Ok(epoch) => {
-                unlock?;
+                tx.commit().await?;
                 self.record_external_pool_coordinator_probe(&current_run_id, &epoch);
                 Ok(epoch)
             }
             Err(err) => {
-                let _ = unlock;
+                let _ = tx.rollback().await;
                 self.mark_external_pool_coordinator_probe_required();
                 Err(err)
             }
