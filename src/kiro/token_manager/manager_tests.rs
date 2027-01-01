@@ -14559,6 +14559,83 @@ fn test_multi_token_manager_report_refresh_failure() {
 }
 
 #[tokio::test]
+async fn credential_auth_refresh_health_action_counts_until_disabled() {
+    let manager = MultiTokenManager::new(
+        Config::default(),
+        vec![KiroCredentials::default(), KiroCredentials::default()],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let failure = RefreshFailure::new(
+        RefreshFailureStage::ResponseStatus,
+        RefreshFailureKind::CredentialAuth,
+        Some(401),
+        None,
+        true,
+    );
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(5);
+    for expected in 1..=MAX_FAILURES_PER_CREDENTIAL {
+        manager
+            .apply_refresh_health_action(1, &failure, None, deadline)
+            .await
+            .unwrap();
+        let snapshot = manager.snapshot();
+        let first = snapshot.entries.iter().find(|entry| entry.id == 1).unwrap();
+        assert_eq!(first.refresh_failure_count, expected);
+        if expected < MAX_FAILURES_PER_CREDENTIAL {
+            assert!(!first.disabled);
+        } else {
+            assert!(first.disabled);
+            assert_eq!(
+                first.disabled_reason.as_deref(),
+                Some(DisabledReason::TooManyRefreshFailures.as_str())
+            );
+        }
+    }
+    assert_eq!(manager.available_count(), 1);
+}
+
+#[test]
+fn shared_refresh_failure_without_local_candidates_normalizes_to_scheduler_error() {
+    let manager = MultiTokenManager::new(
+        Config::default(),
+        vec![KiroCredentials::default(), KiroCredentials::default()],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let failure = RefreshFailure::new(
+        RefreshFailureStage::ResponseStatus,
+        RefreshFailureKind::CredentialAuth,
+        Some(401),
+        None,
+        true,
+    );
+
+    let normalized =
+        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure.clone()), None);
+    let scheduler = normalized
+        .downcast_ref::<LocalSchedulerError>()
+        .expect("health-neutral refresh failure must become a typed scheduler error");
+    assert_eq!(scheduler.kind(), LocalSchedulerErrorKind::AllCoolingDown);
+    assert!(normalized.to_string().contains("token refresh failed"));
+
+    for _ in 0..MAX_FAILURES_PER_CREDENTIAL {
+        manager.report_refresh_failure(1);
+        manager.report_refresh_failure(2);
+    }
+    let normalized =
+        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure), None);
+    let scheduler = normalized
+        .downcast_ref::<LocalSchedulerError>()
+        .expect("all-disabled refresh failure must become a typed scheduler error");
+    assert_eq!(scheduler.kind(), LocalSchedulerErrorKind::AllDisabled);
+}
+
+#[tokio::test]
 async fn test_multi_token_manager_refresh_failure_disabled_is_not_auto_recovered() {
     let config = Config::default();
     let cred1 = KiroCredentials::default();
