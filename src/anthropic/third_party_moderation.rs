@@ -2,14 +2,75 @@ use crate::model::request_screening::{
     QwenVerdict, ThirdPartyModerationConfig, ThirdPartyModerationProvider,
     validate_aliyun_base_url, validate_aliyun_region,
 };
+use futures::stream::{FuturesUnordered, StreamExt};
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::{sync::LazyLock, time::Duration};
+use std::{fmt, sync::LazyLock, time::Duration};
 use url::Url;
 
 const MAX_RESPONSE_BYTES: usize = 1 << 20;
+const ALIYUN_MAX_CHUNK_RUNES: usize = 2_000;
+const ALIYUN_CHUNK_OVERLAP_RUNES: usize = 256;
+const ALIYUN_MAX_CHUNKS: usize = 128;
+const ALIYUN_MAX_CONCURRENCY: usize = 8;
+
+#[derive(Debug)]
+enum AliyunError {
+    Rejected { code: Option<i64>, message: String },
+    TooManyChunks,
+}
+
+impl AliyunError {
+    fn summary(&self) -> String {
+        match self {
+            Self::TooManyChunks => "第三方审核输入超过阿里云分片上限".into(),
+            Self::Rejected { code: None, .. } => "第三方审核未返回有效的判定结果".into(),
+            Self::Rejected {
+                code: Some(_),
+                message,
+            } if message.to_ascii_lowercase().contains("content is too long") => {
+                "第三方审核输入超过阿里云单次 2,000 字符上限".into()
+            }
+            Self::Rejected {
+                code: Some(code),
+                message,
+            } if !message.is_empty() => {
+                format!("第三方审核返回阿里云错误（Code {code}：{message}）")
+            }
+            Self::Rejected {
+                code: Some(code), ..
+            } => {
+                format!("第三方审核返回阿里云错误（Code {code}）")
+            }
+        }
+    }
+}
+
+impl fmt::Display for AliyunError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyChunks => write!(
+                formatter,
+                "aliyun guardrail input requires more than {ALIYUN_MAX_CHUNKS} chunks"
+            ),
+            Self::Rejected { code, message } if !message.is_empty() => match code {
+                Some(code) => write!(
+                    formatter,
+                    "aliyun guardrail returned Code {code}: {message}"
+                ),
+                None => write!(formatter, "aliyun guardrail returned an error: {message}"),
+            },
+            Self::Rejected { code, .. } => match code {
+                Some(code) => write!(formatter, "aliyun guardrail returned Code {code}"),
+                None => write!(formatter, "aliyun guardrail returned an error"),
+            },
+        }
+    }
+}
+
+impl std::error::Error for AliyunError {}
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModerationResult {
@@ -33,6 +94,12 @@ static CLIENT: LazyLock<reqwest::Result<reqwest::Client>> = LazyLock::new(|| {
 pub(crate) fn failure_summary(error: &anyhow::Error) -> String {
     if error.is::<tokio::time::error::Elapsed>() {
         return "第三方审核超时".into();
+    }
+    if let Some(error) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<AliyunError>())
+    {
+        return error.summary();
     }
     if let Some(error) = error.downcast_ref::<reqwest::Error>() {
         return match error.status() {
@@ -341,20 +408,117 @@ fn parse_safety_gateway(
     })
 }
 
-async fn moderate_aliyun(
+async fn moderate_aliyun<F>(
     config: &ThirdPartyModerationConfig,
     input: &str,
     client: &reqwest::Client,
-    send: impl AsyncFnOnce(reqwest::RequestBuilder) -> anyhow::Result<Value>,
-) -> anyhow::Result<ModerationResult> {
-    let request = aliyun_request(
-        config,
-        input,
-        client,
-        &chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
-        &uuid::Uuid::new_v4().to_string(),
-    )?;
-    parse_aliyun(config, &send(request).await?)
+    send: F,
+) -> anyhow::Result<ModerationResult>
+where
+    F: AsyncFn(reqwest::RequestBuilder) -> anyhow::Result<Value>,
+{
+    let chunks = aliyun_chunks(input)?;
+    let send = &send;
+    if chunks.len() == 1 {
+        let request = aliyun_signed_request(config, chunks[0], client)?;
+        return parse_aliyun(config, &send(request).await?);
+    }
+    let mut pending = chunks.into_iter();
+    let mut in_flight = FuturesUnordered::new();
+    let mut aggregated: Option<ModerationResult> = None;
+    let mut failure: Option<anyhow::Error> = None;
+    loop {
+        if failure.is_none() {
+            while in_flight.len() < ALIYUN_MAX_CONCURRENCY {
+                let Some(chunk) = pending.next() else {
+                    break;
+                };
+                in_flight.push(async move {
+                    let request = aliyun_signed_request(config, chunk, client)?;
+                    parse_aliyun(config, &send(request).await?)
+                });
+            }
+        }
+        let Some(outcome) = in_flight.next().await else {
+            break;
+        };
+        match outcome {
+            Ok(result) => {
+                if let Some(aggregated) = aggregated.as_mut() {
+                    merge_aliyun_result(aggregated, result);
+                } else {
+                    aggregated = Some(result);
+                }
+            }
+            Err(error) => {
+                if failure.is_none() {
+                    failure = Some(error);
+                }
+            }
+        }
+    }
+    if let Some(result) = aggregated.as_ref().filter(|result| result.flagged) {
+        return Ok(result.clone());
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    aggregated.ok_or_else(|| anyhow::anyhow!("aliyun moderation produced no result"))
+}
+
+fn aliyun_chunks(input: &str) -> anyhow::Result<Vec<&str>> {
+    let total = input.chars().count();
+    if total <= ALIYUN_MAX_CHUNK_RUNES {
+        return Ok(vec![input]);
+    }
+    let step = ALIYUN_MAX_CHUNK_RUNES - ALIYUN_CHUNK_OVERLAP_RUNES;
+    let max_covered = ALIYUN_MAX_CHUNK_RUNES + (ALIYUN_MAX_CHUNKS - 1) * step;
+    if total > max_covered {
+        return Err(AliyunError::TooManyChunks.into());
+    }
+    let mut offsets = input
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .collect::<Vec<_>>();
+    offsets.push(input.len());
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    loop {
+        let end = (start + ALIYUN_MAX_CHUNK_RUNES).min(total);
+        chunks.push(&input[offsets[start]..offsets[end]]);
+        if end == total {
+            break;
+        }
+        start = end - ALIYUN_CHUNK_OVERLAP_RUNES;
+    }
+    Ok(chunks)
+}
+
+fn merge_aliyun_result(target: &mut ModerationResult, next: ModerationResult) {
+    if next.flagged {
+        target.flagged = true;
+        target.review = false;
+    } else if next.review && !target.flagged {
+        target.review = true;
+    }
+    for category in next.categories {
+        if target.categories.len() >= 16 {
+            break;
+        }
+        if !target.categories.contains(&category) {
+            target.categories.push(category);
+        }
+    }
+}
+
+fn aliyun_signed_request(
+    config: &ThirdPartyModerationConfig,
+    input: &str,
+    client: &reqwest::Client,
+) -> anyhow::Result<reqwest::RequestBuilder> {
+    let date = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    aliyun_request(config, input, client, &date, &nonce)
 }
 
 fn aliyun_host(config: &ThirdPartyModerationConfig) -> anyhow::Result<String> {
@@ -425,7 +589,17 @@ fn parse_aliyun(
     config: &ThirdPartyModerationConfig,
     value: &Value,
 ) -> anyhow::Result<ModerationResult> {
-    anyhow::ensure!(value["Code"] == 200, "guardrail request failed");
+    let code = value.get("Code").and_then(|code| {
+        code.as_i64()
+            .or_else(|| code.as_str().and_then(|code| code.trim().parse().ok()))
+    });
+    if code != Some(200) {
+        return Err(AliyunError::Rejected {
+            code,
+            message: aliyun_error_message(value),
+        }
+        .into());
+    }
     let suggestion = value.pointer("/Data/Suggestion").and_then(Value::as_str);
     let (flagged, review) = match suggestion {
         Some("pass") => (false, false),
@@ -460,6 +634,23 @@ fn parse_aliyun(
         provider: "aliyun_guardrails",
         model: config.model.clone(),
     })
+}
+
+fn aliyun_error_message(value: &Value) -> String {
+    value
+        .get("Message")
+        .or_else(|| value.get("Msg"))
+        .and_then(Value::as_str)
+        .map(|message| {
+            message
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(160)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 async fn send_json(request: reqwest::RequestBuilder) -> anyhow::Result<Value> {
@@ -713,31 +904,102 @@ mod tests {
         assert!(parse_qwen_result("Unsafe").is_err());
     }
 
+    async fn run_aliyun_mock(
+        config: &ThirdPartyModerationConfig,
+        input: &str,
+        respond: impl Fn(&str) -> anyhow::Result<Value>,
+    ) -> (anyhow::Result<ModerationResult>, usize) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let result = moderate_aliyun(config, input, CLIENT.as_ref().unwrap(), async |request| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            let request = request.build()?;
+            let body = request.body().unwrap().as_bytes().unwrap();
+            let fields = url::form_urlencoded::parse(body).collect::<Vec<_>>();
+            let params: Value = serde_json::from_str(&fields[1].1)?;
+            respond(params["content"].as_str().unwrap_or_default())
+        })
+        .await;
+        (result, calls.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn aliyun_chunks_split_by_runes_with_overlap_and_limit() {
+        assert_eq!(aliyun_chunks("").unwrap(), vec![""]);
+        let exact = "a".repeat(2_000);
+        assert_eq!(aliyun_chunks(&exact).unwrap(), vec![exact.as_str()]);
+        let over = "a".repeat(2_001);
+        let chunks = aliyun_chunks(&over).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].chars().count(), 2_000);
+        assert_eq!(chunks[1].chars().count(), 257);
+        assert!(chunks[0].ends_with(&chunks[1][..256]));
+        assert!(over.ends_with(chunks[1]));
+        let mixed = format!("{}跨界𠮷e\u{301} 末尾", "abc ".repeat(1_100));
+        let mixed_chunks = aliyun_chunks(&mixed).unwrap();
+        assert_eq!(mixed_chunks.len(), 3);
+        assert!(
+            mixed_chunks
+                .iter()
+                .all(|chunk| chunk.chars().count() <= ALIYUN_MAX_CHUNK_RUNES)
+        );
+        assert!(mixed_chunks.first().unwrap().starts_with("abc "));
+        assert!(
+            mixed_chunks
+                .last()
+                .unwrap()
+                .ends_with("跨界𠮷e\u{301} 末尾")
+        );
+        for pair in mixed_chunks.windows(2) {
+            let left = pair[0]
+                .chars()
+                .rev()
+                .take(ALIYUN_CHUNK_OVERLAP_RUNES)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>();
+            let right = pair[1]
+                .chars()
+                .take(ALIYUN_CHUNK_OVERLAP_RUNES)
+                .collect::<String>();
+            assert_eq!(left, right);
+        }
+        let max_covered = ALIYUN_MAX_CHUNK_RUNES
+            + (ALIYUN_MAX_CHUNKS - 1) * (ALIYUN_MAX_CHUNK_RUNES - ALIYUN_CHUNK_OVERLAP_RUNES);
+        assert_eq!(max_covered, 223_488);
+        let max = "文".repeat(max_covered);
+        assert_eq!(aliyun_chunks(&max).unwrap().len(), ALIYUN_MAX_CHUNKS);
+        let error = aliyun_chunks(&"文".repeat(max_covered + 1)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<AliyunError>(),
+            Some(AliyunError::TooManyChunks)
+        ));
+        assert_eq!(failure_summary(&error), "第三方审核输入超过阿里云分片上限");
+    }
+
     #[tokio::test]
-    async fn aliyun_submits_long_mixed_unicode_once_in_one_signed_form() {
+    async fn aliyun_submits_long_mixed_unicode_in_signed_chunks() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let config = ThirdPartyModerationConfig {
             provider: ThirdPartyModerationProvider::AliyunGuardrails,
             model: "query_security_check_pro".into(),
             base_url: String::new(),
             ..Default::default()
         };
-        let text = format!("{}跨界𠮷e\u{301} 末尾", "abc ".repeat(1_100_000));
-        let body = serde_json::to_vec(&json!({
-            "system": "outside the selected scope",
-            "messages": [{"role":"user","content":text}]
-        }))
-        .unwrap();
-        let input = crate::anthropic::request_screening::extract_third_party_input(
-            &body,
-            &config.scopes,
-            config.max_input_chars,
-            crate::model::request_screening::ModerationMediaMode::Strip,
-        )
-        .unwrap();
-        assert_eq!(input, text);
-        let mut calls = 0;
-        let result = moderate_aliyun(&config, &input, CLIENT.as_ref().unwrap(), async |request| {
-            calls += 1;
+        let text = format!("{}跨界𠮷e\u{301} 末尾", "abc ".repeat(1_100));
+        let expected = aliyun_chunks(&text)
+            .unwrap()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), 3);
+        let calls = AtomicUsize::new(0);
+        let received = Mutex::new(Vec::new());
+        let nonces = Mutex::new(Vec::new());
+        let result = moderate_aliyun(&config, &text, CLIENT.as_ref().unwrap(), async |request| {
+            calls.fetch_add(1, Ordering::Relaxed);
             let request = request.build()?;
             let body = request.body().unwrap().as_bytes().unwrap();
             assert_eq!(
@@ -750,13 +1012,135 @@ mod tests {
             assert_eq!(fields[0].1, config.model);
             assert_eq!(fields[1].0, "ServiceParameters");
             let params: Value = serde_json::from_str(&fields[1].1)?;
-            assert_eq!(params["content"], input);
+            let content = params["content"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing content"))?;
+            assert!(content.chars().count() <= ALIYUN_MAX_CHUNK_RUNES);
+            received.lock().unwrap().push(content.to_string());
+            nonces.lock().unwrap().push(
+                request.headers()["x-acs-signature-nonce"]
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            );
             Ok(json!({"Code":200,"Data":{"Suggestion":"pass"}}))
         })
         .await
         .unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), expected.len());
+        assert!(!result.flagged && !result.review);
+        let mut received = received.into_inner().unwrap();
+        let mut expected_sorted = expected.clone();
+        received.sort();
+        expected_sorted.sort();
+        assert_eq!(received, expected_sorted);
+        let mut nonces = nonces.into_inner().unwrap();
+        nonces.sort();
+        nonces.dedup();
+        assert_eq!(nonces.len(), expected.len());
+    }
+
+    #[tokio::test]
+    async fn aliyun_chunk_results_combine_block_watch_and_errors() {
+        let config = ThirdPartyModerationConfig {
+            provider: ThirdPartyModerationProvider::AliyunGuardrails,
+            model: "query_security_check_cb".into(),
+            base_url: String::new(),
+            ..Default::default()
+        };
+        let make_input = |markers: &[(usize, &str)]| {
+            let mut chars = vec!['a'; 5_488];
+            for (offset, marker) in markers {
+                for (index, character) in marker.chars().enumerate() {
+                    chars[offset + index] = character;
+                }
+            }
+            chars.into_iter().collect::<String>()
+        };
+        let respond = |content: &str| {
+            if content.contains("BLOCKMARK") {
+                Ok(
+                    json!({"Code":200,"Data":{"Suggestion":"block","Detail":[{"Result":[{"Label":"block_label"}]}]}}),
+                )
+            } else if content.contains("WATCHMARK") {
+                Ok(
+                    json!({"Code":200,"Data":{"Suggestion":"watch","Detail":[{"Result":[{"Label":"watch_label"}]}]}}),
+                )
+            } else if content.contains("ERRORMARK") {
+                Err(anyhow::anyhow!("chunk failed"))
+            } else {
+                Ok(json!({"Code":200,"Data":{"Suggestion":"pass"}}))
+            }
+        };
+        let (result, calls) = run_aliyun_mock(
+            &config,
+            &make_input(&[(100, "BLOCKMARK"), (2_500, "WATCHMARK")]),
+            respond,
+        )
+        .await;
+        let result = result.unwrap();
+        assert_eq!(calls, 3);
+        assert!(result.flagged);
+        assert!(!result.review);
+        assert!(result.categories.iter().any(|name| name == "block_label"));
+        assert!(result.categories.iter().any(|name| name == "block"));
+        let (result, calls) =
+            run_aliyun_mock(&config, &make_input(&[(2_500, "WATCHMARK")]), respond).await;
+        let result = result.unwrap();
+        assert_eq!(calls, 3);
+        assert!(!result.flagged);
+        assert!(result.review);
+        assert!(result.categories.iter().any(|name| name == "watch_label"));
+        let (result, calls) = run_aliyun_mock(&config, "short input", respond).await;
+        let result = result.unwrap();
         assert_eq!(calls, 1);
         assert!(!result.flagged && !result.review);
+        let (result, calls) = run_aliyun_mock(
+            &config,
+            &make_input(&[(100, "BLOCKMARK"), (4_000, "ERRORMARK")]),
+            respond,
+        )
+        .await;
+        let result = result.unwrap();
+        assert_eq!(calls, 3);
+        assert!(result.flagged);
+        assert!(!result.review);
+        let (result, calls) = run_aliyun_mock(
+            &config,
+            &make_input(&[(2_500, "WATCHMARK"), (4_000, "ERRORMARK")]),
+            respond,
+        )
+        .await;
+        assert_eq!(calls, 3);
+        assert!(result.unwrap_err().to_string().contains("chunk failed"));
+    }
+
+    #[test]
+    fn aliyun_failure_summary_reports_provider_rejections() {
+        let config = ThirdPartyModerationConfig {
+            provider: ThirdPartyModerationProvider::AliyunGuardrails,
+            model: "query_security_check_cb".into(),
+            ..Default::default()
+        };
+        let error = parse_aliyun(
+            &config,
+            &json!({"Code":400,"Message":"content is too long(>2,000)","RequestId":"test"}),
+        )
+        .unwrap_err();
+        assert_eq!(
+            failure_summary(&error),
+            "第三方审核输入超过阿里云单次 2,000 字符上限"
+        );
+        assert!(error.to_string().contains("Code 400"));
+        assert!(error.to_string().contains("content is too long"));
+        let error =
+            parse_aliyun(&config, &json!({"Code":429,"Message":"Throttling.User"})).unwrap_err();
+        assert_eq!(
+            failure_summary(&error),
+            "第三方审核返回阿里云错误（Code 429：Throttling.User）"
+        );
+        let error = parse_aliyun(&config, &json!({"Message":"missing code"})).unwrap_err();
+        assert_eq!(failure_summary(&error), "第三方审核未返回有效的判定结果");
     }
 
     #[test]

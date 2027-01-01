@@ -45,7 +45,7 @@
 
 OpenAI、TypeSafe、Qwen 和 Safety Gateway 的地址可填服务根地址或以 `/v1` 结尾的基础地址，无需填写完整接口路径。地址不能含用户名、密码、查询参数或片段。容器内的 `127.0.0.1` 指向容器自身，请填入服务端可访问的地址。Safety Gateway 不依赖模型名，渠道模型字段仅用于审计展示。
 
-阿里云提供预设地域（`cn-beijing`、`cn-shanghai`、`cn-hangzhou`、`cn-shenzhen`、`cn-chengdu`、`cn-hongkong`、`ap-southeast-1`、`eu-central-1`、`us-east-1`）和输入检测服务（`query_security_check_pro`、`query_security_check`、`query_security_check_cb`、`text_img_security_check`），也可以直接填写自定义地域 ID 或服务名；下拉预设与输入框并存，可直接选择或修改当前值。服务地址可留空，由系统按地域生成 `https://green-cip.{region}.aliyuncs.com`；如需 VPC 或其他端点，可填写 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段。系统将选定范围内的完整文本一次提交给阿里云，由阿里云服务端自动分片检查长文本。系统不会按 2,000 字符自行拆分，也不会因此额外发起多次审核调用。超过本渠道配置的输入上限仍会在发送前作为审核异常处理。
+阿里云提供预设地域（`cn-beijing`、`cn-shanghai`、`cn-hangzhou`、`cn-shenzhen`、`cn-chengdu`、`cn-hongkong`、`ap-southeast-1`、`eu-central-1`、`us-east-1`）和输入检测服务（`query_security_check_pro`、`query_security_check`、`query_security_check_cb`、`text_img_security_check`），也可以直接填写自定义地域 ID 或服务名；下拉预设与输入框并存，可直接选择或修改当前值。服务地址可留空，由系统按地域生成 `https://green-cip.{region}.aliyuncs.com`；如需 VPC 或其他端点，可填写 HTTPS 根地址，不能包含端口、凭据、路径、查询或片段。系统将选定范围内的文本按 2,000 个 Unicode 字符分片提交给阿里云（相邻分片保留 256 个字符重叠），并合并各分片结果：任一分片为 `block` 或 `mask` 即按命中处理，全部未命中且任一分片为 `watch` 时标记可疑。单次审核最多 128 片（最多覆盖 223,488 个字符），超过后按审核异常处理；超过本渠道配置的输入上限仍会在发送前作为审核异常处理。
 
 运行配置保存在 PostgreSQL。管理接口仅返回密钥配置状态和脱敏的 AccessKey ID。保留同一服务和地址时，密钥留空表示保留原值。更换服务或地址后应重新填写密钥。要删除已有密钥，使用清除按钮并保存，必要时先关闭审核。规则试测只运行本地检查，规则 JSON 导出不包含第三方配置。
 
