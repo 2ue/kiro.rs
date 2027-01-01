@@ -4431,7 +4431,6 @@ impl PostgresStore {
             .state)
     }
 
-    #[cfg(test)]
     pub async fn record_credential_refresh_failure_at_generation(
         &self,
         credential_id: u64,
