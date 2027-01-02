@@ -7964,6 +7964,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         total_selection_count: 100,
         last_used_at: None,
         cooldown_until: None,
+        refresh_block: None,
         cooldown_reason: None,
         model_cooldowns: HashMap::new(),
         rate_limit_available_at: None,
@@ -8003,6 +8004,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         total_selection_count: 0,
         last_used_at: None,
         cooldown_until: None,
+        refresh_block: None,
         cooldown_reason: None,
         model_cooldowns: HashMap::new(),
         rate_limit_available_at: None,
@@ -14616,20 +14618,28 @@ fn shared_refresh_failure_without_local_candidates_normalizes_to_scheduler_error
         true,
     );
 
-    let normalized =
-        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure.clone()), None);
+    let normalized = manager.normalize_health_neutral_refresh_error(
+        anyhow::Error::new(failure.clone()),
+        None,
+        vec![1, 2],
+    );
     let scheduler = normalized
         .downcast_ref::<LocalSchedulerError>()
         .expect("health-neutral refresh failure must become a typed scheduler error");
     assert_eq!(scheduler.kind(), LocalSchedulerErrorKind::AllCoolingDown);
     assert!(normalized.to_string().contains("token refresh failed"));
+    assert_eq!(scheduler.refresh_failed_ids, vec![1, 2]);
+    assert!(normalized.downcast_ref::<RefreshFailure>().is_some());
 
     for _ in 0..MAX_FAILURES_PER_CREDENTIAL {
         manager.report_refresh_failure(1);
         manager.report_refresh_failure(2);
     }
-    let normalized =
-        manager.normalize_health_neutral_refresh_error(anyhow::Error::new(failure), None);
+    let normalized = manager.normalize_health_neutral_refresh_error(
+        anyhow::Error::new(failure),
+        None,
+        vec![1, 2],
+    );
     let scheduler = normalized
         .downcast_ref::<LocalSchedulerError>()
         .expect("all-disabled refresh failure must become a typed scheduler error");
@@ -18938,5 +18948,76 @@ async fn fleet_risk_breaker_dedups_per_credential_and_skips_disabled_ones() {
     assert!(
         manager.record_fleet_risk_incident(3),
         "打开状态下重复上报保持打开"
+    );
+}
+
+#[tokio::test]
+async fn dispatch_refresh_wave_excludes_only_expired_matching_credentials_until_recovery() {
+    let mut config = Config::default();
+    config.selection_failure_record_enabled = true;
+    config.selection_failure_sample_limit = 20;
+    let mut first = test_access_token_credential("stale", "Pro");
+    first.id = Some(1);
+    first.expires_at = Some((Utc::now() - chrono::Duration::hours(1)).to_rfc3339());
+    let mut second = test_access_token_credential("fresh", "Pro");
+    second.id = Some(2);
+    let manager = MultiTokenManager::new(config, vec![first, second], None, None, false).unwrap();
+    let outcome = RedisRefreshFailureOutcome {
+        generation: 1,
+        consecutive_failures: 7,
+        failure: RedisRefreshFailure {
+            stage: RedisRefreshFailureStage::ResponseStatus,
+            kind: RedisRefreshFailureKind::CredentialAuth,
+            status: Some(401),
+            retry_after: None,
+            send_committed: true,
+            health_action_required: true,
+        },
+        retry_at_epoch_ms: Utc::now().timestamp_millis() + 25_000,
+    };
+    let failure = refresh_failure_from_redis(&outcome);
+    let revision = manager.entries.lock()[0].credentials.storage_revision;
+    manager.remember_refresh_block(1, revision, &failure, failure.wave_until);
+    assert_eq!(manager.local_pool_route_state(None).dispatchable, 1);
+    let ctx = manager.acquire_context(None).await.unwrap();
+    assert_eq!(ctx.id, 2);
+    drop(ctx);
+    manager.set_disabled(2, true).unwrap();
+    assert_eq!(
+        manager.local_pool_route_state(None).kind,
+        LocalPoolRouteStateKind::AllCoolingDown
+    );
+    let report = manager.selection_failure_summary("auth", "local_account", None, "cooldown");
+    assert_eq!(
+        report
+            .reason_counts
+            .get(&AccountRejectReason::RefreshFailed),
+        Some(&1)
+    );
+    // An already valid token must be immediately usable despite an old failure window.
+    manager.entries.lock()[0].credentials.expires_at =
+        Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339());
+    assert_eq!(manager.local_pool_route_state(None).dispatchable, 1);
+    let err = manager.normalize_health_neutral_refresh_error(failure.into(), None, vec![1]);
+    let summary =
+        manager.selection_failure_summary_for_route("auth", "local_account", None, &err, None);
+    assert_eq!(summary.primary_reason, AccountRejectReason::RefreshFailed);
+    assert_eq!(summary.sampled_accounts[0].account_id, 1);
+    assert_eq!(
+        summary.sampled_accounts[0].reason,
+        AccountRejectReason::RefreshFailed
+    );
+    assert_eq!(
+        summary.reason_counts.get(&AccountRejectReason::Disabled),
+        Some(&1)
+    );
+    let mut entries = manager.entries.lock();
+    entries[0].credentials.expires_at = None;
+    entries[0].credentials.storage_revision += 1;
+    assert!(entry_refresh_block_remaining(&entries[0], Instant::now()).is_none());
+    entries[0].credentials.storage_revision = revision;
+    assert!(
+        entry_refresh_block_remaining(&entries[0], Instant::now() + StdDuration::from_secs(40))
+            .is_none()
     );
 }

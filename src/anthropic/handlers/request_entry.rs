@@ -1215,19 +1215,11 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         .map(str::trim)
         .filter(|model| !model.is_empty())?;
 
-    // The dispatch queue is full and no credential has a free slot: the scheduler would turn
-    // this request away anyway, so answer before parsing the body. During an overload this is
-    // the bulk of incoming requests, and the cheaper the rejection the faster the queued ones
-    // drain.
-    let external_can_take_route = runtime_config.external_pools.external_pools_enabled
-        && state.external_pool_manager.as_ref().is_some_and(|manager| {
-            manager.has_cached_eligible_pool_for_route_and_model(
-                &runtime_config.external_pools,
-                endpoint,
-                model,
-                None,
-            )
-        });
+    // An empty or stale external snapshot cannot rule out this model. Defer to the
+    // route-aware preflight when external dispatch is permitted, even on a cold start.
+    let external_can_take_route =
+        external_pool_enabled_for_endpoint(&runtime_config.external_pools, endpoint)
+            && state.external_pool_manager.is_some();
     // A forced model mapping dispatches the local request under its target model.
     let dispatch_model = runtime_config
         .forced_model_mapping_for(endpoint)

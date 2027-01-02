@@ -74,6 +74,9 @@ pub(super) struct CredentialEntry {
     pub(super) last_used_at: Option<String>,
     /// 临时冷却到期时间（上游 Retry-After/瞬态错误触发），不持久化。
     pub(super) cooldown_until: Option<Instant>,
+    /// Mirror the OAuth failure wave separately from the Redis scheduler cooldown.
+    /// A replacement credential or a successful refresh invalidates it immediately.
+    pub(super) refresh_block: Option<(u64, Instant)>,
     /// 临时冷却原因，便于诊断。
     pub(super) cooldown_reason: Option<String>,
     /// 按真实上游模型维度同步的 Redis 冷却镜像。

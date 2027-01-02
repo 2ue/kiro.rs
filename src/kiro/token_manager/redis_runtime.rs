@@ -395,6 +395,7 @@ pub(super) fn clear_scheduler_state_for_credential_local(
     let mut entries = entries.lock();
     if let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) {
         entry.cooldown_until = None;
+        entry.refresh_block = None;
         entry.cooldown_reason = None;
         entry.model_cooldowns.clear();
         entry.rate_limit_available_at = None;
