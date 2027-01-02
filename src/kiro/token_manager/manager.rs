@@ -3728,9 +3728,18 @@ impl MultiTokenManager {
         model: Option<&str>,
         route: Option<&str>,
     ) -> LocalPoolRouteState {
-        let mut state = self.compute_local_pool_route_state(model, route, true);
+        self.local_pool_route_state_with_slots(model, route, None)
+    }
+
+    pub(crate) fn local_pool_route_state_with_slots(
+        &self,
+        model: Option<&str>,
+        route: Option<&str>,
+        slots: Option<&crate::kiro::slots::orchestrator::SlotCandidates>,
+    ) -> LocalPoolRouteState {
+        let mut state = self.compute_local_pool_route_state(model, route, true, slots);
         if state.kind.should_route_external() && self.auto_heal_for_route_state(state.kind) {
-            state = self.compute_local_pool_route_state(model, route, true);
+            state = self.compute_local_pool_route_state(model, route, true, slots);
         }
         state
     }
@@ -3834,9 +3843,9 @@ impl MultiTokenManager {
         model: Option<&str>,
         route: Option<&str>,
     ) -> LocalPoolRouteState {
-        let mut state = self.compute_local_pool_route_state(model, route, false);
+        let mut state = self.compute_local_pool_route_state(model, route, false, None);
         if state.kind.should_route_external() && self.auto_heal_for_route_state(state.kind) {
-            state = self.compute_local_pool_route_state(model, route, false);
+            state = self.compute_local_pool_route_state(model, route, false, None);
         }
         state
     }
@@ -3866,7 +3875,7 @@ impl MultiTokenManager {
         error: &anyhow::Error,
         endpoint: Option<&str>,
     ) -> SelectionFailureSummary {
-        let state = self.compute_local_pool_route_state(model, endpoint, true);
+        let state = self.compute_local_pool_route_state(model, endpoint, true, None);
         let refresh_failed_ids = error
             .downcast_ref::<LocalSchedulerError>()
             .map(|e| e.refresh_failed_ids.as_slice())
@@ -4338,6 +4347,7 @@ impl MultiTokenManager {
         model: Option<&str>,
         route: Option<&str>,
         refresh_scheduler_state: bool,
+        slots: Option<&crate::kiro::slots::orchestrator::SlotCandidates>,
     ) -> LocalPoolRouteState {
         let config = self.runtime_config_snapshot();
         let now = Instant::now();
@@ -4373,6 +4383,7 @@ impl MultiTokenManager {
         let scoped: Vec<&CredentialEntry> = entries
             .iter()
             .filter(|entry| route.is_none_or(|route| entry.credentials.allows_route(route)))
+            .filter(|entry| slots.is_none_or(|slots| !slots.blocked.contains(&entry.id)))
             .collect();
         let total = scoped.len();
         let available = scoped.iter().filter(|entry| !entry.disabled).count();
@@ -4443,6 +4454,7 @@ impl MultiTokenManager {
             }
 
             if !global_has_capacity
+                || slots.is_some_and(|s| s.busy.contains(&entry.id))
                 || !entry_has_concurrency_capacity(
                     entry,
                     max_concurrent_requests,
@@ -8248,6 +8260,41 @@ impl MultiTokenManager {
         cooldown_dispatch_deadline: Option<Instant>,
         dispatch_route: Option<&str>,
     ) -> anyhow::Result<CallContext> {
+        self.acquire_dispatch_with_slots(
+            model,
+            session_id,
+            excluded_ids,
+            acquire_mode,
+            admission,
+            request_weight_units,
+            auxiliary_attempt_budget,
+            request_kiro_version,
+            cooldown_dispatch_deadline,
+            dispatch_route,
+            None,
+        )
+        .await
+        .map(|(context, _)| context)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn acquire_dispatch_with_slots(
+        &self,
+        model: Option<&str>,
+        session_id: Option<&str>,
+        excluded_ids: &HashSet<u64>,
+        acquire_mode: AcquireMode,
+        admission: DispatchAdmission,
+        request_weight_units: u32,
+        auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
+        request_kiro_version: Option<&str>,
+        cooldown_dispatch_deadline: Option<Instant>,
+        dispatch_route: Option<&str>,
+        slot_dispatch: Option<&crate::kiro::slots::bridge::SlotDispatch>,
+    ) -> anyhow::Result<(
+        CallContext,
+        Option<crate::kiro::slots::orchestrator::SlotLease>,
+    )> {
         let cooldown_wait_started_at = Instant::now();
         let request_weight_units = normalize_capacity_weight_units(request_weight_units);
         enum AcquireDecision {
@@ -8462,8 +8509,19 @@ impl MultiTokenManager {
             let cooldown_fence_wake_at = cooldown_candidate_fences.values().copied().min();
             let mut selection_excluded_ids = local_excluded_ids.clone();
             selection_excluded_ids.extend(cooldown_candidate_fences.keys().copied());
-            let share_wait_cache =
-                local_excluded_ids.is_empty() && cooldown_candidate_fences.is_empty();
+            // Re-sample after each wake. Only hard exclusions remove an
+            // account from the queue. A full slot is a capacity constraint.
+            let slots = slot_dispatch
+                .map(|vm| vm.pool.candidates(vm.session_key.as_deref()))
+                .unwrap_or_default();
+            let mut busy = slots.busy;
+            busy.retain(|id| !selection_excluded_ids.contains(id));
+            selection_excluded_ids.extend(slots.blocked.iter().copied());
+            selection_excluded_ids.extend(busy.iter().copied());
+            let request_bound_id = slots.sticky.or(request_bound_id);
+            let share_wait_cache = slot_dispatch.is_none()
+                && local_excluded_ids.is_empty()
+                && cooldown_candidate_fences.is_empty();
             let mut session_limited_bound: Option<u64> = None;
             // Read before the scan: a change while scanning makes the recorded answer stale.
             let wait_epoch = self.capacity_signal.capacity_epoch();
@@ -8619,6 +8677,7 @@ impl MultiTokenManager {
                             let mut dispatchable = 0;
                             let mut excluded_usable = 0;
                             let mut hard_excluded_usable = 0;
+                            let mut busy_usable = 0;
                             for entry in entries.iter() {
                                 if dispatch_route
                                     .is_some_and(|route| !entry.credentials.allows_route(route))
@@ -8642,10 +8701,16 @@ impl MultiTokenManager {
                                     continue;
                                 }
                                 usable += 1;
+                                if busy.contains(&entry.id) {
+                                    busy_usable += 1;
+                                    continue;
+                                }
                                 if selection_excluded_ids.contains(&entry.id) {
                                     excluded_usable += 1;
-                                    hard_excluded_usable +=
-                                        usize::from(local_excluded_ids.contains(&entry.id));
+                                    hard_excluded_usable += usize::from(
+                                        local_excluded_ids.contains(&entry.id)
+                                            || slots.blocked.contains(&entry.id),
+                                    );
                                 } else if global_has_capacity
                                     && eligible_credential_has_capacity(
                                         entry,
@@ -8740,18 +8805,19 @@ impl MultiTokenManager {
                                 continue 'acquire;
                             }
                             if usable > 0 && dispatchable == 0 {
-                                let dispatch_candidate_count = entries
-                                    .iter()
-                                    .filter(|e| {
-                                        credential_is_dispatch_candidate(
-                                            &proxy_resources,
-                                            e,
-                                            model,
-                                            &selection_excluded_ids,
-                                            &config.subscription_model_lists,
-                                        )
-                                    })
-                                    .count();
+                                let dispatch_candidate_count = busy_usable
+                                    + entries
+                                        .iter()
+                                        .filter(|e| {
+                                            credential_is_dispatch_candidate(
+                                                &proxy_resources,
+                                                e,
+                                                model,
+                                                &selection_excluded_ids,
+                                                &config.subscription_model_lists,
+                                            )
+                                        })
+                                        .count();
                                 let cooldown_blocked = entries
                                     .iter()
                                     .filter(|e| {
@@ -8807,15 +8873,16 @@ impl MultiTokenManager {
                                         cached: false,
                                     }
                                 } else {
-                                    let concurrency_blocked = concurrency_blocked_count(
-                                        &dispatch_window,
-                                        max_concurrent_requests,
-                                        global_rpm,
-                                        global_has_capacity,
-                                        request_weight_units,
-                                        &config.subscription_model_lists,
-                                        config.scheduling_jitter.band(),
-                                    );
+                                    let concurrency_blocked = busy_usable
+                                        + concurrency_blocked_count(
+                                            &dispatch_window,
+                                            max_concurrent_requests,
+                                            global_rpm,
+                                            global_has_capacity,
+                                            request_weight_units,
+                                            &config.subscription_model_lists,
+                                            config.scheduling_jitter.band(),
+                                        );
                                     let rate_limit_blocked = rate_limit_blocked_count(
                                         &dispatch_window,
                                         global_rpm,
@@ -8940,6 +9007,15 @@ impl MultiTokenManager {
             if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
                 return Err(error.into());
             }
+            let slot_lease = match (&decision, slot_dispatch) {
+                (AcquireDecision::Selected(id, c, _, _), Some(vm)) if c.is_vm_enabled() => {
+                    let Some(lease) = vm.pool.reserve(*id, vm.session_key.as_deref()) else {
+                        continue;
+                    };
+                    Some(lease)
+                }
+                _ => None,
+            };
             let prepared_slot = match &decision {
                 AcquireDecision::Selected(id, _, _, _) => {
                     self.prepare_in_flight_slot(*id, request_weight_units)
@@ -9580,12 +9656,15 @@ impl MultiTokenManager {
                             ctx.id,
                         ));
                     }
-                    return Ok(CallContext {
-                        sticky_bound,
-                        fallback_from_sticky,
-                        in_flight_lease: Some(in_flight_lease),
-                        ..ctx
-                    });
+                    return Ok((
+                        CallContext {
+                            sticky_bound,
+                            fallback_from_sticky,
+                            in_flight_lease: Some(in_flight_lease),
+                            ..ctx
+                        },
+                        slot_lease,
+                    ));
                 }
                 Err(e) => {
                     if e.downcast_ref::<AuxiliaryAttemptBudgetExhausted>()

@@ -95,37 +95,7 @@ fn eventstream_test_control_frame(
     )
 }
 
-fn eventstream_test_raw_frame(
-    message_type: &str,
-    additional_headers: &[(&str, &str)],
-    payload: &[u8],
-) -> Vec<u8> {
-    fn push_string_header(headers: &mut Vec<u8>, name: &str, value: &str) {
-        headers.push(name.len() as u8);
-        headers.extend_from_slice(name.as_bytes());
-        headers.push(7);
-        headers.extend_from_slice(&(value.len() as u16).to_be_bytes());
-        headers.extend_from_slice(value.as_bytes());
-    }
-
-    let mut headers = Vec::new();
-    push_string_header(&mut headers, ":message-type", message_type);
-    for (name, value) in additional_headers {
-        push_string_header(&mut headers, name, value);
-    }
-    let total_length = 12 + headers.len() + payload.len() + 4;
-
-    let mut frame = Vec::with_capacity(total_length);
-    frame.extend_from_slice(&(total_length as u32).to_be_bytes());
-    frame.extend_from_slice(&(headers.len() as u32).to_be_bytes());
-    let prelude_crc = crate::kiro::parser::crc::crc32(&frame[..8]);
-    frame.extend_from_slice(&prelude_crc.to_be_bytes());
-    frame.extend_from_slice(&headers);
-    frame.extend_from_slice(payload);
-    let message_crc = crate::kiro::parser::crc::crc32(&frame);
-    frame.extend_from_slice(&message_crc.to_be_bytes());
-    frame
-}
+use crate::kiro::parser::frame::encode_frame as eventstream_test_raw_frame;
 
 #[derive(Clone, Default)]
 struct MultimodalHandlerUpstreamState {
@@ -30953,3 +30923,7 @@ fn dispatch_two_failed_refreshes_then_no_repeated_local_selection() {
         postgres.drop_test_schema().await.unwrap();
     });
 }
+
+#[cfg(unix)]
+#[path = "tests/vm_dispatch.rs"]
+mod vm_dispatch;

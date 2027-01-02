@@ -2199,6 +2199,7 @@ async fn maybe_raw_external_preflight_response(
         &config,
         raw_probe.model.as_deref(),
         endpoint,
+        &inference_attempt_budget,
     )?;
     if !raw_external_pool_ready_for_route_reason(
         &manager,
@@ -2585,9 +2586,11 @@ impl ExternalFallbackContext {
 
     fn current_local_dispatchable(&self, model: Option<&str>) -> Option<usize> {
         let model = model.or(Some(self.local_model()));
-        let state = self
-            .provider
-            .local_pool_route_state_fresh_for_route(model, Some(&self.endpoint));
+        let state = self.provider.local_pool_route_state_for_dispatch(
+            model,
+            &self.endpoint,
+            &self.inference_attempt_budget,
+        );
         Some(if matches!(state.kind, LocalPoolRouteStateKind::Ready) {
             state.dispatchable
         } else {
@@ -2864,8 +2867,13 @@ impl ExternalFallbackContext {
         if !self.config.local_pool_preflight_enabled {
             return None;
         }
-        let (reason, state) =
-            local_pool_preflight(self.provider.as_ref(), &self.config, model, &self.endpoint)?;
+        let (reason, state) = local_pool_preflight(
+            self.provider.as_ref(),
+            &self.config,
+            model,
+            &self.endpoint,
+            &self.inference_attempt_budget,
+        )?;
         // `model` is the local upstream id; external pools route on the request model.
         if !self
             .external_pool_ready_for_route_reason(reason.as_str(), &self.payload.model)
@@ -3017,9 +3025,11 @@ impl ExternalFallbackContext {
             );
             return None;
         };
-        let local_state = self
-            .provider
-            .local_pool_route_state_fresh_for_route(Some(self.local_model()), Some(&self.endpoint));
+        let local_state = self.provider.local_pool_route_state_for_dispatch(
+            Some(self.local_model()),
+            &self.endpoint,
+            &self.inference_attempt_budget,
+        );
         let typed_auxiliary_route_reason = match call_failure_kind {
             Some(KiroCallFailureKind::AuxiliaryAttemptsExhausted) => {
                 Some("local_auxiliary_attempts_exhausted")
@@ -3325,8 +3335,9 @@ fn local_pool_preflight(
     config: &ExternalPoolsConfig,
     model: Option<&str>,
     route: &str,
+    budget: &InferenceAttemptBudget,
 ) -> Option<(String, LocalPoolRouteState)> {
-    let state = provider.local_pool_route_state_fresh_for_route(model, Some(route));
+    let state = provider.local_pool_route_state_for_dispatch(model, route, budget);
     let reason =
         local_pool_fallback_reason_for_fresh_state(state.kind, state.dispatchable, config)?;
     Some((reason.to_string(), state))
@@ -9999,17 +10010,6 @@ async fn post_messages_inner_impl(
     };
     let runtime_config =
         runtime_override.unwrap_or_else(|| request_runtime_config(&state, &provider));
-    if let Some(slot_pool) = state.slot_pool.as_ref()
-        && let Some(response) = crate::kiro::slots::bridge::maybe_handle_slot_request(
-            slot_pool,
-            &payload,
-            &endpoint,
-            inference_attempt_budget.as_ref(),
-        )
-        .await
-    {
-        return response;
-    }
     forced_target_routing::initialize_reroute(
         &state,
         &headers,
@@ -10869,6 +10869,24 @@ async fn post_messages_inner_impl(
         })
     });
 
+    // VM is a transport for an admitted credential. Never open a slot
+    // before direct-external policy, model resolution or the shared queue.
+    let slot_dispatch = state.slot_pool.as_ref().and_then(|pool| {
+        crate::kiro::slots::bridge::SlotDispatch::for_request(
+            pool,
+            &payload,
+            &endpoint,
+            &conversation_id,
+            model_resolution
+                .upstream_model
+                .as_deref()
+                .unwrap_or(&payload.model),
+        )
+    });
+    if state.slot_pool.is_some() {
+        *inference_attempt_budget.slot_dispatch.lock() = slot_dispatch.clone();
+    }
+
     // Covers the time spent waiting for a credential and for the upstream headers: if the
     // client disconnects then, this future is dropped before any usage record exists.
     let pre_response_usage_guard = LocalPreResponseUsageGuard::new(
@@ -10952,6 +10970,13 @@ async fn post_messages_inner_impl(
         .await
     };
     pre_response_usage_guard.disarm();
+    if slot_dispatch.is_some_and(|vm| vm.served.load(Ordering::Acquire))
+        && response.status().is_success()
+    {
+        response
+            .headers_mut()
+            .insert("x-kiro-slot", header::HeaderValue::from_static("1"));
+    }
     if let Some(no_local_candidate) = response.extensions_mut().remove::<NoLocalCandidate>()
         && response.status() == StatusCode::SERVICE_UNAVAILABLE
         && inference_attempt_budget.snapshot().consumed == 0

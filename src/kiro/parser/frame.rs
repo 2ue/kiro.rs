@@ -31,6 +31,40 @@ pub const MIN_MESSAGE_SIZE: usize = PRELUDE_SIZE + 4;
 /// 最大消息大小限制 (16 MB)
 pub const MAX_MESSAGE_SIZE: u32 = 16 * 1024 * 1024;
 
+/// Encode an internal event using fixed protocol headers. The slot
+/// adapter uses the same wire frames consumed by both response paths.
+pub(crate) fn encode_frame(
+    message_type: &str,
+    additional_headers: &[(&str, &str)],
+    payload: &[u8],
+) -> Vec<u8> {
+    fn push_string_header(headers: &mut Vec<u8>, name: &str, value: &str) {
+        headers.push(name.len() as u8);
+        headers.extend_from_slice(name.as_bytes());
+        headers.push(7);
+        headers.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        headers.extend_from_slice(value.as_bytes());
+    }
+
+    let mut headers = Vec::new();
+    push_string_header(&mut headers, ":message-type", message_type);
+    for (name, value) in additional_headers {
+        push_string_header(&mut headers, name, value);
+    }
+    let total_length = 12 + headers.len() + payload.len() + 4;
+
+    let mut frame = Vec::with_capacity(total_length);
+    frame.extend_from_slice(&(total_length as u32).to_be_bytes());
+    frame.extend_from_slice(&(headers.len() as u32).to_be_bytes());
+    let prelude_crc = crc32(&frame[..8]);
+    frame.extend_from_slice(&prelude_crc.to_be_bytes());
+    frame.extend_from_slice(&headers);
+    frame.extend_from_slice(payload);
+    let message_crc = crc32(&frame);
+    frame.extend_from_slice(&message_crc.to_be_bytes());
+    frame
+}
+
 /// 解析后的消息帧
 #[derive(Debug, Clone)]
 pub struct Frame {

@@ -234,8 +234,10 @@ pub(crate) struct InferenceAttemptBudget {
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发
     /// 跳过它们；是否另外冷却由全局开关 `credentialEmptyTurnCooldownEnabled` 决定。
     empty_turn_credential_ids: Mutex<HashSet<u64>>,
-    /// 槽位不可调度回退直连时，排除已启用 VM 的账号。
-    exclude_vm_enabled_credentials: AtomicBool,
+    pub(crate) slot_dispatch: Mutex<Option<Arc<crate::kiro::slots::bridge::SlotDispatch>>>,
+    /// Once a daemon may have accepted a prompt, only an explicit refusal
+    /// before output can authorize sending it again.
+    pub(crate) slot_sent: AtomicBool,
     credential_dispatch_elapsed_ms: AtomicU64,
     upstream_header_wait_ms: AtomicU64,
     /// Credentials selected for this request so far, so a request cancelled before the
@@ -302,7 +304,8 @@ impl InferenceAttemptBudget {
             risk_error: OnceLock::new(),
             handling_fee: OnceLock::new(),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
-            exclude_vm_enabled_credentials: AtomicBool::new(false),
+            slot_dispatch: Mutex::new(None),
+            slot_sent: AtomicBool::new(false),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
             upstream_header_wait_ms: AtomicU64::new(0),
             attribution: Arc::default(),
@@ -1149,15 +1152,6 @@ impl InferenceAttemptBudget {
         self.empty_turn_credential_ids.lock().clone()
     }
 
-    pub(crate) fn exclude_vm_enabled_credentials(&self) {
-        self.exclude_vm_enabled_credentials
-            .store(true, Ordering::Release);
-    }
-
-    pub(crate) fn vm_enabled_credentials_excluded(&self) -> bool {
-        self.exclude_vm_enabled_credentials.load(Ordering::Acquire)
-    }
-
     pub(crate) fn configure_local_retry_handoff(
         &self,
         failures: u32,
@@ -1231,6 +1225,9 @@ impl InferenceAttemptBudget {
         kind: InferenceAttemptKind,
         preserve_attempts: u32,
     ) -> Result<u32, InferenceAttemptRejection> {
+        if self.slot_sent.load(Ordering::Acquire) {
+            return Err(InferenceAttemptRejection::Exhausted);
+        }
         if self.policy_stopped()
             || !self.permits_pool(match kind {
                 InferenceAttemptKind::ExternalPool => super::pool_screening::PoolSide::External,
@@ -1302,7 +1299,7 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn available_attempts(&self, preserve_attempts: u32) -> u32 {
-        if self.policy_stopped() {
+        if self.policy_stopped() || self.slot_sent.load(Ordering::Acquire) {
             return 0;
         }
         let state = self.state.load(Ordering::Acquire);
