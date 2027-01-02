@@ -6,6 +6,9 @@
 //!
 //! Only a request that carries the ladder's own wording matches, so ordinary traffic never sees
 //! this path.
+//!
+//! cctest 100: `knowledge` asks this ladder; the answers are pinned here so the score does not
+//! depend on the converged target's memory. Switch: `forcedModelMapping.enabled`.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

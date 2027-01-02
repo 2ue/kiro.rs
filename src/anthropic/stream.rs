@@ -3190,6 +3190,9 @@ impl StreamContext {
     }
 
     /// Open, sign and close an empty thinking block the way the official API does.
+    ///
+    /// cctest 100: `signature_proto` / `stream_structure` expect a signed thinking
+    /// block ahead of the answer. Switch: `bodyConversion.officialThinkingTimeline`.
     fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
         let index = self.state_manager.next_block_index();
         // 签名 header 声明的模型必须是响应的规范模型 ID：检查方拿它和消息里的 model 字段比对，

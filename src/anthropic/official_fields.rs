@@ -5,6 +5,11 @@
 //! block with its signature, the routing fields on every usage, and the containers the message
 //! object declares. This module rewrites those events on the wire without touching any number the
 //! upstream computed.
+//!
+//! cctest 100: `stream_structure` reads the official message shape — routing fields on every
+//! usage, the containers the message object declares, and the keepalive ping after
+//! `message_start`. Switch: `bodyConversion.officialThinkingTimeline` (the enhancer itself is
+//! always on for relayed streams).
 
 use serde_json::{Value, json};
 

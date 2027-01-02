@@ -430,6 +430,8 @@ fn format_document_text(media_type: &str, text: String) -> String {
     )
 }
 
+/// cctest 100: `doc_recognition` sends a base64 PDF; the text extracted here is
+/// what the converged target reads. Switch: `forcedModelMapping.enabled`.
 fn extract_text_from_pdf_bytes(bytes: &[u8]) -> Option<String> {
     if !bytes.starts_with(b"%PDF") {
         return None;
