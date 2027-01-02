@@ -691,6 +691,7 @@ impl DispatchManager {
                 crate::platform::registry::compat::ThinkingSignatureState::new(
                     client_model.as_deref().unwrap_or(&pool.name),
                 )
+                .with_synthesis()
             });
             let identity_scrubber = identity_guard.then(|| {
                 std::sync::Arc::new(std::sync::Mutex::new(
