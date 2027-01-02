@@ -62,7 +62,7 @@ use reqwest::header::CONTENT_TYPE as REQWEST_CONTENT_TYPE;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-use tokio::time::{Instant, interval, sleep, sleep_until};
+use tokio::time::{Instant, interval, sleep_until};
 
 use super::body_capabilities::ParsedAnthropicBodyPlan;
 use super::body_processing;
@@ -165,7 +165,6 @@ const SLOW_STREAM_GAP_MS: u64 = 10_000;
 const SLOW_RESPONSE_MS: u64 = 60_000;
 const SLOW_EVENTS_BEFORE_FIRST_OUTPUT: u32 = 20;
 const LOCAL_NON_STREAM_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
-const LOCAL_CAPACITY_PREFLIGHT_GRACE_MAX_MS: u64 = 250;
 const LOCAL_SCHEDULER_REDIS_DEGRADED_FALLBACK_GRACE_MS: u64 = 250;
 const EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT: Duration = Duration::from_millis(250);
 
@@ -2236,16 +2235,12 @@ async fn maybe_raw_external_preflight_response(
         return None;
     }
 
-    let (reason, local_state) = local_pool_preflight_reason_after_capacity_grace(
+    let (reason, local_state) = local_pool_preflight(
         provider.as_ref(),
         &config,
         raw_probe.model.as_deref(),
-        Some(endpoint),
-        bounded_preflight_capacity_wait(&config, inference_attempt_budget.as_ref()),
-        "raw_before_parse",
-        None,
-    )
-    .await?;
+        endpoint,
+    )?;
     if !raw_external_pool_ready_for_route_reason(
         &manager,
         &config,
@@ -2673,29 +2668,27 @@ impl ExternalFallbackContext {
     }
 
     async fn local_attempt_policy(&self) -> (AcquireMode, bool) {
-        if self.has_cached_immediately_available_external_pool_for_model(&self.payload.model) {
-            let acquire_mode = local_pool_acquire_mode(&self.config);
-            if acquire_mode != AcquireMode::WaitForCapacity {
-                return (
-                    clamp_acquire_mode_to_dispatch_deadline(
-                        acquire_mode,
-                        self.inference_attempt_budget.as_ref(),
-                    ),
-                    true,
-                );
-            }
-        }
-        if self.config.local_pool_preflight_enabled
-            && self.config.fallback_on_scheduler_redis_degraded
+        let mode = local_pool_acquire_mode(&self.config);
+        let redis_handoff = self.config.local_pool_preflight_enabled
+            && self.config.fallback_on_scheduler_redis_degraded;
+        if (mode != AcquireMode::WaitForCapacity || redis_handoff)
+            && self
+                .inference_attempt_budget
+                .permits_pool(super::pool_screening::PoolSide::External)
             && self
                 .has_eligible_external_pool_for_model(&self.payload.model)
                 .await
         {
+            let mode = if mode == AcquireMode::WaitForCapacity {
+                AcquireMode::WaitForCapacityRedisDegradedMax(
+                    local_scheduler_redis_degraded_fallback_wait(&self.config),
+                )
+            } else {
+                mode
+            };
             return (
                 clamp_acquire_mode_to_dispatch_deadline(
-                    AcquireMode::WaitForCapacityRedisDegradedMax(
-                        local_scheduler_redis_degraded_fallback_wait(&self.config),
-                    ),
+                    mode,
                     self.inference_attempt_budget.as_ref(),
                 ),
                 true,
@@ -2912,16 +2905,8 @@ impl ExternalFallbackContext {
         if !self.config.local_pool_preflight_enabled {
             return None;
         }
-        let (reason, state) = local_pool_preflight_reason_after_capacity_grace(
-            self.provider.as_ref(),
-            &self.config,
-            model,
-            Some(&self.endpoint),
-            bounded_preflight_capacity_wait(&self.config, self.inference_attempt_budget.as_ref()),
-            "parsed_preflight",
-            Some(request_id),
-        )
-        .await?;
+        let (reason, state) =
+            local_pool_preflight(self.provider.as_ref(), &self.config, model, &self.endpoint)?;
         // `model` is the local upstream id; external pools route on the request model.
         if !self
             .external_pool_ready_for_route_reason(reason.as_str(), &self.payload.model)
@@ -3086,7 +3071,7 @@ impl ExternalFallbackContext {
             _ => None,
         };
         let classified_route_reason =
-            local_attempt_outcome_route_reason(classified_reason.as_str(), error_message);
+            local_attempt_outcome_route_reason(classified_reason.as_str(), scheduler_error_kind);
         let route_reason = typed_auxiliary_route_reason
             .or(classified_route_reason)
             .or_else(|| {
@@ -3374,92 +3359,24 @@ fn local_pool_fallback_reason_for_fresh_state(
     local_pool_route_fallback_reason(kind, config)
 }
 
-fn local_preflight_capacity_reason(reason: &str) -> bool {
-    matches!(reason, "local_capacity_full")
-}
-
-fn bounded_preflight_capacity_wait(
-    config: &ExternalPoolsConfig,
-    inference_attempt_budget: &InferenceAttemptBudget,
-) -> Duration {
-    let configured = Duration::from_secs(config.effective_dispatch_max_wait_secs())
-        .min(Duration::from_millis(LOCAL_CAPACITY_PREFLIGHT_GRACE_MAX_MS));
-    inference_attempt_budget
-        .dispatch_remaining()
-        .map(|remaining| configured.min(remaining))
-        .unwrap_or(configured)
-}
-
-async fn local_pool_preflight_reason_after_capacity_grace(
+// The first decision is scoped to this route and upstream model. An available local
+// slot wins. Otherwise let the eligible external pool own its queue and wait budget.
+fn local_pool_preflight(
     provider: &KiroProvider,
     config: &ExternalPoolsConfig,
     model: Option<&str>,
-    route: Option<&str>,
-    max_wait: Duration,
-    stage: &'static str,
-    request_id: Option<&str>,
+    route: &str,
 ) -> Option<(String, LocalPoolRouteState)> {
-    let mut state = provider.local_pool_route_state_fresh_for_route(model, route);
-    let mut reason =
+    let state = provider.local_pool_route_state_fresh_for_route(model, Some(route));
+    let reason =
         local_pool_fallback_reason_for_fresh_state(state.kind, state.dispatchable, config)?;
-    if !local_preflight_capacity_reason(reason) || max_wait.is_zero() {
-        return Some((reason.to_string(), state));
-    }
-
-    let started = Instant::now();
-    let deadline = started + max_wait;
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            tracing::warn!(
-                request_id = request_id.unwrap_or(""),
-                stage,
-                reason,
-                local_total = state.total,
-                local_available = state.available,
-                local_dispatchable = state.dispatchable,
-                local_usable = state.usable,
-                local_in_flight = state.global_in_flight_requests,
-                local_queued = state.queued_requests,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                max_wait_ms = max_wait.as_millis() as u64,
-                "local capacity preflight wait expired; external fallback remains eligible"
-            );
-            return Some((reason.to_string(), state));
-        }
-
-        sleep((deadline - now).min(Duration::from_millis(50))).await;
-        state = provider.local_pool_route_state_fresh_for_route(model, route);
-        let Some(next_reason) =
-            local_pool_fallback_reason_for_fresh_state(state.kind, state.dispatchable, config)
-        else {
-            tracing::debug!(
-                request_id = request_id.unwrap_or(""),
-                stage,
-                local_total = state.total,
-                local_available = state.available,
-                local_dispatchable = state.dispatchable,
-                local_usable = state.usable,
-                local_in_flight = state.global_in_flight_requests,
-                local_queued = state.queued_requests,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                "local capacity recovered during preflight wait; keeping request on local credentials"
-            );
-            return None;
-        };
-        reason = next_reason;
-        if !local_preflight_capacity_reason(reason) {
-            return Some((reason.to_string(), state));
-        }
-    }
+    Some((reason.to_string(), state))
 }
 
 fn local_route_reason_requires_immediate_external_capacity(reason: &str) -> bool {
     matches!(
         reason,
-        "local_capacity_full"
-            | "local_all_cooling_down"
-            | "local_pool_risk_circuit_open"
+        "local_pool_risk_circuit_open"
             | "local_transient_exhausted"
             | "local_auxiliary_attempts_exhausted"
             | "local_auxiliary_concurrency_saturated"
@@ -3472,8 +3389,24 @@ fn local_route_reason_requires_immediate_external_capacity(reason: &str) -> bool
 /// visible to other requests is not evidence that another send would help this request.
 fn local_attempt_outcome_route_reason(
     classified_reason: &str,
-    _error_message: &str,
+    scheduler_error_kind: Option<LocalSchedulerErrorKind>,
 ) -> Option<&'static str> {
+    // A typed acquisition failure is terminal for this request. A new snapshot might
+    // already show a released slot, or credentials excluded by this request.
+    if scheduler_error_kind.is_some() {
+        match classified_reason {
+            // A typed cooldown exhausted local acquisition before inference. Use
+            // the same external capacity policy as a preflight cooldown.
+            "local_transient_exhausted"
+                if scheduler_error_kind == Some(LocalSchedulerErrorKind::AllCoolingDown) =>
+            {
+                return Some("local_all_cooling_down");
+            }
+            "local_capacity_exhausted" => return Some("local_capacity_exhausted"),
+            "no_available_credentials" => return Some("no_available_credentials"),
+            _ => {}
+        }
+    }
     if classified_reason == "local_transient_exhausted" {
         return Some("local_transient_exhausted");
     }

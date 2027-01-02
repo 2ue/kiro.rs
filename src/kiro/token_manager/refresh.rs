@@ -229,6 +229,8 @@ pub(crate) struct RefreshFailure {
     /// True when this error was replayed from a short per-credential failure wave.
     /// Replayed callers must not repeat the leader's credential-health mutation.
     pub(crate) shared_failure_wave: bool,
+    /// Local monotonic deadline of the shared result, distinct from upstream Retry-After.
+    pub(super) wave_until: Option<std::time::Instant>,
 }
 
 impl RefreshFailure {
@@ -246,6 +248,7 @@ impl RefreshFailure {
             retry_after,
             send_committed,
             shared_failure_wave: false,
+            wave_until: None,
         }
     }
 

@@ -17373,7 +17373,7 @@ impl KiroProvider {
                                 request_id.unwrap_or("mcp"),
                                 "mcp",
                                 None,
-                                &error_message,
+                                &e,
                                 inference_attempt_budget.dispatch_route(),
                             );
                         return Err(Self::mcp_failure_error_with_selection_failure(
@@ -18550,7 +18550,7 @@ impl KiroProvider {
                         request_id.unwrap_or_default(),
                         "local_account",
                         model.as_deref(),
-                        &e.to_string(),
+                        &e,
                         inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
                     );
                     if last_error.is_none() {

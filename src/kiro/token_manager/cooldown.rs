@@ -7,6 +7,18 @@ pub(super) fn model_state_key(model: &str) -> String {
     crate::model::model_identity::canonical_model_id(model)
 }
 
+pub(super) fn entry_refresh_block_remaining(
+    entry: &CredentialEntry,
+    now: Instant,
+) -> Option<StdDuration> {
+    let (revision, until) = entry.refresh_block?;
+    let remaining = until.checked_duration_since(now)?;
+    (revision == entry.credentials.storage_revision
+        && !entry.credentials.is_api_key_credential()
+        && super::refresh::is_token_expired(&entry.credentials))
+    .then_some(remaining)
+}
+
 pub(super) fn entry_global_cooldown_remaining(
     entry: &CredentialEntry,
     now: Instant,
@@ -14,6 +26,7 @@ pub(super) fn entry_global_cooldown_remaining(
     entry
         .cooldown_until
         .and_then(|until| until.checked_duration_since(now))
+        .max(entry_refresh_block_remaining(entry, now))
 }
 
 pub(super) fn entry_model_cooldown<'a>(
@@ -77,7 +90,11 @@ pub(super) fn entry_cooldown_snapshots(
             model: None,
             global: true,
             remaining_secs: remaining.as_secs().saturating_add(1),
-            reason: entry.cooldown_reason.clone(),
+            reason: if entry_refresh_block_remaining(entry, now).is_some() {
+                Some("token_refresh_credential_auth".to_string())
+            } else {
+                entry.cooldown_reason.clone()
+            },
         });
     }
     let mut model_cooldowns: Vec<_> = entry.model_cooldowns.values().collect();

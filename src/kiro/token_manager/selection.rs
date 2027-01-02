@@ -536,6 +536,7 @@ mod tests {
             total_selection_count: 0,
             last_used_at: None,
             cooldown_until: None,
+            refresh_block: None,
             cooldown_reason: None,
             model_cooldowns: HashMap::new(),
             rate_limit_available_at: None,

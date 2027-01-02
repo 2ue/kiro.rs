@@ -10137,7 +10137,7 @@ fn all_parsed_external_fallback_entrypoints_share_route_and_model_eligibility() 
     );
     assert!(
         source.contains(".has_cached_immediately_available_pool_for_route_and_model("),
-        "local attempt policy must only switch to fail-fast when cached external capacity is immediately available for this route"
+        "retry handoff checks cached immediate external capacity for this route"
     );
     assert!(
         source.contains(
@@ -16396,8 +16396,6 @@ fn local_pool_preflight_reason_respects_scheduler_fallback_toggles() {
 #[test]
 fn local_external_fallback_capacity_gate_reason_matrix_is_explicit() {
     for reason in [
-        "local_capacity_full",
-        "local_all_cooling_down",
         "local_pool_risk_circuit_open",
         "local_transient_exhausted",
         "local_auxiliary_attempts_exhausted",
@@ -16411,6 +16409,9 @@ fn local_external_fallback_capacity_gate_reason_matrix_is_explicit() {
     }
 
     for reason in [
+        "local_capacity_full",
+        "local_capacity_exhausted",
+        "local_all_cooling_down",
         "local_scheduler_redis_degraded",
         "local_no_credentials",
         "local_all_disabled",
@@ -16508,24 +16509,15 @@ fn fresh_local_pool_state_blocks_external_while_dispatchable_except_degraded_sta
 
 /// Mock run 2026-10-30: every local 524 answered 504 although an external pool was ready. The
 /// 524 cools no account, so the fresh pool snapshot looked dispatchable and suppressed the
-/// fallback. The attempt outcome now decides; other transient errors still follow the snapshot.
+/// fallback. The terminal attempt outcome now takes precedence over that snapshot.
 #[test]
 fn a_local_gateway_timeout_falls_back_even_while_the_pool_looks_dispatchable() {
-    let gateway_timeout = "upstream_failure class=upstream_timeout upstream_status=524 public_status=524 body_bytes=21 retry_after_secs=unknown content_type=json reason=api_gateway_timeout";
     assert_eq!(
-        local_attempt_outcome_route_reason("local_transient_exhausted", gateway_timeout),
+        local_attempt_outcome_route_reason("local_transient_exhausted", None),
         Some("local_transient_exhausted")
     );
     assert_eq!(
-        local_attempt_outcome_route_reason(
-            "local_transient_exhausted",
-            "upstream_failure class=server_error upstream_status=500 public_status=500 reason=api_server_error",
-        ),
-        Some("local_transient_exhausted"),
-        "a terminal retry outcome must not be cancelled by another request's capacity snapshot"
-    );
-    assert_eq!(
-        local_attempt_outcome_route_reason("local_scheduler_redis_degraded", gateway_timeout),
+        local_attempt_outcome_route_reason("local_scheduler_redis_degraded", None),
         Some("local_scheduler_redis_degraded")
     );
 }
@@ -16547,7 +16539,7 @@ fn classified_scheduler_degraded_fallback_is_not_suppressed_by_stale_ready_snaps
     assert_eq!(
         classified_local_error_route_reason("local_capacity_exhausted"),
         None,
-        "capacity fallback still uses fresh route state to preserve strict local-first"
+        "an untyped capacity message still needs a fresh route state"
     );
     assert_eq!(
         local_pool_fallback_reason_for_fresh_state(
@@ -30850,4 +30842,256 @@ fn forced_route_keeps_unmapped_claude_on_its_own_model_and_respects_bypass() {
     assert_eq!(target.target_model, "qwen3-coder-next");
     config.forced_model_mapping.display_as_requested = true;
     assert!(resolve(&config, model).is_none());
+}
+
+#[test]
+fn dispatch_exhaustion_survives_a_new_ready_snapshot_but_obeys_policy() {
+    for (kind, reason) in [
+        (
+            LocalSchedulerErrorKind::CapacityUnavailable,
+            "local_capacity_exhausted",
+        ),
+        (
+            LocalSchedulerErrorKind::QueueFull,
+            "local_capacity_exhausted",
+        ),
+        (
+            LocalSchedulerErrorKind::QueueTimeout,
+            "local_capacity_exhausted",
+        ),
+        (
+            LocalSchedulerErrorKind::AllCoolingDown,
+            "local_all_cooling_down",
+        ),
+        (
+            LocalSchedulerErrorKind::AllDisabled,
+            "no_available_credentials",
+        ),
+        (
+            LocalSchedulerErrorKind::ProxyBlocked,
+            "no_available_credentials",
+        ),
+        (
+            LocalSchedulerErrorKind::TokenUnavailable,
+            "no_available_credentials",
+        ),
+        (
+            LocalSchedulerErrorKind::NoModelCompatible,
+            "unsupported_model",
+        ),
+    ] {
+        let mut config = ExternalPoolsConfig {
+            fallback_on_unsupported_model: true,
+            fallback_on_no_available_credentials: true,
+            fallback_on_local_capacity_exhausted: true,
+            fallback_on_local_transient_exhausted: true,
+            ..Default::default()
+        };
+        let classify = |config: &ExternalPoolsConfig| {
+            classify_local_error_for_external_fallback_with_scheduler_kind(
+                "token refresh failed: stage=response_status kind=credential_auth status=401 retry_after_ms=none send_committed=true",
+                &[],
+                config,
+                None,
+                Some(kind),
+            )
+        };
+        let fresh =
+            local_pool_fallback_reason_for_fresh_state(LocalPoolRouteStateKind::Ready, 1, &config);
+        assert_eq!(fresh, None);
+        let classified = classify(&config).unwrap();
+        assert_eq!(
+            local_attempt_outcome_route_reason(&classified, Some(kind)).or(fresh),
+            Some(reason)
+        );
+        config.fallback_on_local_transient_exhausted = false;
+        config.fallback_on_local_capacity_exhausted = false;
+        config.fallback_on_no_available_credentials = false;
+        config.fallback_on_unsupported_model = false;
+        assert_eq!(classify(&config), None);
+    }
+    assert_eq!(
+        classify_local_error_for_external_fallback(
+            "client authentication failed: 401",
+            &[],
+            &ExternalPoolsConfig::default()
+        ),
+        None
+    );
+}
+
+#[test]
+fn dispatch_full_queue_cold_cache_then_capacity_recovers_local_first() {
+    run_handler_fixture_on_large_stack_thread("dispatch-cold-overflow", || async {
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((pools, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+            &local.base_url,
+            2,
+            1,
+            |config| {
+                config.credential_max_concurrent_requests = 1;
+                config.dispatch_max_queued_requests = 3;
+                let pools = &mut config.external_pools;
+                pools.external_pools_enabled = true;
+                pools.local_pool_preflight_enabled = true;
+                pools.fallback_on_local_capacity_exhausted = true;
+                pools.fallback_on_unsupported_model = true;
+                pools.fallback_on_local_transient_exhausted = true;
+                pools.external_direct_policy_enabled = false;
+            },
+            Some(pools),
+        );
+        manager
+            .set_credential_supported_models(2, vec!["claude-opus-4.6".into()])
+            .unwrap();
+        let held = manager
+            .acquire_in_flight_lease_for_test(1)
+            .expect("only matching slot");
+        for (queue, stream) in [(3, false), (1, true), (0, false)] {
+            manager.set_queued_requests_for_test(queue);
+            let (status, id, body) = tokio::time::timeout(
+                Duration::from_secs(3),
+                call_handler_eventstream_fault(app.clone(), stream),
+            )
+            .await
+            .expect("must not wait in the local queue");
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(
+                record.fallback_reason.as_deref(),
+                Some("local_capacity_full")
+            );
+            assert_eq!(record.local_attempted, Some(false));
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(
+                (attempts.local_attempts, attempts.external_attempts),
+                (0, 1)
+            );
+        }
+        assert_eq!(local.hits(), 0);
+        assert_eq!(external.state.hits(), 3);
+        drop(held);
+        let (status, _, body) = call_handler_eventstream_fault(app.clone(), false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("recovered-ok"));
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 3);
+        manager.set_disabled(1, true).unwrap();
+        let (status, id, body) = call_handler_eventstream_fault(app, true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(
+            record.fallback_reason.as_deref(),
+            Some("local_no_model_compatible")
+        );
+        assert_eq!(record.local_attempted, Some(false));
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 4);
+        postgres.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn dispatch_two_failed_refreshes_then_no_repeated_local_selection() {
+    run_handler_fixture_on_large_stack_thread("dispatch-auth-wave", || async {
+        let local = WebSearchHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some((pools, postgres)) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let token_endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let auth = Router::new().route(
+            "/token",
+            post(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"error":"unauthorized"})),
+                    )
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, auth).await.unwrap() });
+        let mut creds: Vec<_> = (1..=2)
+            .map(|id| KiroCredentials {
+                id: Some(id),
+                auth_method: Some("external_idp".into()),
+                client_id: Some(format!("fixture-{id}")),
+                access_token: Some(format!("expired-{id}")),
+                refresh_token: Some(format!("fake-refresh-{id}-{}", "x".repeat(192))),
+                token_endpoint: Some(token_endpoint.clone()),
+                expires_at: Some((Utc::now() - chrono::Duration::hours(1)).to_rfc3339()),
+                proxy_url: Some(KiroCredentials::PROXY_DIRECT.into()),
+                ..Default::default()
+            })
+            .collect();
+        creds.push(KiroCredentials {
+            id: Some(3),
+            supported_models: vec!["claude-opus-4-6".into()],
+            access_token: Some("fixture".into()),
+            ..Default::default()
+        });
+        let (app, recorder) =
+            websearch_handler_test_router_with_external_options_and_model_fallback(
+                &local.base_url,
+                pools,
+                creds,
+                true,
+                false,
+                |_| {},
+            );
+        // The first request discovers the failure. The following request must
+        // go straight to the external pool without re-entering local selection.
+        for (stream, expect_local_selection) in [(false, true), (true, false)] {
+            let response = app
+                .clone()
+                .oneshot(handler_eventstream_fault_request_for_path(
+                    "/v1/messages",
+                    stream,
+                ))
+                .await
+                .unwrap();
+            let id = response_request_id(&response);
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            let record = usage_record_for_request(&recorder, &id);
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(
+                (attempts.local_attempts, attempts.external_attempts),
+                (0, 1)
+            );
+            assert_eq!(record.local_attempted, Some(expect_local_selection));
+            assert_eq!(
+                record.fallback_reason.as_deref(),
+                Some("local_all_cooling_down")
+            );
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            assert_eq!(local.state.normal_hits(), 0);
+        }
+        assert_eq!(external.state.hits(), 2);
+        server.abort();
+        postgres.drop_test_schema().await.unwrap();
+    });
 }
