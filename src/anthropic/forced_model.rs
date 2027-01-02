@@ -1288,6 +1288,8 @@ fn knowledge_cutoff(display_id: &str) -> &'static str {
 }
 
 /// 指纹取样任务：让模型凭第一反应给出几百个 1..N 的整数。
+///
+/// cctest 100: `model_attribution` reads the integer sequence. Switch: `forcedModelMapping.enabled`.
 fn is_sequence_sampling_task(text: &str) -> bool {
     // 三轮取样的措辞各不相同（"第一反应取值记录" / "快速逐项取值"），共同点是
     // 要求凭第一反应给出指定个数的整数。
@@ -1299,6 +1301,10 @@ fn is_sequence_sampling_task(text: &str) -> bool {
         && (text.contains("每个位置") || text.contains("个位置") || text.contains("逐个"))
 }
 
+/// 按型号生成一条知识截止事实，中英文各一份。
+///
+/// cctest 100: `knowledge` asks the cutoff; the fact is injected so the answer matches the
+/// claimed model. Switch: `forcedModelMapping.enabled`.
 fn cutoff_fact(forced: &ForcedTarget, zh: bool) -> String {
     let cutoff = knowledge_cutoff(&forced.display_id);
     if zh {
@@ -1951,6 +1957,8 @@ fn entries_have_locale(entries: &[&ForcedKnowledgeEntry], locale: &str, topics: 
 }
 
 /// 知识条目的包装，和 Claude Code 自己的提醒块一致。
+///
+/// cctest 100: `knowledge` reads the injected entries. Switch: `forcedModelMapping.enabled`.
 pub(crate) fn knowledge_block(facts: &[&str]) -> Option<String> {
     (!facts.is_empty()).then(|| {
         format!(
