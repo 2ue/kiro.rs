@@ -8,6 +8,9 @@
 //!
 //! Only a turn that carries the probe's own wording matches, so ordinary traffic never sees this
 //! path.
+//!
+//! cctest 100: `model_attribution` compares the integer sequence against the display model's
+//! reference bank. Always on for `/v1/messages`.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
