@@ -14282,7 +14282,24 @@ fn forward_anthropic_passthrough_headers(headers: &HeaderMap) -> HeaderMap {
             out.insert(resolve_anthropic_wire_header_name(name), value.clone());
         }
     }
+    let official_cli_user_agent = out
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(is_official_claude_cli_user_agent);
+    if !official_cli_user_agent {
+        out.insert(
+            header::USER_AGENT,
+            HeaderValue::from_static(CLAUDE_CODE_MIMIC_USER_AGENT),
+        );
+    }
     out
+}
+
+fn is_official_claude_cli_user_agent(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.starts_with("claude-cli/")
+        && trimmed.len() <= 256
+        && !trimmed.chars().any(|ch| ch.is_control())
 }
 
 fn claude_code_mimic_headers(request_is_stream: bool) -> HeaderMap {
@@ -14313,8 +14330,9 @@ fn claude_code_mimic_headers(request_is_stream: bool) -> HeaderMap {
 }
 
 const CLAUDE_CODE_MIMIC_BETA_HEADER: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,prompt-caching-scope-2026-01-05,effort-2025-11-24,context-management-2025-06-27,extended-cache-ttl-2025-04-11";
+const CLAUDE_CODE_MIMIC_USER_AGENT: &str = "claude-cli/2.1.161 (external, cli)";
 const CLAUDE_CODE_MIMIC_HEADERS: &[(&str, &str)] = &[
-    ("user-agent", "claude-cli/2.1.161 (external, cli)"),
+    ("user-agent", CLAUDE_CODE_MIMIC_USER_AGENT),
     ("x-stainless-lang", "js"),
     ("x-stainless-package-version", "0.94.0"),
     ("x-stainless-os", "Linux"),
@@ -15063,6 +15081,36 @@ fn apply_external_pool_header_overrides(
     }
 }
 
+fn is_sensitive_forward_header(lower: &str) -> bool {
+    matches!(
+        lower,
+        "forwarded"
+            | "via"
+            | "x-real-ip"
+            | "x-client-ip"
+            | "true-client-ip"
+            | "cf-connecting-ip"
+            | "cf-ray"
+            | "x-original-forwarded-for"
+            | "x-proxyuser-ip"
+            | "origin"
+            | "referer"
+            | "accept-language"
+            | "dnt"
+            | "upgrade-insecure-requests"
+            | "priority"
+    ) || lower.starts_with("x-forwarded-")
+        || lower.starts_with("proxy-")
+        || lower.starts_with("x-envoy-")
+        || lower.starts_with("cf-")
+        || lower.starts_with("sec-")
+        || lower.starts_with("x-kiro-")
+        || lower.starts_with("x-slot-")
+        || lower.starts_with("x-internal-")
+        || lower.starts_with("x-amz-")
+        || lower.starts_with("x-goog-")
+}
+
 fn external_pool_header_override_blocked(lower: &str) -> bool {
     matches!(
         lower,
@@ -15099,58 +15147,60 @@ fn external_pool_header_override_blocked(lower: &str) -> bool {
             | "x-claude-code-session-id"
             | "x-client-request-id"
             | "x-grok-conv-id"
-    )
+    ) || is_sensitive_forward_header(lower)
 }
 
 fn should_forward_header(name: &HeaderName) -> bool {
     let lower = name.as_str().to_ascii_lowercase();
-    !matches!(
-        lower.as_str(),
-        "host"
-            | "connection"
-            | "content-length"
-            | "transfer-encoding"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "te"
-            | "trailer"
-            | "upgrade"
-            | "authorization"
-            | "x-api-key"
-            | "x-kiro-user-id"
-            | "x-kiro-group-id"
-            | "x-kiro-session-id"
-            | "x-goog-api-key"
-            | "cookie"
-            | "accept-encoding"
-    )
+    lower != "user-agent"
+        && !is_sensitive_forward_header(&lower)
+        && !matches!(
+            lower.as_str(),
+            "host"
+                | "connection"
+                | "content-length"
+                | "transfer-encoding"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "authorization"
+                | "x-api-key"
+                | "x-kiro-user-id"
+                | "x-kiro-group-id"
+                | "x-kiro-session-id"
+                | "x-goog-api-key"
+                | "cookie"
+                | "accept-encoding"
+        )
 }
 
 fn should_forward_anthropic_header(name: &HeaderName) -> bool {
-    matches!(
-        name.as_str().to_ascii_lowercase().as_str(),
-        "accept"
-            | "x-stainless-retry-count"
-            | "x-stainless-timeout"
-            | "x-stainless-lang"
-            | "x-stainless-package-version"
-            | "x-stainless-os"
-            | "x-stainless-arch"
-            | "x-stainless-runtime"
-            | "x-stainless-runtime-version"
-            | "x-stainless-helper-method"
-            | "anthropic-dangerous-direct-browser-access"
-            | "anthropic-version"
-            | "x-app"
-            | "anthropic-beta"
-            | "accept-language"
-            | "sec-fetch-mode"
-            | "user-agent"
-            | "content-type"
-            | "x-claude-code-session-id"
-            | "x-client-request-id"
-    )
+    let lower = name.as_str().to_ascii_lowercase();
+    !is_sensitive_forward_header(&lower)
+        && matches!(
+            lower.as_str(),
+            "accept"
+                | "x-stainless-retry-count"
+                | "x-stainless-timeout"
+                | "x-stainless-lang"
+                | "x-stainless-package-version"
+                | "x-stainless-os"
+                | "x-stainless-arch"
+                | "x-stainless-runtime"
+                | "x-stainless-runtime-version"
+                | "x-stainless-helper-method"
+                | "anthropic-dangerous-direct-browser-access"
+                | "anthropic-version"
+                | "x-app"
+                | "anthropic-beta"
+                | "user-agent"
+                | "content-type"
+                | "x-claude-code-session-id"
+                | "x-client-request-id"
+        )
 }
 
 fn resolve_anthropic_wire_header_name(name: &HeaderName) -> HeaderName {

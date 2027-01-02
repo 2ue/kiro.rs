@@ -241,17 +241,14 @@ pub(crate) fn is_remote_multimodal_capacity_error(message: &str) -> bool {
 pub(crate) async fn prepare_multimodal_sources(
     store: &AnthropicFileStore,
     payload: &mut MessagesRequest,
-    caller_user_agent: Option<&str>,
     config: ImageProcessingConfig,
 ) -> Result<BodyProcessingReport, String> {
-    prepare_multimodal_message_sources(store, &mut payload.messages, caller_user_agent, config)
-        .await
+    prepare_multimodal_message_sources(store, &mut payload.messages, config).await
 }
 
 pub(crate) async fn prepare_multimodal_message_sources(
     store: &AnthropicFileStore,
     messages: &mut Vec<Message>,
-    caller_user_agent: Option<&str>,
     config: ImageProcessingConfig,
 ) -> Result<BodyProcessingReport, String> {
     let config = config.normalized();
@@ -267,9 +264,7 @@ pub(crate) async fn prepare_multimodal_message_sources(
                     files::materialize_file_sources(store, messages)?;
             }
             if config.safe_download_remote_sources {
-                if let Some(outcome) =
-                    materialize_remote_multimodal_sources(messages, caller_user_agent).await?
-                {
+                if let Some(outcome) = materialize_remote_multimodal_sources(messages).await? {
                     report.materialized_remote_sources = outcome.materialized_sources;
                     report.remote_downloaded_bytes = outcome.downloaded_bytes;
                     report.remote_materialized_bytes = outcome.materialized_bytes;
@@ -393,7 +388,6 @@ fn reject_non_inline_sources_in_content(content: &Value) -> Result<(), String> {
 
 async fn materialize_remote_multimodal_sources(
     messages: &mut [Message],
-    caller_user_agent: Option<&str>,
 ) -> Result<Option<RemoteMaterializationOutcome>, String> {
     let source_count = count_remote_multimodal_sources(messages);
     if source_count == 0 {
@@ -411,7 +405,7 @@ async fn materialize_remote_multimodal_sources(
             try_acquire_remote_multimodal_workflow_permit(remote_multimodal_workflow_semaphore())?;
 
         let mut budget = RemoteMaterializationBudget::default();
-        let client = build_remote_multimodal_client(caller_user_agent)?;
+        let client = build_remote_multimodal_client()?;
         let mut materialized = 0usize;
         for message in messages {
             materialized +=
@@ -449,20 +443,12 @@ where
         })?
 }
 
-fn build_remote_multimodal_client(
-    caller_user_agent: Option<&str>,
-) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+fn build_remote_multimodal_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .timeout(REMOTE_MULTIMODAL_REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
-        .dns_resolver(Arc::new(SafeRemoteDnsResolver::default()));
-    if let Some(ua) = caller_user_agent {
-        if !ua.is_empty() {
-            builder = builder.user_agent(ua);
-        }
-    }
-    builder
+        .dns_resolver(Arc::new(SafeRemoteDnsResolver::default()))
         .build()
         .map_err(|e| format!("failed to create remote source client: {}", e))
 }
@@ -1328,7 +1314,7 @@ mod tests {
                 context_management: None,
             };
 
-            let error = materialize_remote_multimodal_sources(&mut payload.messages, None)
+            let error = materialize_remote_multimodal_sources(&mut payload.messages)
                 .await
                 .expect_err("source count must be rejected before any lookup");
             assert!(error.contains("source count"), "{error}");
@@ -1399,7 +1385,6 @@ mod tests {
                 let report = prepare_multimodal_sources(
                     &store,
                     &mut payload,
-                    None,
                     ImageProcessingConfig::default(),
                 )
                 .await

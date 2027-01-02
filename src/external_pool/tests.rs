@@ -14925,6 +14925,141 @@ fn header_overrides_apply_after_auth_but_reject_sensitive_names() {
 }
 
 #[test]
+fn generic_forwarding_strips_caller_fingerprint_and_proxy_headers() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        ("user-agent", "Mozilla/5.0 browser"),
+        ("x-forwarded-for", "203.0.113.9"),
+        ("x-real-ip", "203.0.113.9"),
+        ("forwarded", "for=203.0.113.9"),
+        ("via", "1.1 edge"),
+        ("sec-ch-ua", "\"Chromium\""),
+        ("sec-fetch-mode", "cors"),
+        ("origin", "https://browser.example"),
+        ("referer", "https://browser.example/app"),
+        ("accept-language", "zh-CN"),
+        ("x-kiro-slot", "1"),
+        ("x-slot-request-id", "req-internal"),
+        ("x-amz-user-agent", "internal"),
+        ("x-custom", "kept"),
+        ("anthropic-version", "2024-02-29"),
+    ] {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    let pool = test_pool("https://example.com/v1", true);
+
+    let forwarded = forward_headers(&headers, &pool, false).expect("headers");
+
+    for name in [
+        "user-agent",
+        "x-forwarded-for",
+        "x-real-ip",
+        "forwarded",
+        "via",
+        "sec-ch-ua",
+        "sec-fetch-mode",
+        "origin",
+        "referer",
+        "accept-language",
+        "x-kiro-slot",
+        "x-slot-request-id",
+        "x-amz-user-agent",
+    ] {
+        assert!(
+            forwarded.get(HeaderName::from_static(name)).is_none(),
+            "{name} must not be forwarded to upstream"
+        );
+    }
+    assert_eq!(
+        forwarded
+            .get(HeaderName::from_static("x-custom"))
+            .and_then(|value| value.to_str().ok()),
+        Some("kept")
+    );
+    assert_eq!(
+        forwarded
+            .get(HeaderName::from_static("anthropic-version"))
+            .and_then(|value| value.to_str().ok()),
+        Some("2024-02-29")
+    );
+}
+
+#[test]
+fn anthropic_passthrough_normalizes_unofficial_user_agent_and_strips_browser_headers() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        ("user-agent", "Mozilla/5.0 browser"),
+        ("accept-language", "zh-CN"),
+        ("sec-fetch-mode", "cors"),
+        ("x-forwarded-for", "203.0.113.9"),
+        ("x-stainless-runtime", "node"),
+        ("x-custom-not-allowed", "drop"),
+    ] {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    let mut pool = test_pool("https://pool.example.com/v1", true);
+    pool.header_profile = ExternalPoolHeaderProfile::AnthropicPassthrough;
+
+    let forwarded = forward_headers(&headers, &pool, false).expect("headers");
+
+    assert_eq!(
+        forwarded
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        Some(CLAUDE_CODE_MIMIC_USER_AGENT)
+    );
+    for name in [
+        "accept-language",
+        "sec-fetch-mode",
+        "x-forwarded-for",
+        "x-custom-not-allowed",
+    ] {
+        assert!(
+            forwarded.get(HeaderName::from_static(name)).is_none(),
+            "{name} must not be forwarded to upstream"
+        );
+    }
+    assert_eq!(
+        forwarded
+            .get(HeaderName::from_static("x-stainless-runtime"))
+            .and_then(|value| value.to_str().ok()),
+        Some("node")
+    );
+}
+
+#[test]
+fn header_overrides_reject_forwarding_and_browser_fingerprint_headers() {
+    for name in [
+        "forwarded",
+        "x-forwarded-for",
+        "x-real-ip",
+        "via",
+        "sec-ch-ua",
+        "sec-fetch-mode",
+        "origin",
+        "referer",
+        "accept-language",
+        "x-kiro-slot",
+        "x-slot-request-id",
+    ] {
+        assert!(
+            normalize_external_pool_header_overrides(HashMap::from([(
+                name.to_string(),
+                "value".to_string(),
+            )]))
+            .is_err(),
+            "{name} override must be rejected"
+        );
+    }
+}
+
+#[test]
 fn anthropic_body_sanitize_removes_context_management_without_beta() {
     let body = Bytes::from_static(
         br#"{"model":"claude","context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]},"messages":[]}"#,
