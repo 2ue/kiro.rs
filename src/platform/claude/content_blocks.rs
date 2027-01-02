@@ -14,6 +14,10 @@ const PDF_MEDIA_TYPE: &str = "application/pdf";
 
 /// Rewrite every `document` block under `messages` and `system` into a text
 /// block. Non-document blocks, and bodies that do not parse, are untouched.
+///
+/// cctest 100: `doc_recognition` sends a base64 PDF; the upstream rejects
+/// `document` blocks, so the text is extracted here. Switch: account override
+/// `degradeDocumentBlocks` (wired in `dispatch/transport.rs`).
 pub(crate) fn degrade_documents(body: Bytes) -> Bytes {
     let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
         return body;

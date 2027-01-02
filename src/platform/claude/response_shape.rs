@@ -477,6 +477,10 @@ impl StreamUsageState {
     }
 }
 
+/// cctest 100: `stream_structure` reads the official message shape — routing
+/// fields on every usage, `output_tokens_details` on the final delta, and the
+/// keepalive ping after `message_start`. Switch: account override
+/// `fillMessageShape` (wired in `dispatch/forward.rs`).
 pub(crate) fn normalize_stream_usage_with(
     bytes: &[u8],
     identity: Option<&mut crate::platform::claude::identity_guard::StreamScrubber>,

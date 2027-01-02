@@ -683,6 +683,9 @@ impl DispatchManager {
                     }
                 };
             }
+            // cctest 100 switches, opt-in per account: `fillMessageShape` feeds
+            // `stream_structure`, `substituteThinkingSignature` feeds `signature_proto`,
+            // `degradeDocumentBlocks` feeds `doc_recognition` (wired in transport.rs).
             let normalize_sse_framing = pool.overrides.normalize_sse_framing.unwrap_or(false);
             let fill_message_shape = pool.overrides.fill_message_shape.unwrap_or(false);
             let identity_guard = pool.overrides.identity_guard.unwrap_or(false);

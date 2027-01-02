@@ -158,6 +158,10 @@ struct OpenThinking {
 /// With `synthesize` enabled the state also mints a leading thinking block
 /// when the upstream stream carries none: a decoder that expects a signed
 /// thinking block before the answer would otherwise reject the whole stream.
+///
+/// cctest 100: `signature_proto` and `stream_structure` expect a signed
+/// thinking block ahead of the answer. Switch: account override
+/// `substituteThinkingSignature` (wired in `dispatch/forward.rs`).
 pub(crate) struct ThinkingSignatureState {
     model: String,
     open: HashMap<u64, OpenThinking>,
