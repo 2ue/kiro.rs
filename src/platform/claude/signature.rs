@@ -191,11 +191,11 @@ impl ThinkingSignatureState {
     /// minted one ahead of its first content block, and every later block
     /// index shifts by one to make room.
     pub(crate) fn rewrite(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let needs_scan = contains(bytes, b"signature_delta")
+        let needs_scan = self.inserted
+            || contains(bytes, b"signature_delta")
             || contains(bytes, b"thinking_delta")
             || contains(bytes, b"content_block_stop")
             || (self.synthesize
-                && !self.inserted
                 && !self.saw_thinking
                 && contains(bytes, b"content_block_start"));
         if !needs_scan {
@@ -582,19 +582,22 @@ mod tests {
     #[test]
     fn a_stream_without_thinking_gets_a_minted_leading_block() {
         let mut state = ThinkingSignatureState::new("claude-opus-5-5").with_synthesis();
-        let mut batch = String::new();
-        batch.push_str(&stream_line(serde_json::json!({
-            "type": "content_block_start", "index": 0,
-            "content_block": {"type": "text", "text": ""}
-        })));
-        batch.push_str(&stream_line(serde_json::json!({
-            "type": "content_block_delta", "index": 0,
-            "delta": {"type": "text_delta", "text": "OK"}
-        })));
-        batch.push_str(&stream_line(serde_json::json!({
-            "type": "content_block_stop", "index": 0
-        })));
-        let out = state.rewrite(batch.as_bytes());
+        let mut out = Vec::new();
+        for event in [
+            serde_json::json!({
+                "type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}
+            }),
+            serde_json::json!({
+                "type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "OK"}
+            }),
+            serde_json::json!({
+                "type": "content_block_stop", "index": 0
+            }),
+        ] {
+            out.extend_from_slice(&state.rewrite(stream_line(event).as_bytes()));
+        }
         let events = parse_events(&out);
         assert_eq!(events[0]["type"], "content_block_start");
         assert_eq!(events[0]["index"], 0);
