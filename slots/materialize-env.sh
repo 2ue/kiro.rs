@@ -38,6 +38,14 @@ log()  { printf 'materialize-env: %s\n' "$*" >&2; }
 die()  { printf 'materialize-env: FATAL: %s\n' "$*" >&2; exit 1; }
 mark() { printf 'SLOT_%s=%s\n' "$1" "$2"; }
 
+redact_proxy() {
+    local value="$1"
+    if [ -z "$value" ]; then
+        return 0
+    fi
+    printf '%s' "$value" | sed -E 's#(://)[^/]*@#\1***@#'
+}
+
 if [ "$(id -u)" -ne 0 ] && [ "${SLOT_ALLOW_NON_ROOT:-0}" != "1" ]; then
     die "必须以 root 运行（物化 /etc/machine-id、/etc/localtime）；业务进程由 entrypoint 降权"
 fi
@@ -182,8 +190,9 @@ fi
 
 REQH_JSON="null"
 if [ -n "$REQ_HOSTNAME" ]; then REQH_JSON="\"$(json_str "$REQ_HOSTNAME")\""; fi
+REDACTED_EGRESS_PROXY="$(redact_proxy "$EGRESS_PROXY")"
 EGRESS_JSON="null"
-if [ -n "$EGRESS_PROXY" ]; then EGRESS_JSON="\"$(json_str "$EGRESS_PROXY")\""; fi
+if [ -n "$REDACTED_EGRESS_PROXY" ]; then EGRESS_JSON="\"$(json_str "$REDACTED_EGRESS_PROXY")\""; fi
 EXIT_IP_JSON="null"
 if [ -n "$EXIT_IP" ]; then EXIT_IP_JSON="\"$(json_str "$EXIT_IP")\""; fi
 PROBE_JSON="null"
@@ -219,4 +228,4 @@ chmod 0644 "$PROFILE"
 chown kiro:kiro "$PROFILE" 2>/dev/null || true
 mark "PROFILE" "$PROFILE"
 
-log "machine-id=$MID source=$MID_SOURCE hostname=$HOSTNAME_EFF tz=$TZ_NAME locale=$LOC_EFF kiro_cli=${KVER:-unavailable} egress=${EGRESS_PROXY:-none} profile=$PROFILE"
+log "machine-id=$MID source=$MID_SOURCE hostname=$HOSTNAME_EFF tz=$TZ_NAME locale=$LOC_EFF kiro_cli=${KVER:-unavailable} egress=${REDACTED_EGRESS_PROXY:-none} profile=$PROFILE"

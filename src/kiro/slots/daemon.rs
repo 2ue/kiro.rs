@@ -120,23 +120,46 @@ fn prepare_isolated_env(config: &SlotDaemonConfig, auth: &SlotAuthFile, base: &m
     let config_home = home.join(".config");
     let state_home = home.join(".local/state");
     let cache_home = home.join(".cache");
-    for key in [
-        "KIRO_API_KEY",
-        "KIRO_HOME",
-        "KIRO_DATA_DIR",
-        "KIRO_RUNTIME_DIR",
-        "KIRO_SESSION_ID",
-        "KIRO_DAEMON_DIR",
-    ] {
-        base.env_remove(key);
-    }
-    base.env("HOME", &home)
+    let path = std::env::var_os("PATH")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into());
+    let timezone = std::env::var("SLOT_TZ")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "UTC".to_string());
+    let locale = std::env::var("SLOT_LOCALE")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "C.UTF-8".to_string());
+    let username = std::env::var("SLOT_USERNAME")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let cli_version = std::env::var("KIRO_CLI_VERSION")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    base.env_clear()
+        .env("PATH", path)
+        .env("HOME", &home)
         .env("XDG_DATA_HOME", &data_home)
         .env("XDG_CONFIG_HOME", &config_home)
         .env("XDG_STATE_HOME", &state_home)
         .env("XDG_CACHE_HOME", &cache_home)
+        .env("TZ", timezone)
+        .env("LANG", &locale)
+        .env("LC_ALL", &locale)
         .env("KIRO_NO_AUTO_UPDATE", "1")
         .env("KIRO_CLI_IS_CHILD_PROCESS", "1");
+    if let Some(username) = username {
+        base.env("USER", &username).env("LOGNAME", &username);
+    }
+    if let Some(cli_version) = cli_version {
+        base.env("KIRO_CLI_VERSION", cli_version);
+    }
     if let Some(api_key) = auth.api_key() {
         base.env("KIRO_API_KEY", api_key);
     }
@@ -1390,6 +1413,13 @@ mod tests {
             envs.get("KIRO_NO_AUTO_UPDATE").map(String::as_str),
             Some("1")
         );
+        assert!(!envs.contains_key("SLOT_EGRESS_SOCKS5"));
+        assert!(!envs.contains_key("SLOT_DAEMON_TOKEN"));
+        assert!(!envs.contains_key("SLOT_MACHINE_ID"));
+        assert!(envs.contains_key("PATH"));
+        assert!(envs.contains_key("TZ"));
+        assert!(envs.contains_key("LANG"));
+        assert!(envs.contains_key("LC_ALL"));
     }
 
     #[test]
