@@ -241,10 +241,10 @@ function truncatedMachineId(machineId: string): string {
   return machineId.length > 20 ? `${machineId.slice(0, 8)}…${machineId.slice(-8)}` : machineId
 }
 
-/** 一行画像摘要：版本串 + 系统串 + Node + machineId；校验回退的覆盖字段一并标注。 */
+/** 一行画像摘要：协议身份 + 系统串 + Node + machineId；校验回退的覆盖字段一并标注。 */
 function machineProfileSummary(snapshot: CredentialProfileSnapshot): string {
   const parts = [
-    `KiroIDE ${snapshot.kiroVersion}`,
+    snapshot.uaProfile,
     `os ${snapshot.systemVersion}`,
     `node ${snapshot.nodeVersion}`,
     `机 ${truncatedMachineId(snapshot.machineId)}`,
@@ -259,6 +259,8 @@ function machineProfileSummary(snapshot: CredentialProfileSnapshot): string {
 function machineProfileDetail(snapshot: CredentialProfileSnapshot): string {
   return [
     `端点 ${snapshot.endpoint}`,
+    `协议 ${snapshot.protocol}`,
+    `UA ${snapshot.uaProfile}`,
     `API Region ${snapshot.apiRegion}`,
     `Auth Region ${snapshot.authRegion}`,
     `streaming SDK ${snapshot.streamingSdkVersion}`,

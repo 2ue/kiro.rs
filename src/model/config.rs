@@ -6780,20 +6780,39 @@ impl Config {
         }
     }
 
-    /// 解析凭据实际使用的端点名：凭据显式 endpoint 优先，否则走全局默认端点。
+    /// 该凭据当前是否处于 VM 槽位协议模式（槽位总开关开启且账号启用 VM）。
+    pub fn uses_vm_cli_protocol(
+        &self,
+        credentials: &crate::kiro::model::credentials::KiroCredentials,
+    ) -> bool {
+        self.slots.enabled && credentials.is_vm_enabled()
+    }
+
+    /// 解析凭据实际使用的端点名。
+    ///
+    /// 普通凭据：显式 endpoint 优先，否则走全局默认端点。
+    /// VM 凭据：槽位真实客户端是 kiro-cli 3.14.x（`/v1/responses`），因此无论全局或
+    /// 凭据选择了 IDE 协议，直连路径都必须对齐 CLI 协议；显式选择 CLI legacy 时保留
+    /// 该选择，其余情况固定 `cli-responses`。
     pub fn resolve_endpoint_for_credentials(
         &self,
         credentials: &crate::kiro::model::credentials::KiroCredentials,
     ) -> String {
-        if let Some(endpoint) = credentials
+        let selected = credentials
             .endpoint
             .as_deref()
             .map(str::trim)
             .filter(|endpoint| !endpoint.is_empty())
-        {
-            return endpoint.to_string();
+            .map(str::to_string)
+            .unwrap_or_else(|| self.resolve_default_endpoint());
+        if self.uses_vm_cli_protocol(credentials) {
+            return if matches!(selected.as_str(), "cli" | "cli-responses") {
+                selected
+            } else {
+                crate::kiro::endpoint::responses::CLI_RESPONSES_ENDPOINT_NAME.to_string()
+            };
         }
-        self.resolve_default_endpoint()
+        selected
     }
 
     /// 解析凭据对外使用的上游协议身份（CLI/IDE 族与 wire 版本）。

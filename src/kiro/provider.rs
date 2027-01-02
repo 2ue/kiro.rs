@@ -2668,13 +2668,13 @@ mod tests {
     fn responses_wire_fallbacks_stay_inside_the_same_protocol_family() {
         let mut cli_credentials = degrade_test_credential();
         cli_credentials.endpoint = Some("cli-responses".to_string());
-        let plan = KiroProvider::inference_routing_plan(&cli_credentials, &Config::default());
+        let plan = KiroProvider::inference_routing_plan(&cli_credentials, &Config::default(), None);
         assert_eq!(plan.preferred_endpoint(), "cli-responses");
         assert_eq!(plan.fallback_order(), ["cli".to_string()]);
 
         let mut ide_credentials = degrade_test_credential();
         ide_credentials.endpoint = Some("ide-responses".to_string());
-        let plan = KiroProvider::inference_routing_plan(&ide_credentials, &Config::default());
+        let plan = KiroProvider::inference_routing_plan(&ide_credentials, &Config::default(), None);
         assert_eq!(plan.preferred_endpoint(), "ide-responses");
         assert_eq!(plan.fallback_order(), ["ide".to_string()]);
 
@@ -2682,7 +2682,8 @@ mod tests {
         api_key_responses.auth_method = Some("api_key".to_string());
         api_key_responses.kiro_api_key = Some("ksk_test".to_string());
         api_key_responses.endpoint = Some("responses".to_string());
-        let plan = KiroProvider::inference_routing_plan(&api_key_responses, &Config::default());
+        let plan =
+            KiroProvider::inference_routing_plan(&api_key_responses, &Config::default(), None);
         assert_eq!(plan.preferred_endpoint(), "responses");
         assert_eq!(plan.fallback_order(), ["cli".to_string()]);
     }
@@ -2713,6 +2714,74 @@ mod tests {
                 .resolve_protocol_for_credentials(&credentials)
                 .ua_profile(),
             "kiro-ide-1.6.8-responses"
+        );
+    }
+
+    #[test]
+    fn vm_mode_forces_cli_protocol_even_when_ide_selected() {
+        let mut config = Config::default();
+        config.slots.enabled = true;
+        config.default_endpoint = "ide".to_string();
+        config.ide_protocol_version = "responses".to_string();
+
+        let vm_credential = KiroCredentials {
+            id: Some(7),
+            refresh_token: Some("refresh".to_string()),
+            auth_method: Some("social".to_string()),
+            endpoint: Some("ide-responses".to_string()),
+            vm_enabled: Some(true),
+            ..Default::default()
+        };
+        assert!(config.uses_vm_cli_protocol(&vm_credential));
+        assert_eq!(
+            config.resolve_endpoint_for_credentials(&vm_credential),
+            "cli-responses"
+        );
+        assert_eq!(
+            config
+                .resolve_protocol_for_credentials(&vm_credential)
+                .ua_profile(),
+            "kiro-cli-3.14.0-responses"
+        );
+        let plan = KiroProvider::inference_routing_plan(&vm_credential, &config, None);
+        assert_eq!(plan.preferred_endpoint(), "cli-responses");
+        assert_eq!(plan.fallback_order(), ["cli".to_string()]);
+
+        let explicit_cli_legacy = KiroCredentials {
+            endpoint: Some("cli".to_string()),
+            vm_enabled: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.resolve_endpoint_for_credentials(&explicit_cli_legacy),
+            "cli"
+        );
+
+        let non_vm_credential = KiroCredentials {
+            id: Some(8),
+            refresh_token: Some("refresh".to_string()),
+            auth_method: Some("social".to_string()),
+            endpoint: Some("ide-responses".to_string()),
+            vm_enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(!config.uses_vm_cli_protocol(&non_vm_credential));
+        assert_eq!(
+            config.resolve_endpoint_for_credentials(&non_vm_credential),
+            "ide-responses"
+        );
+        assert_eq!(
+            config
+                .resolve_protocol_for_credentials(&non_vm_credential)
+                .ua_profile(),
+            "kiro-ide-1.6.8-responses"
+        );
+
+        let mut disabled_slots = config.clone();
+        disabled_slots.slots.enabled = false;
+        assert_eq!(
+            disabled_slots.resolve_endpoint_for_credentials(&vm_credential),
+            "ide-responses"
         );
     }
 
@@ -2932,38 +3001,43 @@ mod tests {
         );
     }
 
-    /// P1-3：OAuth 凭据按请求数在七个可用端点间轮换，首个请求保持现状端点，
-    /// 矩阵硬绑定（不含 `cli`）始终成立。
+    /// P1-3：轮换不得跨越协议族。默认 cli-responses 的 OAuth 凭据在 CLI 族内只有
+    /// cli-responses 可用，因此保持固定端点，不会漂移到 IDE 身份。
     #[test]
-    fn endpoint_rotation_cycles_oauth_credentials_within_auth_matrix() {
+    fn endpoint_rotation_keeps_oauth_on_selected_protocol_family() {
         let provider = rotation_provider();
         let credential = rotation_oauth_credential(3, true);
         let config = rotation_enabled_config();
 
-        let expected_cycle = [
-            "cli-responses",
+        for _ in 0..4 {
+            assert_eq!(
+                primary_candidate(&provider, &credential, &config),
+                "cli-responses"
+            );
+        }
+
+        let mut ide_config = config;
+        ide_config.default_endpoint = "ide".to_string();
+        ide_config.ide_protocol_version = "responses".to_string();
+        let ide_credential = rotation_oauth_credential(33, true);
+        let cycle = [
+            "ide-responses",
             "amazonq",
             "codewhisperer",
             "ide",
-            "ide-responses",
             "responses",
             "runtime",
         ];
-        let mut seen = Vec::new();
-        for _ in 0..expected_cycle.len() * 2 {
-            seen.push(primary_candidate(&provider, &credential, &config));
+        for expected in cycle {
+            assert_eq!(
+                primary_candidate(&provider, &ide_credential, &ide_config),
+                expected
+            );
         }
-        let cycle: Vec<&str> = seen[..expected_cycle.len()]
-            .iter()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(cycle, expected_cycle, "首轮：现状端点起步，其后固定候选序");
-        let repeat: Vec<&str> = seen[expected_cycle.len()..]
-            .iter()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(repeat, expected_cycle, "按请求数循环轮换");
-        assert!(!cycle.contains(&crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME));
+        assert_eq!(
+            primary_candidate(&provider, &ide_credential, &ide_config),
+            "ide-responses"
+        );
     }
 
     /// P1-3：API Key 凭据只能在 `cli-responses`/`cli` 两个端点间轮换。
@@ -2993,15 +3067,17 @@ mod tests {
         let provider = rotation_provider();
         let first = rotation_oauth_credential(5, true);
         let second = rotation_oauth_credential(6, true);
-        let config = rotation_enabled_config();
+        let mut config = rotation_enabled_config();
+        config.default_endpoint = "ide".to_string();
+        config.ide_protocol_version = "responses".to_string();
 
         assert_eq!(
             primary_candidate(&provider, &first, &config),
-            "cli-responses"
+            "ide-responses"
         );
         assert_eq!(
             primary_candidate(&provider, &second, &config),
-            "cli-responses"
+            "ide-responses"
         );
         assert_eq!(
             primary_candidate(&provider, &first, &config),
@@ -14397,12 +14473,17 @@ impl KiroProvider {
             return None;
         }
         let default_endpoint = config.resolve_endpoint_for_credentials(credentials);
+        let default_protocol =
+            crate::kiro::endpoint::protocol_for_endpoint_name(&default_endpoint, credentials);
         let eligible = self
             .endpoints
             .values()
             .filter(|endpoint| {
                 endpoint.supports_auth_kind(auth_kind)
                     && endpoint.supports_operation(EndpointOperation::Inference)
+                    && default_protocol.is_none_or(|protocol| {
+                        endpoint.protocol(credentials).family() == protocol.family()
+                    })
             })
             .map(|endpoint| endpoint.name());
         let pool = crate::kiro::endpoint::rotation_candidates(&default_endpoint, eligible);
@@ -14603,12 +14684,16 @@ impl KiroProvider {
             None => plan,
         };
         if plan.enabled() {
-            return EndpointRoutingPlan::new(primary.to_string(), true, plan.fallback_order().to_vec());
+            return EndpointRoutingPlan::new(
+                primary.to_string(),
+                true,
+                plan.fallback_order().to_vec(),
+            );
         }
         // 新 wire 只在同一协议族内降级到旧 wire，避免 CLI/IDE 身份混用。
         // 旧 wire `cli` 在旗标探测开启时把 `cli-responses` 接为隐式降级候选，
         // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发。
-        let fallback = match primary.as_str() {
+        let fallback = match primary {
             RESPONSES_ENDPOINT_NAME => {
                 let legacy = match protocol_for_endpoint_name(&primary, credentials) {
                     Some(protocol)

@@ -338,6 +338,10 @@ export interface CredentialProfileSnapshot {
   generatedAt: string
   /** 最终生效的端点名。 */
   endpoint: string
+  /** 最终生效的上游协议标识。 */
+  protocol: string
+  /** 上游协议身份对应的 UA 模板摘要。 */
+  uaProfile: string
   kiroVersion: string
   /** credential = 凭据覆盖生效；global = 继承全局（含自洽校验回退）。 */
   kiroVersionSource: 'credential' | 'global'

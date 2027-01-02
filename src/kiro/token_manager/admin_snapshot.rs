@@ -680,13 +680,17 @@ pub(super) fn runtime_snapshot_from_entry(
 pub struct CredentialProfileSnapshot {
     pub credential_id: u64,
     pub generated_at: String,
-    /// 最终生效的端点名（凭据显式端点优先，否则全局默认路线）。
+    /// 最终生效的端点名（凭据显式端点优先，否则全局默认路线；VM 模式强制 CLI）。
     pub endpoint: String,
+    /// 最终生效的上游协议标识（cli-legacy / cli-responses / ide-legacy / ide-responses）。
+    pub protocol: String,
+    /// 上游协议身份对应的 UA 模板摘要。
+    pub ua_profile: String,
     /// 最终生效的 Kiro IDE 客户端版本串。
     pub kiro_version: String,
     /// `credential` = 凭据覆盖生效；`global` = 继承全局（含自洽校验回退）。
     pub kiro_version_source: String,
-    /// 按 IDE 版本配对表解析出的 streaming SDK 版本。
+    /// 按协议解析出的 streaming SDK / 客户端版本。
     pub streaming_sdk_version: String,
     /// 最终生效的系统版本串（UA 的 `os/` 值）。
     pub system_version: String,
@@ -772,14 +776,24 @@ pub(super) fn profile_snapshot_from_entry(
     };
     let resolution = resolve_from_credentials(credentials, config);
     let machine_id_hash = hash_machine_id(&resolution.machine_id);
-    let streaming_sdk_version = streaming_sdk_version_for_ide(&kiro_version);
+    let protocol = config.resolve_protocol_for_credentials(credentials);
+    let streaming_sdk_version = match protocol {
+        crate::kiro::endpoint::KiroProtocol::CliLegacy => "aws-sdk-rust/1.6.0".to_string(),
+        crate::kiro::endpoint::KiroProtocol::CliResponses => "kiro-cli/3.14.0".to_string(),
+        crate::kiro::endpoint::KiroProtocol::IdeLegacy
+        | crate::kiro::endpoint::KiroProtocol::IdeResponses => {
+            streaming_sdk_version_for_ide(&kiro_version).to_string()
+        }
+    };
     CredentialProfileSnapshot {
         credential_id: entry.id,
         generated_at: chrono::Utc::now().to_rfc3339(),
         endpoint: config.resolve_endpoint_for_credentials(credentials),
+        protocol: protocol.label().to_string(),
+        ua_profile: protocol.ua_profile().to_string(),
         kiro_version,
         kiro_version_source: kiro_version_source.to_string(),
-        streaming_sdk_version: streaming_sdk_version.to_string(),
+        streaming_sdk_version,
         system_version,
         system_version_source: system_version_source.to_string(),
         node_version: credentials.effective_node_version(config),
@@ -858,6 +872,8 @@ mod profile_snapshot_tests {
 
         assert_eq!(snapshot.credential_id, 42);
         assert_eq!(snapshot.endpoint, "ide-responses");
+        assert_eq!(snapshot.protocol, "ide-responses");
+        assert_eq!(snapshot.ua_profile, "kiro-ide-1.6.8-responses");
         assert_eq!(snapshot.kiro_version, config.effective_kiro_version());
         assert_eq!(snapshot.kiro_version_source, "global");
         assert_eq!(
@@ -883,6 +899,49 @@ mod profile_snapshot_tests {
         );
         assert!(!snapshot.self_consistency_enabled);
         assert!(snapshot.rejected_overrides.is_empty());
+    }
+
+    #[test]
+    fn snapshot_reports_protocol_identity_and_vm_override() {
+        let config = Config::default();
+        let mut credentials = KiroCredentials {
+            id: Some(43),
+            refresh_token: Some("refresh-secret".to_string()),
+            auth_method: Some("social".to_string()),
+            endpoint: Some("ide-responses".to_string()),
+            vm_enabled: Some(false),
+            ..Default::default()
+        };
+        crate::kiro::machine_id::ensure_identity_fields(&mut credentials, &Config::default());
+        let snapshot =
+            profile_snapshot_from_entry(&entry_with(credentials), &config, &HashMap::new(), None);
+        assert_eq!(snapshot.endpoint, "ide-responses");
+        assert_eq!(snapshot.protocol, "ide-responses");
+        assert_eq!(snapshot.ua_profile, "kiro-ide-1.6.8-responses");
+
+        let mut vm_config = Config::default();
+        vm_config.slots.enabled = true;
+        vm_config.default_endpoint = "ide".to_string();
+        vm_config.ide_protocol_version = "responses".to_string();
+        let mut vm_credentials = KiroCredentials {
+            id: Some(44),
+            refresh_token: Some("refresh-secret".to_string()),
+            auth_method: Some("social".to_string()),
+            endpoint: Some("ide-responses".to_string()),
+            vm_enabled: Some(true),
+            ..Default::default()
+        };
+        crate::kiro::machine_id::ensure_identity_fields(&mut vm_credentials, &vm_config);
+        let vm_snapshot = profile_snapshot_from_entry(
+            &entry_with(vm_credentials),
+            &vm_config,
+            &HashMap::new(),
+            None,
+        );
+        assert_eq!(vm_snapshot.endpoint, "cli-responses");
+        assert_eq!(vm_snapshot.protocol, "cli-responses");
+        assert_eq!(vm_snapshot.ua_profile, "kiro-cli-3.14.0-responses");
+        assert_eq!(vm_snapshot.streaming_sdk_version, "kiro-cli/3.14.0");
     }
 
     #[test]
