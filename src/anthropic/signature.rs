@@ -169,6 +169,9 @@ fn ciphertext(salt: &[u8], thinking: &str, target: usize) -> Vec<u8> {
 /// A thinking signature shaped like the ones the served models mint: an outer field 2 carrying the
 /// envelope and a trailing field 3, and inside it a header (version, digest, model name), two
 /// 12-byte nonces, a 48-byte MAC and the ciphertext.
+///
+/// cctest 100: `signature_proto` decodes the envelope and compares the model header with the
+/// message. Switch: `bodyConversion.syntheticThinkingSignatures` (default on).
 pub(crate) fn synthetic_thinking_signature(thinking: &str) -> String {
     synthetic_thinking_signature_for_model(thinking, SIGNATURE_MODEL)
 }
