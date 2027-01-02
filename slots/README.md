@@ -20,7 +20,7 @@ P2-5 环境画像物化）的容器侧资产。与网关代码同仓发布，镜
 - 名称：`kiro-slot-<credential_id>`；网络：`<network_prefix>-<credential_id>`（每槽独立 bridge）
 - 挂载：
   - `<slots.socketDir>:/run/kiro-slot`（网关-槽位共享 UDS 目录）
-  - `<slots.stateDir>/<credential_id>:/var/lib/kiro-slot`（状态卷：`auth.json`、`internal.token`、隔离 HOME、workspace）
+  - `<slots.stateDir>/<credential_id>:/var/lib/kiro-slot`（状态卷：`auth.json`、`internal.token`、`profile.json`、隔离 HOME、workspace）
 - 环境变量：画像 env（`SLOT_ID` / `SLOT_MACHINE_ID` / `SLOT_TZ` / `SLOT_LOCALE` / `SLOT_EGRESS_SOCKS5` 等）+ `SLOT_DAEMON_*`
 - 命令：`/opt/kiro-slot/entrypoint-slot.sh kiro-rs slot-daemon --slot-id N --socket /run/kiro-slot/slot-N.sock --auth-file /var/lib/kiro-slot/auth.json --state-dir /var/lib/kiro-slot --engine acp|chat ...`
 

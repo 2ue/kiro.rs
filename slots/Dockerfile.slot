@@ -25,7 +25,7 @@ FROM debian:bookworm-slim
 ARG KIRO_CLI_VERSION=3.14.0
 
 ENV KIRO_CLI_VERSION=${KIRO_CLI_VERSION} \
-    SLOT_STATE_DIR=/run/kiro-slot \
+    SLOT_STATE_DIR=/var/lib/kiro-slot \
     KIRO_NO_AUTO_UPDATE=1
 
 # 依赖：
@@ -83,7 +83,7 @@ ENTRYPOINT ["/opt/kiro-slot/entrypoint-slot.sh"]
 CMD ["kiro-rs", "slot-daemon", "--slot-id", "1", "--socket", "/run/kiro-slot/slot-1.sock", "--state-dir", "/var/lib/kiro-slot", "--engine", "acp"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD test -s /run/kiro-slot/profile.json && ls /run/kiro-slot/slot-*.sock >/dev/null 2>&1
+    CMD test -s /var/lib/kiro-slot/profile.json && ls /run/kiro-slot/slot-*.sock >/dev/null 2>&1
 
 LABEL org.opencontainers.image.title="kiro-slot-base" \
       org.opencontainers.image.description="kiro.rs vm phase2 kiro-cli slot image (kiro-cli + kiro-rs slot-daemon)" \

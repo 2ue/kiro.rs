@@ -31,7 +31,7 @@ set -euo pipefail
 
 ETC_ROOT="${SLOT_ETC_ROOT:-/etc}"
 ZONEINFO_DIR="${SLOT_ZONEINFO_DIR:-/usr/share/zoneinfo}"
-STATE_DIR="${SLOT_STATE_DIR:-/run/kiro-slot}"
+STATE_DIR="${SLOT_STATE_DIR:-/var/lib/kiro-slot}"
 KIRO_CLI_BIN="${KIRO_CLI_BIN:-/usr/local/bin/kiro-cli}"
 
 log()  { printf 'materialize-env: %s\n' "$*" >&2; }
