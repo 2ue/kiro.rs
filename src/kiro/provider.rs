@@ -14130,22 +14130,31 @@ impl KiroProvider {
         }
     }
 
+    /// 把解析出的主端点映射到已注册实现；缺失时回退到 provider 默认端点。
+    fn registered_primary_endpoint_name(&self, requested: &str) -> String {
+        if self.endpoints.contains_key(requested) {
+            return requested.to_string();
+        }
+        if self.endpoints.contains_key(&self.default_endpoint) {
+            tracing::warn!(
+                requested = %requested,
+                fallback = %self.default_endpoint,
+                "凭据解析出的端点未注册，回退到默认端点"
+            );
+            return self.default_endpoint.clone();
+        }
+        requested.to_string()
+    }
+
     /// 根据凭据选择 endpoint 实现
     fn endpoint_for(&self, credentials: &KiroCredentials) -> anyhow::Result<Arc<dyn KiroEndpoint>> {
         let config = self.token_manager.runtime_config();
         let name = config.resolve_endpoint_for_credentials(credentials);
-        if let Some(endpoint) = self.endpoints.get(&name) {
-            return Ok(endpoint.clone());
-        }
-        if let Some(endpoint) = self.endpoints.get(&self.default_endpoint) {
-            tracing::warn!(
-                requested = %name,
-                fallback = %self.default_endpoint,
-                "凭据解析出的端点未注册，回退到默认端点"
-            );
-            return Ok(endpoint.clone());
-        }
-        Err(anyhow::anyhow!("未知端点: {}", name))
+        let name = self.registered_primary_endpoint_name(&name);
+        self.endpoints
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("未知端点: {}", name))
     }
 
     fn endpoint_candidates_for(
@@ -14154,7 +14163,8 @@ impl KiroProvider {
         config: &Config,
         operation: EndpointOperation,
     ) -> anyhow::Result<Vec<Arc<dyn KiroEndpoint>>> {
-        let primary = config.resolve_endpoint_for_credentials(credentials);
+        let requested = config.resolve_endpoint_for_credentials(credentials);
+        let primary = self.registered_primary_endpoint_name(&requested);
         let names = resolve_endpoint_candidates_for_primary(
             credentials,
             &primary,
@@ -14344,6 +14354,9 @@ impl KiroProvider {
         feature_config_state: Option<FeatureConfigState>,
     ) -> Vec<String> {
         let plan = Self::inference_routing_plan(credentials, config);
+        let primary = self.registered_primary_endpoint_name(plan.preferred_endpoint());
+        let plan =
+            EndpointRoutingPlan::new(primary, plan.enabled(), plan.fallback_order().to_vec());
         let names = resolve_endpoint_candidates_for_primary(
             credentials,
             plan.preferred_endpoint(),

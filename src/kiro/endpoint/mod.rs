@@ -56,15 +56,6 @@ pub enum KiroProtocolFamily {
     Ide,
 }
 
-impl KiroProtocolFamily {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Cli => "cli",
-            Self::Ide => "ide",
-        }
-    }
-}
-
 /// Concrete protocol selected for a credential: family plus wire generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KiroProtocol {
@@ -80,10 +71,6 @@ impl KiroProtocol {
             Self::CliLegacy | Self::CliResponses => KiroProtocolFamily::Cli,
             Self::IdeLegacy | Self::IdeResponses => KiroProtocolFamily::Ide,
         }
-    }
-
-    pub const fn is_responses(self) -> bool {
-        matches!(self, Self::CliResponses | Self::IdeResponses)
     }
 
     pub const fn ua_profile(self) -> &'static str {
@@ -242,6 +229,7 @@ impl EndpointRoutingPlan {
 /// 这保证了策略层接入前后的默认行为一致。只有开启策略后，候选端点才需要同时
 /// 满足：已注册、不是主端点、未重复、声明支持当前认证类型，并且与主端点属于
 /// 同一协议族（CLI/IDE 不得在回退链中混用身份）。
+#[cfg(test)]
 pub fn resolve_endpoint_candidates<'a, I>(
     credentials: &KiroCredentials,
     registered: I,
