@@ -22,6 +22,7 @@ pub enum LocalSchedulerErrorKind {
 pub struct LocalSchedulerError {
     kind: LocalSchedulerErrorKind,
     message: String,
+    pub(super) refresh_failed_ids: Vec<u64>,
 }
 
 impl LocalSchedulerError {
@@ -29,6 +30,7 @@ impl LocalSchedulerError {
         Self {
             kind,
             message: message.into(),
+            refresh_failed_ids: Vec::new(),
         }
     }
 
