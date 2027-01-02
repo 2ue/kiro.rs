@@ -10192,7 +10192,6 @@ async fn post_messages_inner_impl(
         ParsedAnthropicBodyPlan::shared_compatible(runtime_config.image_processing);
     let parsed_body_report = match parsed_body_pipeline::prepare(
         &state,
-        &headers,
         &endpoint,
         &mut payload,
         &runtime_config,
@@ -19302,7 +19301,6 @@ async fn count_tokens_for_endpoint(
     let _multimodal_report = match body_processing::prepare_multimodal_message_sources(
         &state.file_store,
         &mut payload.messages,
-        None,
         image_processing,
     )
     .await

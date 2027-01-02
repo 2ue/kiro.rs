@@ -12,7 +12,6 @@ pub(super) struct ParsedAnthropicBodyReport {
 
 pub(super) async fn prepare(
     state: &AppState,
-    headers: &HeaderMap,
     endpoint: &str,
     payload: &mut MessagesRequest,
     runtime_config: &RequestRuntimeConfig,
@@ -66,17 +65,10 @@ pub(super) async fn prepare(
     match plan.multimodal {
         MultimodalStageKind::Disabled => {}
         MultimodalStageKind::Configured(config) => {
-            let caller_ua = headers
-                .get(header::USER_AGENT)
-                .and_then(|v| v.to_str().ok());
-            let multimodal = body_processing::prepare_multimodal_sources(
-                &state.file_store,
-                payload,
-                caller_ua,
-                config,
-            )
-            .await
-            .map_err(multimodal_preprocessing_error_response)?;
+            let multimodal =
+                body_processing::prepare_multimodal_sources(&state.file_store, payload, config)
+                    .await
+                    .map_err(multimodal_preprocessing_error_response)?;
             report.multimodal = Some(multimodal);
         }
     }
