@@ -14705,7 +14705,7 @@ impl KiroProvider {
         // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发。
         let fallback = match primary {
             RESPONSES_ENDPOINT_NAME => {
-                let legacy = match protocol_for_endpoint_name(&primary, credentials) {
+                let legacy = match protocol_for_endpoint_name(primary, credentials) {
                     Some(protocol)
                         if protocol.family() == crate::kiro::endpoint::KiroProtocolFamily::Cli =>
                     {
