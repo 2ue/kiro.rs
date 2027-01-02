@@ -1251,6 +1251,7 @@ pub(in crate::admin) fn credential_item(
             machine_id_hash: "identity-hash".to_string(),
             machine_id_source: "deterministic_fallback".to_string(),
             fingerprint_version: "account-v2".to_string(),
+            protocol: "ide-legacy".to_string(),
             ua_profile: "kiro-ide-js-1.0.34-codewhispererstreaming".to_string(),
             tls_profile: "rustls".to_string(),
         },

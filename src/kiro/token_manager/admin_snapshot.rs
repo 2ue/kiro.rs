@@ -29,6 +29,8 @@ pub struct CredentialIdentitySnapshot {
     pub machine_id_source: String,
     /// 身份派生规则版本。
     pub fingerprint_version: String,
+    /// 请求使用的上游协议标识。
+    pub protocol: String,
     /// 请求使用的客户端身份模板。
     pub ua_profile: String,
     /// 请求使用的 TLS 后端模板。
@@ -44,6 +46,7 @@ fn identity_snapshot_from_credentials(
         machine_id_hash: profile.machine_id_hash,
         machine_id_source: profile.machine_id_source.as_str().to_string(),
         fingerprint_version: profile.fingerprint_version.to_string(),
+        protocol: profile.protocol.to_string(),
         ua_profile: profile.ua_profile.to_string(),
         tls_profile: profile.tls_profile.to_string(),
     }
