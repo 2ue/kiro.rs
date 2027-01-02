@@ -53,9 +53,9 @@ use crate::storage::postgres::{
 };
 use crate::storage::redis_cache::{
     DispatchLeaseOutcome, RedisRefreshBegin, RedisRefreshFailure, RedisRefreshFailureKind,
-    RedisRefreshFailureStage, RedisRefreshHealthClaim, RedisRefreshLease, RedisStore,
-    SchedulerCredentialState, SchedulerGlobalCapacityState, SchedulerHealthState,
-    SchedulerSelectionReservation, SchedulerSessionBinding,
+    RedisRefreshFailureOutcome, RedisRefreshFailureStage, RedisRefreshHealthClaim,
+    RedisRefreshLease, RedisStore, SchedulerCredentialState, SchedulerGlobalCapacityState,
+    SchedulerHealthState, SchedulerSelectionReservation, SchedulerSessionBinding,
 };
 
 use super::account_state::{
@@ -88,7 +88,7 @@ use super::concurrency::{
 };
 use super::cooldown::{
     entry_any_cooldown_remaining, entry_cooldown_remaining, entry_global_cooldown_remaining,
-    model_state_key,
+    entry_refresh_block_remaining, model_state_key,
 };
 use super::degrade;
 use super::dispatch_progress::DispatchProgress;
@@ -980,14 +980,26 @@ fn refresh_failure_to_redis(failure: &RefreshFailure) -> RedisRefreshFailure {
     }
 }
 
-fn refresh_failure_from_redis(failure: &RedisRefreshFailure) -> RefreshFailure {
-    RefreshFailure::new(
+fn refresh_failure_from_redis(outcome: &RedisRefreshFailureOutcome) -> RefreshFailure {
+    let failure = &outcome.failure;
+    let mut result = RefreshFailure::new(
         refresh_failure_stage_from_redis(failure.stage),
         refresh_failure_kind_from_redis(failure.kind),
         failure.status,
         failure.retry_after,
         failure.send_committed,
-    )
+    );
+    let remaining_ms = outcome
+        .retry_at_epoch_ms
+        .saturating_sub(Utc::now().timestamp_millis());
+    if remaining_ms > 0 {
+        result.wave_until = Some(
+            Instant::now()
+                + StdDuration::from_millis(remaining_ms as u64)
+                    .min(TOKEN_REFRESH_NEGATIVE_RETRY_AFTER_MAX),
+        );
+    }
+    result
 }
 
 enum DistributedRefreshDecision {
@@ -2719,6 +2731,7 @@ impl MultiTokenManager {
                     total_selection_count: 0,
                     last_used_at: None,
                     cooldown_until: None,
+                    refresh_block: None,
                     cooldown_reason: None,
                     model_cooldowns: HashMap::new(),
                     rate_limit_available_at: None,
@@ -3786,7 +3799,13 @@ impl MultiTokenManager {
         model: Option<&str>,
         error_message: &str,
     ) -> SelectionFailureSummary {
-        self.selection_failure_summary_for_route(request_id, route, model, error_message, None)
+        self.selection_failure_summary_for_route(
+            request_id,
+            route,
+            model,
+            &anyhow::anyhow!("{}", error_message),
+            None,
+        )
     }
 
     pub fn selection_failure_summary_for_route(
@@ -3794,12 +3813,22 @@ impl MultiTokenManager {
         request_id: impl Into<String>,
         route: impl Into<String>,
         model: Option<&str>,
-        error_message: &str,
+        error: &anyhow::Error,
         endpoint: Option<&str>,
     ) -> SelectionFailureSummary {
         let state = self.compute_local_pool_route_state(model, endpoint, true);
-        let (stage, primary_reason) =
-            Self::selection_failure_stage_and_reason(&state, error_message);
+        let refresh_failed_ids = error
+            .downcast_ref::<LocalSchedulerError>()
+            .map(|e| e.refresh_failed_ids.as_slice())
+            .unwrap_or_default();
+        let (stage, primary_reason) = if refresh_failed_ids.is_empty() {
+            Self::selection_failure_stage_and_reason(&state, &error.to_string())
+        } else {
+            (
+                SelectionFailureStage::UpstreamPreflight,
+                AccountRejectReason::RefreshFailed,
+            )
+        };
         let config = self.runtime_config_snapshot();
         let sample_limit = if config.selection_failure_record_enabled {
             config.selection_failure_sample_limit
@@ -3807,7 +3836,12 @@ impl MultiTokenManager {
             0
         };
         let (reason_counts, sampled_accounts, rejected_account_count, waitable_account_count) =
-            self.selection_failure_account_breakdown(model, sample_limit, endpoint);
+            self.selection_failure_account_breakdown(
+                model,
+                sample_limit,
+                endpoint,
+                refresh_failed_ids,
+            );
         let retry_after_ms = state.retry_after_secs.map(|secs| secs.saturating_mul(1000));
 
         SelectionFailureSummary {
@@ -3939,6 +3973,7 @@ impl MultiTokenManager {
         model: Option<&str>,
         sample_limit: usize,
         endpoint: Option<&str>,
+        refresh_failed_ids: &[u64],
     ) -> (
         BTreeMap<AccountRejectReason, usize>,
         Vec<RejectedAccountSample>,
@@ -3974,7 +4009,12 @@ impl MultiTokenManager {
             if endpoint.is_some_and(|route| !entry.credentials.allows_route(route)) {
                 continue;
             }
-            let (reason, cooldown_remaining) = if entry.disabled {
+            let (reason, cooldown_remaining) = if refresh_failed_ids.contains(&entry.id) {
+                (
+                    AccountRejectReason::RefreshFailed,
+                    entry_cooldown_remaining(entry, model, now),
+                )
+            } else if entry.disabled {
                 (AccountRejectReason::Disabled, None)
             } else if !entry
                 .credentials
@@ -3985,6 +4025,8 @@ impl MultiTokenManager {
                 (AccountRejectReason::ProxyUnavailable, None)
             } else if risk_circuit_open {
                 (AccountRejectReason::RiskCircuitOpen, None)
+            } else if let Some(remaining) = entry_refresh_block_remaining(entry, now) {
+                (AccountRejectReason::RefreshFailed, Some(remaining))
             } else if let Some(remaining) = entry_cooldown_remaining(entry, model, now) {
                 (AccountRejectReason::CooldownActive, Some(remaining))
             } else if entry_rate_limit_remaining(entry, global_rpm, now).is_some() {
@@ -5102,6 +5144,29 @@ impl MultiTokenManager {
         }
     }
 
+    // Only the refresh leader owns health mutations. Remembering the original absolute
+    // deadline also lets a follower skip an expired token without extending the failure wave.
+    fn remember_refresh_block(
+        &self,
+        id: u64,
+        revision: u64,
+        failure: &RefreshFailure,
+        until: Option<Instant>,
+    ) {
+        if failure.kind != RefreshFailureKind::CredentialAuth || !failure.send_committed {
+            return;
+        }
+        let Some(until) = until.filter(|until| *until > Instant::now()) else {
+            return;
+        };
+        let mut entries = self.entries.lock();
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.id == id)
+            && entry.credentials.storage_revision == revision
+        {
+            entry.refresh_block = Some((revision, until));
+        }
+    }
+
     fn refresh_state_for_credential(&self, id: u64) -> Arc<CredentialRefreshState> {
         let mut states = self.refresh_states.lock();
         states
@@ -5344,7 +5409,7 @@ impl MultiTokenManager {
                     outcome,
                     health_claim,
                 } => {
-                    let failure = refresh_failure_from_redis(&outcome.failure);
+                    let failure = refresh_failure_from_redis(&outcome);
                     if let Some(claim) = health_claim.as_ref() {
                         self.apply_refresh_health_action(id, &failure, Some(claim), deadline)
                             .await?;
@@ -5418,7 +5483,7 @@ impl MultiTokenManager {
                 failure.send_committed,
             ))
         })?;
-        let committed_failure = refresh_failure_from_redis(&committed.outcome.failure);
+        let committed_failure = refresh_failure_from_redis(&committed.outcome);
         if let Some(claim) = committed.health_claim.as_ref() {
             self.apply_refresh_health_action(
                 lease.credential_id,
@@ -7282,14 +7347,16 @@ impl MultiTokenManager {
         &self,
         error: anyhow::Error,
         model: Option<&str>,
+        refresh_failed_ids: Vec<u64>,
     ) -> anyhow::Error {
         let Some(failure) = error.downcast_ref::<RefreshFailure>() else {
             return error;
         };
-        if !refresh_failure_requires_health_action(failure) {
-            return error;
-        }
-        let kind = {
+        // Account health is handled by the refresh owner. This only describes the
+        // request that exhausted its candidates, including health-neutral failures.
+        let kind = if !refresh_failure_requires_health_action(failure) {
+            LocalSchedulerErrorKind::TokenUnavailable
+        } else {
             let entries = self.entries.lock();
             let tiers = self.config.read().subscription_model_lists.clone();
             let any_enabled = entries.iter().any(|entry| !entry.disabled);
@@ -7311,9 +7378,12 @@ impl MultiTokenManager {
             LocalSchedulerErrorKind::NoModelCompatible => {
                 format!("没有支持当前模型的可用账号（Token 刷新失败已排除）: {error}")
             }
+            LocalSchedulerErrorKind::TokenUnavailable => error.to_string(),
             _ => format!("所有可用账号均处于上游临时冷却（Token 刷新失败已排除）: {error}"),
         };
-        anyhow::Error::new(LocalSchedulerError::new(kind, message))
+        let mut scheduler = LocalSchedulerError::new(kind, message);
+        scheduler.refresh_failed_ids = refresh_failed_ids;
+        error.context(scheduler)
     }
 
     /// 根据负载均衡模式选择下一个凭据，并排除本次请求已临时失败的凭据。
@@ -8142,6 +8212,7 @@ impl MultiTokenManager {
         let mut risk_circuit_admitted = false;
         let mut auxiliary_refresh_error: Option<anyhow::Error> = None;
         let mut health_neutral_refresh_error: Option<anyhow::Error> = None;
+        let mut refresh_failed_ids = Vec::new();
         let request_bound_id = match session_id {
             Some(session_id) if self.account_protection_sticky_enabled() => {
                 self.bound_credential_id_for_request(session_id).await
@@ -8174,6 +8245,21 @@ impl MultiTokenManager {
 
             self.refresh_scheduler_state_from_redis()?;
             self.cleanup_expired_in_flight_leases_local_first();
+            // Preserve the actual failed candidates before the auxiliary budget excludes
+            // any further tokens. The later pool snapshot cannot reconstruct this request.
+            if health_neutral_refresh_error.is_some()
+                && !self
+                    .has_usable_credential_excluding_from_current_state(model, &local_excluded_ids)
+            {
+                let error = health_neutral_refresh_error
+                    .take()
+                    .expect("checked refresh error");
+                return Err(self.normalize_health_neutral_refresh_error(
+                    error,
+                    model,
+                    refresh_failed_ids,
+                ));
+            }
             if auxiliary_refresh_error.is_none()
                 && auxiliary_attempt_budget
                     .as_ref()
@@ -8204,15 +8290,6 @@ impl MultiTokenManager {
                 return Err(auxiliary_refresh_error
                     .take()
                     .expect("checked auxiliary refresh error"));
-            }
-            if health_neutral_refresh_error.is_some()
-                && !self
-                    .has_usable_credential_excluding_from_current_state(model, &local_excluded_ids)
-            {
-                let error = health_neutral_refresh_error
-                    .take()
-                    .expect("checked health-neutral refresh error");
-                return Err(self.normalize_health_neutral_refresh_error(error, model));
             }
             if attempt_count >= max_attempts {
                 local_scheduler_bail!(
@@ -9439,6 +9516,7 @@ impl MultiTokenManager {
                         shared_failure_wave = failure.shared_failure_wave,
                         "token refresh failed"
                     );
+                    refresh_failed_ids.push(id);
                     let has_available = if failure.shared_failure_wave {
                         // The leader owns the credential-health mutation for this wave. A waiter
                         // only excludes this credential from its own request; repeating an auth
@@ -9493,11 +9571,12 @@ impl MultiTokenManager {
                     drop(in_flight_lease);
                     attempt_count += 1;
                     if !has_available {
-                        local_scheduler_bail!(
+                        let mut scheduler = LocalSchedulerError::new(
                             LocalSchedulerErrorKind::AllDisabled,
-                            "所有账号均已禁用（0/{}）",
-                            total
+                            format!("所有账号均已禁用（0/{total}）"),
                         );
+                        scheduler.refresh_failed_ids = refresh_failed_ids;
+                        return Err(scheduler.into());
                     }
                 }
             }
@@ -9812,6 +9891,12 @@ impl MultiTokenManager {
                             redis_refresh_lease = Some(lease);
                         }
                         DistributedRefreshDecision::Replay(failure) => {
+                            self.remember_refresh_block(
+                                id,
+                                current_creds.storage_revision,
+                                &failure,
+                                failure.wave_until,
+                            );
                             return Err(failure.into());
                         }
                         DistributedRefreshDecision::Succeeded {
@@ -10055,6 +10140,12 @@ impl MultiTokenManager {
                                 guard.disarm();
                             }
                             if error.downcast_ref::<RefreshFailure>().is_some() {
+                                self.remember_refresh_block(
+                                    id,
+                                    current_creds.storage_revision,
+                                    &shared,
+                                    shared.wave_until,
+                                );
                                 return Err(shared.into());
                             }
                             return Err(error);
@@ -10062,11 +10153,18 @@ impl MultiTokenManager {
                         (None, Ok(refreshed)) => refreshed,
                         (None, Err(error)) => {
                             if let Some(failure) = error.downcast_ref::<RefreshFailure>() {
-                                refresh_state.record_failure(
+                                let now = Instant::now();
+                                let delay = refresh_state.record_failure(
                                     refresh_identity,
                                     failure,
-                                    Instant::now(),
+                                    now,
                                     update_refresh_health,
+                                );
+                                self.remember_refresh_block(
+                                    id,
+                                    current_creds.storage_revision,
+                                    failure,
+                                    delay.map(|delay| now + delay),
                                 );
                                 cancellation_guard.disarm();
                                 if update_refresh_health
@@ -11582,6 +11680,7 @@ impl MultiTokenManager {
                 total_selection_count: 0,
                 last_used_at: None,
                 cooldown_until: None,
+                refresh_block: None,
                 cooldown_reason: None,
                 model_cooldowns: HashMap::new(),
                 rate_limit_available_at: None,
@@ -15594,6 +15693,7 @@ impl MultiTokenManager {
                 entry.upstream_fault_streak = 0;
             }
             entry.cooldown_until = None;
+            entry.refresh_block = None;
             entry.cooldown_reason = None;
             entry.model_cooldowns.clear();
             entry.rate_limit_available_at = None;
@@ -15927,6 +16027,7 @@ impl MultiTokenManager {
                 .find(|e| e.id == id)
                 .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
             entry.cooldown_until = None;
+            entry.refresh_block = None;
             entry.cooldown_reason = None;
             entry.model_cooldowns.clear();
             entry.rate_limit_available_at = None;
@@ -16049,6 +16150,7 @@ impl MultiTokenManager {
             entry.last_auto_heal_at = None;
             entry.upstream_fault_streak = 0;
             entry.cooldown_until = None;
+            entry.refresh_block = None;
             entry.cooldown_reason = None;
             entry.model_cooldowns.clear();
             entry.rate_limit_available_at = None;
@@ -16583,6 +16685,7 @@ impl MultiTokenManager {
                 total_selection_count: 0,
                 last_used_at: None,
                 cooldown_until: None,
+                refresh_block: None,
                 cooldown_reason: None,
                 model_cooldowns: HashMap::new(),
                 rate_limit_available_at: None,
@@ -17383,7 +17486,7 @@ impl MultiTokenManager {
                         health_claim,
                     } => {
                         drop(local_guard.take());
-                        let failure = refresh_failure_from_redis(&outcome.failure);
+                        let failure = refresh_failure_from_redis(&outcome);
                         if let Some(claim) = health_claim.as_ref() {
                             self.apply_refresh_health_action(
                                 id,
