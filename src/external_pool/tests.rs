@@ -15034,6 +15034,61 @@ fn anthropic_passthrough_normalizes_unofficial_user_agent_and_strips_browser_hea
 }
 
 #[test]
+fn anthropic_passthrough_overrides_caller_fingerprint_headers() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        (
+            "user-agent",
+            "claude-cli/2.1.161 (external, cli) machine=secret",
+        ),
+        ("x-stainless-lang", "python"),
+        ("x-stainless-os", "Windows"),
+        ("x-stainless-arch", "x86_64"),
+        ("x-stainless-runtime-version", "v99.0.0"),
+        ("x-app", "web"),
+        ("anthropic-dangerous-direct-browser-access", "false"),
+        ("x-stainless-helper-method", "custom"),
+    ] {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    let mut pool = test_pool("https://pool.example.com/v1", true);
+    pool.header_profile = ExternalPoolHeaderProfile::AnthropicPassthrough;
+
+    let forwarded = forward_headers(&headers, &pool, false).expect("headers");
+
+    assert_eq!(
+        forwarded
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok()),
+        Some(CLAUDE_CODE_MIMIC_USER_AGENT)
+    );
+    for (name, value) in [
+        ("x-stainless-lang", "js"),
+        ("x-stainless-os", "Linux"),
+        ("x-stainless-arch", "arm64"),
+        ("x-stainless-runtime-version", "v24.3.0"),
+        ("x-app", "cli"),
+        ("anthropic-dangerous-direct-browser-access", "true"),
+    ] {
+        assert_eq!(
+            forwarded
+                .get(HeaderName::from_static(name))
+                .and_then(|value| value.to_str().ok()),
+            Some(value),
+            "{name} must use the fixed mimic value"
+        );
+    }
+    assert!(
+        forwarded
+            .get(HeaderName::from_static("x-stainless-helper-method"))
+            .is_none()
+    );
+}
+
+#[test]
 fn header_overrides_reject_forwarding_and_browser_fingerprint_headers() {
     for name in [
         "forwarded",

@@ -14221,7 +14221,7 @@ fn forward_headers(
     let mut out = match pool.header_profile {
         ExternalPoolHeaderProfile::Generic => forward_generic_headers(headers),
         ExternalPoolHeaderProfile::AnthropicPassthrough => {
-            forward_anthropic_passthrough_headers(headers)
+            forward_anthropic_passthrough_headers(headers, request_is_stream)
         }
         ExternalPoolHeaderProfile::ClaudeCodeMimic => claude_code_mimic_headers(request_is_stream),
     };
@@ -14275,31 +14275,68 @@ fn forward_generic_headers(headers: &HeaderMap) -> HeaderMap {
     out
 }
 
-fn forward_anthropic_passthrough_headers(headers: &HeaderMap) -> HeaderMap {
+fn forward_anthropic_passthrough_headers(
+    headers: &HeaderMap,
+    request_is_stream: bool,
+) -> HeaderMap {
     let mut out = HeaderMap::new();
     for (name, value) in headers {
         if should_forward_anthropic_header(name) {
             out.insert(resolve_anthropic_wire_header_name(name), value.clone());
         }
     }
-    let official_cli_user_agent = out
+    for &(name, value) in CLAUDE_CODE_MIMIC_HEADERS {
+        if name == "user-agent" {
+            continue;
+        }
+        out.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
+    }
+    out.remove(HeaderName::from_static("x-stainless-helper-method"));
+    if request_is_stream {
+        out.insert(
+            HeaderName::from_static("x-stainless-helper-method"),
+            HeaderValue::from_static("stream"),
+        );
+    }
+    let user_agent = out
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(is_official_claude_cli_user_agent);
-    if !official_cli_user_agent {
-        out.insert(
-            header::USER_AGENT,
-            HeaderValue::from_static(CLAUDE_CODE_MIMIC_USER_AGENT),
-        );
+        .and_then(normalize_official_claude_cli_user_agent);
+    match user_agent {
+        Some(value) => {
+            out.insert(header::USER_AGENT, value);
+        }
+        None => {
+            out.insert(
+                header::USER_AGENT,
+                HeaderValue::from_static(CLAUDE_CODE_MIMIC_USER_AGENT),
+            );
+        }
     }
     out
 }
 
-fn is_official_claude_cli_user_agent(value: &str) -> bool {
+fn normalize_official_claude_cli_user_agent(value: &str) -> Option<HeaderValue> {
     let trimmed = value.trim();
-    trimmed.starts_with("claude-cli/")
-        && trimmed.len() <= 256
-        && !trimmed.chars().any(|ch| ch.is_control())
+    let rest = trimmed.strip_prefix("claude-cli/")?;
+    let (version, suffix) = match rest.split_once(' ') {
+        Some((version, suffix)) => (version, suffix.trim()),
+        None => (rest, ""),
+    };
+    if version.is_empty()
+        || version.len() > 32
+        || !version.as_bytes()[0].is_ascii_digit()
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+        || (!suffix.is_empty() && suffix != "(external, cli)")
+    {
+        return None;
+    }
+    HeaderValue::from_str(trimmed).ok()
 }
 
 fn claude_code_mimic_headers(request_is_stream: bool) -> HeaderMap {
@@ -15183,18 +15220,7 @@ fn should_forward_anthropic_header(name: &HeaderName) -> bool {
         && matches!(
             lower.as_str(),
             "accept"
-                | "x-stainless-retry-count"
-                | "x-stainless-timeout"
-                | "x-stainless-lang"
-                | "x-stainless-package-version"
-                | "x-stainless-os"
-                | "x-stainless-arch"
-                | "x-stainless-runtime"
-                | "x-stainless-runtime-version"
-                | "x-stainless-helper-method"
-                | "anthropic-dangerous-direct-browser-access"
                 | "anthropic-version"
-                | "x-app"
                 | "anthropic-beta"
                 | "user-agent"
                 | "content-type"
