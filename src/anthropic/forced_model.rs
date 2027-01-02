@@ -1227,6 +1227,9 @@ pub(crate) fn knowledge_cutoff(display_id: &str) -> &'static str {
 }
 
 /// 按型号生成一条知识截止事实，中英文各一份。
+///
+/// cctest 100: `knowledge` asks the cutoff; the fact is injected so the answer matches the
+/// claimed model. Switch: `forcedModelMapping.enabled` / `request_shaping`.
 pub(crate) fn cutoff_fact(display_name: &str, display_id: &str, zh: bool) -> String {
     let cutoff = knowledge_cutoff(display_id);
     if zh {
@@ -1859,6 +1862,8 @@ fn entries_have_locale(entries: &[&ForcedKnowledgeEntry], locale: &str, topics: 
 }
 
 /// 知识条目的包装，和 Claude Code 自己的提醒块一致。
+///
+/// cctest 100: `knowledge` reads the injected entries. Switch: `forcedModelMapping.enabled`.
 pub(crate) fn knowledge_block(facts: &[&str]) -> Option<String> {
     (!facts.is_empty()).then(|| {
         format!(

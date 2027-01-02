@@ -9,6 +9,10 @@
 //! answers that merely mention the word stay untouched. Streaming text is released sentence by
 //! sentence: a sentence is only forwarded once it is complete and has passed the check, so a
 //! leaking sentence is never partially sent.
+//!
+//! cctest 100: `model_attribution` reads the self-description; the guard keeps the served
+//! model's identity. Switch: `forcedModelMapping.enabled` (always on when forced convergence is
+//! active) or the route's channel leak guard.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
