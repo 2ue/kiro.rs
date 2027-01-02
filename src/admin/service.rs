@@ -3196,7 +3196,7 @@ impl AdminService {
     }
 
     /// 设置凭据禁用状态
-    pub fn set_disabled(&self, id: u64, disabled: bool) -> Result<(), AdminServiceError> {
+    pub async fn set_disabled(&self, id: u64, disabled: bool) -> Result<(), AdminServiceError> {
         let current_id = self.token_manager.current_id();
 
         self.token_manager
@@ -3206,6 +3206,17 @@ impl AdminService {
         if disabled {
             self.prompt_cache.clear_credential(id);
             self.prompt_cache_creation_controller.clear_credential(id);
+        }
+        if let Some(slot_pool) = self.slot_pool.as_ref()
+            && slot_pool.is_enabled()
+            && let Err(error) = slot_pool.reconcile_credential(id).await
+        {
+            tracing::warn!(
+                credential_id = id,
+                disabled,
+                error = %error,
+                "凭据禁用状态变化后同步槽位失败"
+            );
         }
 
         // 只有禁用的是当前凭据时才尝试切换到下一个
@@ -5386,7 +5397,7 @@ impl AdminService {
         for id in ids {
             let mut error: Option<String> = None;
             if let Some(disabled) = req.disabled
-                && let Err(err) = self.set_disabled(id, disabled)
+                && let Err(err) = self.set_disabled(id, disabled).await
             {
                 error = Some(err.to_string());
             }
@@ -5589,12 +5600,22 @@ impl AdminService {
     }
 
     /// 删除凭据
-    pub fn delete_credential(&self, id: u64) -> Result<(), AdminServiceError> {
+    pub async fn delete_credential(&self, id: u64) -> Result<(), AdminServiceError> {
         // Taken before the delete so the log still names the account afterwards.
         let label = self.token_manager.credential_label_for_audit(id);
         self.token_manager
             .delete_credential(id)
             .map_err(|e| self.classify_delete_error(e, id))?;
+        if let Some(slot_pool) = self.slot_pool.as_ref()
+            && slot_pool.is_enabled()
+            && let Err(error) = slot_pool.destroy_slot(id).await
+        {
+            tracing::warn!(
+                credential_id = id,
+                error = %error,
+                "删除凭据后清理槽位资源失败"
+            );
+        }
         self.clear_removed_credential_caches(id);
         self.audit_account_change(
             "delete_credential",
@@ -5618,7 +5639,7 @@ impl AdminService {
     }
 
     /// 服务端一次性删除全部已禁用凭据，避免前端为确认弹窗加载完整重列表。
-    pub fn delete_disabled_credentials(
+    pub async fn delete_disabled_credentials(
         &self,
     ) -> Result<BulkCredentialActionResponse, AdminServiceError> {
         let disabled_ids: Vec<u64> = self
@@ -5635,7 +5656,7 @@ impl AdminService {
         let mut errors = Vec::new();
 
         for id in disabled_ids {
-            match self.delete_credential(id) {
+            match self.delete_credential(id).await {
                 Ok(()) => {
                     success += 1;
                 }
@@ -5673,7 +5694,7 @@ impl AdminService {
     }
 
     /// 按指定 ID 批量删除凭据，启用和禁用账号均可。
-    pub fn batch_delete_credentials(
+    pub async fn batch_delete_credentials(
         &self,
         request: BatchDeleteCredentialsRequest,
     ) -> Result<BulkCredentialActionResponse, AdminServiceError> {
@@ -5698,7 +5719,7 @@ impl AdminService {
                 if let Some(entry) = current {
                     disabled_for_delete = true;
                     if !entry.disabled {
-                        match self.set_disabled(id, true) {
+                        match self.set_disabled(id, true).await {
                             Ok(()) => disabled_before_delete += 1,
                             Err(err) => {
                                 errors.push(BulkCredentialActionError {
@@ -5711,7 +5732,7 @@ impl AdminService {
                     }
                 }
             }
-            match self.delete_credential(id) {
+            match self.delete_credential(id).await {
                 Ok(()) => success += 1,
                 Err(err) => {
                     let mut message = err.to_string();

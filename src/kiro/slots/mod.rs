@@ -29,6 +29,7 @@ mod tests {
         assert_eq!(config.daemon_engine, "acp");
         assert!(config.require_egress_proxy);
         assert!(config.auto_mint_api_key);
+        assert_eq!(config.network_pool, "10.64.0.0/10");
         assert_eq!(
             config.effective_image(),
             "ghcr.io/2ue/kiro-slot-base:3.14.0"
@@ -53,5 +54,16 @@ mod tests {
             ..SlotsConfig::default()
         };
         assert!(bad.validate().is_err());
+
+        let bad_pool = SlotsConfig {
+            network_pool: "10.64.0.0/25".to_string(),
+            ..SlotsConfig::default()
+        };
+        assert!(bad_pool.validate().is_err());
+        let bad_pool = SlotsConfig {
+            network_pool: "not-a-cidr".to_string(),
+            ..SlotsConfig::default()
+        };
+        assert!(bad_pool.validate().is_err());
     }
 }

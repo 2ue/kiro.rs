@@ -342,6 +342,7 @@ pub async fn record_event(
     .bind(detail)
     .execute(pool)
     .await?;
+    prune_slot_events(pool, slot_id).await?;
     Ok(())
 }
 
@@ -361,6 +362,20 @@ pub async fn list_events(
     .fetch_all(pool)
     .await?;
     rows.iter().map(event_from_row).collect()
+}
+
+async fn prune_slot_events(pool: &PgPool, slot_id: u64) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM slot_events
+         WHERE slot_id = $1
+           AND id NOT IN (
+               SELECT id FROM slot_events WHERE slot_id = $1 ORDER BY id DESC LIMIT 500
+           )",
+    )
+    .bind(i64::try_from(slot_id)?)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub async fn bind_key(

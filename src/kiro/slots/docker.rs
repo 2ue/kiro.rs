@@ -94,7 +94,98 @@ pub trait DockerApi: Send + Sync {
     fn stop_container(&self, name: &str, timeout_secs: u64) -> BoxFut<'_, Result<()>>;
     fn remove_container(&self, name: &str, force: bool) -> BoxFut<'_, Result<()>>;
     fn container_logs(&self, name: &str, tail: usize) -> BoxFut<'_, Result<String>>;
-    fn ensure_network(&self, name: &str) -> BoxFut<'_, Result<()>>;
+    fn ensure_network(&self, name: &str, pool_cidr: &str) -> BoxFut<'_, Result<()>>;
+    fn remove_network(&self, name: &str) -> BoxFut<'_, Result<()>>;
+    fn list_container_names(&self) -> BoxFut<'_, Result<Vec<String>>>;
+    fn list_network_names(&self) -> BoxFut<'_, Result<Vec<String>>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ipv4Cidr {
+    start: u32,
+    end: u32,
+}
+
+fn parse_ipv4_cidr(value: &str) -> Option<Ipv4Cidr> {
+    let (addr, prefix) = value.trim().split_once('/')?;
+    let addr = addr.parse::<std::net::Ipv4Addr>().ok()?;
+    let prefix = prefix.parse::<u8>().ok()?;
+    if prefix > 32 {
+        return None;
+    }
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    let start = u32::from(addr) & mask;
+    let end = start | !mask;
+    Some(Ipv4Cidr { start, end })
+}
+
+fn format_ipv4_cidr(value: u32, prefix: u8) -> String {
+    format!("{}/{}", std::net::Ipv4Addr::from(value), prefix)
+}
+
+fn cidr_overlaps(a: Ipv4Cidr, b: Ipv4Cidr) -> bool {
+    a.start <= b.end && b.start <= a.end
+}
+
+fn pick_free_slot_subnet(pool_cidr: &str, used: &[Ipv4Cidr]) -> Result<String> {
+    let pool = parse_ipv4_cidr(pool_cidr)
+        .ok_or_else(|| anyhow::anyhow!("无效的槽位网络地址池: {pool_cidr}"))?;
+    if !pool_cidr
+        .trim()
+        .split_once('/')
+        .and_then(|(_, prefix)| prefix.parse::<u8>().ok())
+        .is_some_and(|prefix| (8..=24).contains(&prefix))
+    {
+        bail!("槽位网络地址池 {pool_cidr} 前缀必须在 8..=24");
+    }
+    let mut candidate = pool.start;
+    loop {
+        if candidate > pool.end || candidate.checked_add(255).is_none() {
+            break;
+        }
+        let block = Ipv4Cidr {
+            start: candidate,
+            end: candidate + 255,
+        };
+        if !used.iter().any(|used| cidr_overlaps(block, *used)) {
+            return Ok(format_ipv4_cidr(candidate, 24));
+        }
+        let Some(next) = candidate.checked_add(256) else {
+            break;
+        };
+        if next <= candidate {
+            break;
+        }
+        candidate = next;
+    }
+    bail!("槽位网络地址池 {pool_cidr} 内没有空闲的 /24 子网")
+}
+
+fn parse_network_subnets(body: &[u8]) -> Vec<Ipv4Cidr> {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return Vec::new();
+    };
+    let mut used = Vec::new();
+    let Some(networks) = value.as_array() else {
+        return used;
+    };
+    for network in networks {
+        let Some(configs) = network.pointer("/IPAM/Config").and_then(Value::as_array) else {
+            continue;
+        };
+        for config in configs {
+            if let Some(subnet) = config.get("Subnet").and_then(Value::as_str)
+                && let Some(cidr) = parse_ipv4_cidr(subnet)
+            {
+                used.push(cidr);
+            }
+        }
+    }
+    used
 }
 
 pub struct DockerClient {
@@ -348,23 +439,119 @@ impl DockerApi for DockerClient {
         })
     }
 
-    fn ensure_network(&self, name: &str) -> BoxFut<'_, Result<()>> {
+    fn ensure_network(&self, name: &str, pool_cidr: &str) -> BoxFut<'_, Result<()>> {
+        let name = name.to_string();
+        let pool_cidr = pool_cidr.to_string();
+        Box::pin(async move {
+            let (status, body) = self
+                .request("GET", &format!("/networks/{name}"), None)
+                .await?;
+            if status == 200 {
+                return Ok(());
+            }
+            if status != 404 {
+                bail!("查询槽位网络 {name} 失败: {}", error_snippet(status, &body));
+            }
+            let mut rejected: Vec<Ipv4Cidr> = Vec::new();
+            for _ in 0..64 {
+                let (status, networks_body) = self.request("GET", "/networks", None).await?;
+                if status != 200 {
+                    bail!(
+                        "列出现有 Docker 网络失败: {}",
+                        error_snippet(status, &networks_body)
+                    );
+                }
+                let mut used = parse_network_subnets(&networks_body);
+                used.extend(rejected.iter().copied());
+                let subnet = pick_free_slot_subnet(&pool_cidr, &used)?;
+                let body = json!({
+                    "Name": name,
+                    "Driver": "bridge",
+                    "CheckDuplicate": true,
+                    "IPAM": {
+                        "Driver": "default",
+                        "Config": [{ "Subnet": subnet }]
+                    }
+                });
+                let (status, response) = self
+                    .request("POST", "/networks/create", Some(&body))
+                    .await?;
+                if status == 201 || status == 200 {
+                    return Ok(());
+                }
+                let response_text = String::from_utf8_lossy(&response);
+                if status == 409 || response_text.contains("already exists") {
+                    return Ok(());
+                }
+                let lowered = response_text.to_ascii_lowercase();
+                let retryable_subnet_error = status == 400
+                    && (lowered.contains("overlap")
+                        || lowered.contains("address pool")
+                        || lowered.contains("subnet")
+                        || lowered.contains("pool"));
+                if retryable_subnet_error && let Some(cidr) = parse_ipv4_cidr(&subnet) {
+                    rejected.push(cidr);
+                    continue;
+                }
+                bail!(
+                    "创建槽位网络 {name} 失败: {}",
+                    error_snippet(status, &response)
+                );
+            }
+            bail!("创建槽位网络 {name} 失败: 地址池 {pool_cidr} 内没有可用的 /24 子网");
+        })
+    }
+
+    fn remove_network(&self, name: &str) -> BoxFut<'_, Result<()>> {
         let name = name.to_string();
         Box::pin(async move {
-            let body = json!({ "Name": name, "Driver": "bridge", "CheckDuplicate": true });
-            let (status, response) = self
-                .request("POST", "/networks/create", Some(&body))
+            let (status, body) = self
+                .request("DELETE", &format!("/networks/{name}"), None)
                 .await?;
-            if status == 201 || status == 200 {
+            if status == 204 || status == 404 || status == 200 {
                 return Ok(());
             }
-            if status == 409 || String::from_utf8_lossy(&response).contains("already exists") {
-                return Ok(());
+            bail!("删除槽位网络 {name} 失败: {}", error_snippet(status, &body));
+        })
+    }
+
+    fn list_container_names(&self) -> BoxFut<'_, Result<Vec<String>>> {
+        Box::pin(async move {
+            let (status, body) = self.request("GET", "/containers/json?all=1", None).await?;
+            if status != 200 {
+                bail!("列出槽位容器失败: {}", error_snippet(status, &body));
             }
-            bail!(
-                "创建槽位网络 {name} 失败: {}",
-                error_snippet(status, &response)
-            );
+            let value: Value = serde_json::from_slice(&body).context("解析 Docker 容器列表失败")?;
+            let mut names = Vec::new();
+            for container in value.as_array().into_iter().flatten() {
+                for name in container
+                    .get("Names")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    names.push(name.trim_start_matches('/').to_string());
+                }
+            }
+            Ok(names)
+        })
+    }
+
+    fn list_network_names(&self) -> BoxFut<'_, Result<Vec<String>>> {
+        Box::pin(async move {
+            let (status, body) = self.request("GET", "/networks", None).await?;
+            if status != 200 {
+                bail!("列出槽位网络失败: {}", error_snippet(status, &body));
+            }
+            let value: Value = serde_json::from_slice(&body).context("解析 Docker 网络列表失败")?;
+            let mut names = Vec::new();
+            for network in value.as_array().into_iter().flatten() {
+                if let Some(name) = network.get("Name").and_then(Value::as_str) {
+                    names.push(name.to_string());
+                }
+            }
+            Ok(names)
         })
     }
 }
@@ -442,5 +629,36 @@ mod tests {
             raw.extend_from_slice(payload);
         }
         assert_eq!(decode_docker_log_frames(&raw), "hello world\n");
+    }
+
+    #[test]
+    fn subnet_allocator_skips_used_and_invalid_networks() {
+        let used = parse_network_subnets(
+            br#"[
+                {"IPAM":{"Config":[{"Subnet":"10.64.0.0/24"}]}},
+                {"IPAM":{"Config":[{"Subnet":"10.64.1.0/24"}]}},
+                {"IPAM":{"Config":[{"Subnet":"172.18.0.0/16"}]}}
+            ]"#,
+        );
+        assert_eq!(used.len(), 3);
+        assert_eq!(
+            pick_free_slot_subnet("10.64.0.0/10", &used).unwrap(),
+            "10.64.2.0/24"
+        );
+        assert_eq!(
+            pick_free_slot_subnet("10.64.0.0/22", &used).unwrap(),
+            "10.64.2.0/24"
+        );
+        assert!(pick_free_slot_subnet("10.64.0.0/25", &used).is_err());
+        assert!(pick_free_slot_subnet("not-a-cidr", &used).is_err());
+    }
+
+    #[test]
+    fn subnet_allocator_exhaustion_is_explicit() {
+        let used = vec![
+            parse_ipv4_cidr("10.64.0.0/24").unwrap(),
+            parse_ipv4_cidr("10.64.1.0/24").unwrap(),
+        ];
+        assert!(pick_free_slot_subnet("10.64.0.0/23", &used).is_err());
     }
 }

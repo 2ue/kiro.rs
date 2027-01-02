@@ -5502,6 +5502,9 @@ pub struct SlotsConfig {
     /// 每槽独立网络名前缀（实际网络名 `<prefix>-<credential_id>`）。
     #[serde(default = "default_slots_network_prefix")]
     pub network_prefix: String,
+    /// 槽位网络自动分配 /24 子网所用的私有 IPv4 地址池（默认 10.64.0.0/10）。
+    #[serde(default = "default_slots_network_pool")]
+    pub network_pool: String,
     /// 会话粘性 TTL（秒，默认 6h）。
     #[serde(default = "default_slots_session_ttl_secs")]
     pub session_ttl_secs: u64,
@@ -5536,6 +5539,7 @@ impl Default for SlotsConfig {
             require_egress_proxy: true,
             slot_memory_mb: None,
             network_prefix: default_slots_network_prefix(),
+            network_pool: default_slots_network_pool(),
             session_ttl_secs: default_slots_session_ttl_secs(),
             key_rotation_days: default_slots_key_rotation_days(),
         }
@@ -5564,6 +5568,12 @@ impl SlotsConfig {
         }
         if self.request_timeout_secs == 0 {
             return Err("slots.requestTimeoutSecs 必须 >= 1".to_string());
+        }
+        if !is_valid_slots_network_pool(&self.network_pool) {
+            return Err(format!(
+                "slots.networkPool 必须是前缀长度 8..=24 的 IPv4 CIDR，当前值: {}",
+                self.network_pool
+            ));
         }
         Ok(())
     }
@@ -7123,6 +7133,30 @@ fn default_slots_max_concurrent_per_slot() -> u32 {
 }
 fn default_slots_network_prefix() -> String {
     "kiro-slot-net".to_string()
+}
+fn default_slots_network_pool() -> String {
+    "10.64.0.0/10".to_string()
+}
+fn is_valid_slots_network_pool(value: &str) -> bool {
+    let Some((addr, prefix)) = value.trim().split_once('/') else {
+        return false;
+    };
+    let Ok(addr) = addr.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix.parse::<u8>() else {
+        return false;
+    };
+    if !(8..=24).contains(&prefix) {
+        return false;
+    }
+    let bits = u32::from(addr);
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    bits & mask == bits
 }
 fn default_slots_session_ttl_secs() -> u64 {
     21_600

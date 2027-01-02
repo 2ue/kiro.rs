@@ -659,7 +659,7 @@ pub async fn get_credentials_usage_summary(
 
 /// DELETE /api/admin/credentials/disabled
 pub async fn delete_disabled_credentials(State(state): State<AdminState>) -> impl IntoResponse {
-    match state.service.delete_disabled_credentials() {
+    match state.service.delete_disabled_credentials().await {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }
@@ -677,7 +677,7 @@ pub async fn batch_delete_credentials(
         )
             .into_response();
     }
-    match state.service.batch_delete_credentials(payload) {
+    match state.service.batch_delete_credentials(payload).await {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }
@@ -699,7 +699,7 @@ pub async fn set_credential_disabled(
     Path(id): Path<u64>,
     Json(payload): Json<SetDisabledRequest>,
 ) -> impl IntoResponse {
-    match state.service.set_disabled(id, payload.disabled) {
+    match state.service.set_disabled(id, payload.disabled).await {
         Ok(_) => {
             let action = if payload.disabled { "禁用" } else { "启用" };
             Json(SuccessResponse::new(format!("凭据 #{} 已{}", id, action))).into_response()
@@ -1273,7 +1273,7 @@ pub async fn delete_credential(
     State(state): State<AdminState>,
     Path(id): Path<u64>,
 ) -> impl IntoResponse {
-    match state.service.delete_credential(id) {
+    match state.service.delete_credential(id).await {
         Ok(_) => Json(SuccessResponse::new(format!("凭据 #{} 已删除", id))).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }

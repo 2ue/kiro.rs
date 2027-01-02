@@ -4,7 +4,7 @@
 //! 形态）：管理全部槽位容器的生命周期、健康探测、状态派生、认证材料下发与会话粘性。
 //! `slots.enabled=false`（默认）时整个模块不启动、不写任何槽位表行，直连域行为不变。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -115,6 +115,7 @@ pub struct SlotPool {
     sessions: parking_lot::Mutex<HashMap<String, SlotSessionBinding>>,
     has_slots: AtomicBool,
     schema_ready: AtomicBool,
+    reconcile_lock: tokio::sync::Mutex<()>,
 }
 
 impl SlotPool {
@@ -133,6 +134,7 @@ impl SlotPool {
             sessions: parking_lot::Mutex::new(HashMap::new()),
             has_slots: AtomicBool::new(false),
             schema_ready: AtomicBool::new(false),
+            reconcile_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -176,6 +178,164 @@ impl SlotPool {
     fn token_path_for(&self, config: &SlotsConfig, credential_id: u64) -> PathBuf {
         self.state_dir_for(config, credential_id)
             .join("internal.token")
+    }
+
+    fn network_name(config: &SlotsConfig, credential_id: u64) -> String {
+        format!("{}-{}", config.network_prefix.trim(), credential_id)
+    }
+
+    fn remove_slot_files(&self, config: &SlotsConfig, credential_id: u64) {
+        let socket_path = self.socket_path_for(config, credential_id);
+        if let Err(error) = std::fs::remove_file(&socket_path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(
+                credential_id,
+                path = %socket_path.display(),
+                error = %error,
+                "删除槽位 socket 失败"
+            );
+        }
+        let state_dir = self.state_dir_for(config, credential_id);
+        if let Err(error) = std::fs::remove_dir_all(&state_dir)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                credential_id,
+                path = %state_dir.display(),
+                error = %error,
+                "删除槽位状态目录失败"
+            );
+        }
+    }
+
+    /// 回收槽位容器和网络（保留槽位记录与状态卷，供再次开启时原环境重建）。
+    async fn cleanup_slot_runtime(
+        &self,
+        config: &SlotsConfig,
+        slot: &SlotRecord,
+        container_present: bool,
+    ) -> Result<()> {
+        if container_present || slot.container_id.is_some() {
+            let _ = self.docker.stop_container(&slot.name, 10).await;
+        }
+        if let Err(error) = self.docker.remove_container(&slot.name, true).await {
+            tracing::warn!(
+                credential_id = slot.credential_id,
+                container = %slot.name,
+                error = %error,
+                "回收槽位容器失败"
+            );
+        }
+        let network = Self::network_name(config, slot.credential_id);
+        if let Err(error) = self.docker.remove_network(&network).await {
+            tracing::warn!(
+                credential_id = slot.credential_id,
+                network = %network,
+                error = %error,
+                "回收槽位网络失败"
+            );
+        }
+        if slot.container_id.is_some() {
+            storage::set_container_id(self.pool(), slot.credential_id, None).await?;
+        }
+        self.sessions
+            .lock()
+            .retain(|_, binding| binding.credential_id != slot.credential_id);
+        Ok(())
+    }
+
+    fn slot_id_from_name(name: &str, prefix: &str) -> Option<u64> {
+        let prefix = prefix.trim().trim_end_matches('-');
+        if prefix.is_empty() {
+            return None;
+        }
+        let rest = name.strip_prefix(prefix)?.strip_prefix('-')?;
+        if rest.is_empty() || !rest.chars().all(|ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        rest.parse::<u64>().ok()
+    }
+
+    /// 清理已删除/销毁槽位留下的孤儿容器、网络、状态目录、socket 和内存态。
+    async fn cleanup_orphan_slot_resources(&self, config: &SlotsConfig, active_ids: &HashSet<u64>) {
+        match self.docker.list_container_names().await {
+            Ok(names) => {
+                for name in names {
+                    let Some(id) = Self::slot_id_from_name(&name, "kiro-slot") else {
+                        continue;
+                    };
+                    if active_ids.contains(&id) {
+                        continue;
+                    }
+                    tracing::warn!(
+                        credential_id = id,
+                        container = %name,
+                        "清理孤儿槽位容器"
+                    );
+                    if let Err(error) = self.docker.remove_container(&name, true).await {
+                        tracing::warn!(container = %name, error = %error, "清理孤儿槽位容器失败");
+                    }
+                }
+            }
+            Err(error) => tracing::debug!(error = %error, "列出槽位容器失败，跳过孤儿容器清理"),
+        }
+        match self.docker.list_network_names().await {
+            Ok(names) => {
+                for name in names {
+                    let Some(id) = Self::slot_id_from_name(&name, &config.network_prefix) else {
+                        continue;
+                    };
+                    if active_ids.contains(&id) {
+                        continue;
+                    }
+                    tracing::warn!(credential_id = id, network = %name, "清理孤儿槽位网络");
+                    if let Err(error) = self.docker.remove_network(&name).await {
+                        tracing::warn!(network = %name, error = %error, "清理孤儿槽位网络失败");
+                    }
+                }
+            }
+            Err(error) => tracing::debug!(error = %error, "列出槽位网络失败，跳过孤儿网络清理"),
+        }
+        if let Ok(entries) = std::fs::read_dir(&config.state_dir) {
+            for entry in entries.flatten() {
+                let Some(id) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.parse::<u64>().ok())
+                else {
+                    continue;
+                };
+                if active_ids.contains(&id) {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    tracing::warn!(credential_id = id, path = %path.display(), "清理孤儿槽位状态目录");
+                    let _ = std::fs::remove_dir_all(&path);
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(&config.socket_dir) {
+            for entry in entries.flatten() {
+                let Some(id) = entry.file_name().to_str().and_then(|name| {
+                    name.strip_prefix("slot-")
+                        .and_then(|rest| rest.strip_suffix(".sock"))
+                        .and_then(|value| value.parse::<u64>().ok())
+                }) else {
+                    continue;
+                };
+                if active_ids.contains(&id) {
+                    continue;
+                }
+                tracing::warn!(credential_id = id, path = %entry.path().display(), "清理孤儿槽位 socket");
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        self.states.write().retain(|id, _| active_ids.contains(id));
+        self.sessions
+            .lock()
+            .retain(|_, binding| active_ids.contains(&binding.credential_id));
     }
 
     fn bus_client(&self, config: &SlotsConfig, credential_id: u64) -> Result<SlotBusClient> {
@@ -436,7 +596,7 @@ impl SlotPool {
     }
 
     /// 开通槽位：派生画像、准备认证材料、写入 slots 表、创建并启动容器（出口绑定 fail-closed）。
-    pub async fn provision_slot(&self, credential_id: u64) -> Result<SlotRecord> {
+    async fn provision_slot_locked(&self, credential_id: u64) -> Result<SlotRecord> {
         let config = self.config();
         if !config.enabled {
             bail!("slots.enabled=false，槽位功能未启用");
@@ -561,10 +721,31 @@ impl SlotPool {
             &image,
             proxy_row.as_ref(),
         );
-        let network = format!("{}-{}", config.network_prefix.trim(), credential_id);
-        if let Err(error) = self.docker.ensure_network(&network).await {
-            tracing::warn!(credential_id, network = %network, error = %error, "创建槽位网络失败（继续尝试默认网络）");
+        let network = Self::network_name(&config, credential_id);
+        if let Err(error) = self
+            .docker
+            .ensure_network(&network, &config.network_pool)
+            .await
+        {
+            tracing::warn!(credential_id, network = %network, error = %error, "创建槽位网络失败");
+            storage::record_event(
+                self.pool(),
+                credential_id,
+                Some("creating"),
+                "container_create_failed",
+                Some("network_failed"),
+                Some(&json!({"error": error.to_string()})),
+            )
+            .await?;
+            self.refresh_states_from_db().await?;
+            return storage::get_slot(self.pool(), credential_id)
+                .await?
+                .ok_or_else(|| anyhow!("槽位记录写入后读取失败"));
         }
+        let _ = self
+            .docker
+            .remove_container(&format!("kiro-slot-{credential_id}"), true)
+            .await;
         match self
             .docker
             .create_container(&ContainerSpec {
@@ -751,6 +932,29 @@ impl SlotPool {
 
     /// 一次 reconcile：观测 → 状态派生 → 落库/事件 → 生命周期动作。
     pub async fn reconcile_once(&self) -> Result<()> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.reconcile_once_locked().await
+    }
+
+    /// 立即对单个凭据槽位执行一次 reconcile（禁用/启用/VM 开关联动使用）。
+    pub async fn reconcile_credential(&self, credential_id: u64) -> Result<()> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.reconcile_credential_locked(credential_id).await
+    }
+
+    async fn reconcile_credential_locked(&self, credential_id: u64) -> Result<()> {
+        self.ensure_schema().await?;
+        let Some(slot) = storage::get_slot(self.pool(), credential_id).await? else {
+            return Ok(());
+        };
+        if slot.deleted_at.is_some() {
+            return Ok(());
+        }
+        let config = self.config();
+        self.reconcile_slot(&config, &slot).await
+    }
+
+    async fn reconcile_once_locked(&self) -> Result<()> {
         if !self.is_enabled() {
             return Ok(());
         }
@@ -759,10 +963,20 @@ impl SlotPool {
         let mut slots = storage::list_slots(self.pool()).await?;
         self.has_slots.store(!slots.is_empty(), Ordering::Relaxed);
         if slots.is_empty() && config.auto_provision_existing {
-            let _ = self.provision_missing().await;
+            let _ = self.provision_missing_locked().await;
         }
         let existing_ids: Vec<u64> = slots.iter().map(|slot| slot.credential_id).collect();
         for slot in &mut slots {
+            if self.credential_by_id(slot.credential_id).is_none() {
+                if let Err(error) = self.destroy_slot_locked(slot.credential_id).await {
+                    tracing::warn!(
+                        credential_id = slot.credential_id,
+                        error = %error,
+                        "凭据已删除，销毁残留槽位失败"
+                    );
+                }
+                continue;
+            }
             if !self.credential_vm_enabled(slot.credential_id) && slot.desired_state != "off" {
                 let _ = storage::set_desired_state(self.pool(), slot.credential_id, "off").await;
                 let _ = storage::record_event(
@@ -793,7 +1007,7 @@ impl SlotPool {
                 if self.credential_observation(id) == CredentialObservation::Disabled {
                     continue;
                 }
-                if let Err(error) = self.provision_slot(id).await {
+                if let Err(error) = self.provision_slot_locked(id).await {
                     tracing::debug!(credential_id = id, error = %error, "自动开槽跳过");
                 }
                 let current = storage::list_slots(self.pool()).await?;
@@ -802,6 +1016,12 @@ impl SlotPool {
                 }
             }
         }
+        let active_slots = storage::list_slots(self.pool()).await?;
+        self.has_slots
+            .store(!active_slots.is_empty(), Ordering::Relaxed);
+        let active_ids: HashSet<u64> = active_slots.iter().map(|slot| slot.credential_id).collect();
+        self.cleanup_orphan_slot_resources(&config, &active_ids)
+            .await;
         Ok(())
     }
 
@@ -819,11 +1039,7 @@ impl SlotPool {
             }
         };
         let Some(info) = info else {
-            return if slot.lifecycle_state == SLOT_LIFECYCLE_CREATING {
-                ContainerObservation::Creating
-            } else {
-                ContainerObservation::Absent
-            };
+            return ContainerObservation::Absent;
         };
         if info.state == "restarting" {
             return ContainerObservation::RestartBackoff;
@@ -851,7 +1067,7 @@ impl SlotPool {
 
     async fn reconcile_slot(&self, config: &SlotsConfig, slot: &SlotRecord) -> Result<()> {
         let expected_image = format!("{}:{}", config.image_repo.trim(), config.image_tag.trim());
-        let container = self.observe_container(config, slot, &expected_image).await;
+        let mut container = self.observe_container(config, slot, &expected_image).await;
         let credential = self.credential_observation(slot.credential_id);
         let egress = match (slot.egress_proxy_resource_id, config.require_egress_proxy) {
             (None, true) => EgressObservation::Unbound,
@@ -957,19 +1173,25 @@ impl SlotPool {
             .await;
         }
 
-        // 生命周期动作（受期望态约束）。
-        if matches!(desired_state, SlotDesiredState::On)
+        // 生命周期动作（受期望态约束）：不参与调度的槽位回收容器与网络，恢复条件满足时自动复建。
+        let should_run = matches!(desired_state, SlotDesiredState::On)
             && matches!(egress, EgressObservation::Bound)
             && !matches!(credential, CredentialObservation::Disabled)
-        {
+            && self.credential_vm_enabled(slot.credential_id);
+        let mut next_container: Option<ContainerObservation> = None;
+        if should_run {
             match &container {
                 ContainerObservation::Absent | ContainerObservation::Creating => {
                     // 容器丢失但槽位记录存在：按现有画像重建（保状态卷）。
-                    if container == ContainerObservation::Absent
-                        && let Some(credential_data) = self.credential_by_id(slot.credential_id)
-                    {
+                    if let Some(credential_data) = self.credential_by_id(slot.credential_id) {
+                        let _ = self.docker.remove_container(&slot.name, true).await;
                         let slot_profile =
                             self.derive_profile(config, &credential_data, slot.credential_id);
+                        if !credential_data.is_api_key_credential()
+                            && let Err(error) = self.push_auth(slot.credential_id).await
+                        {
+                            tracing::debug!(credential_id = slot.credential_id, error = %error, "复建前刷新槽位认证材料失败");
+                        }
                         let proxy_row = self
                             .egress_proxy_row(&credential_data)
                             .await
@@ -981,34 +1203,66 @@ impl SlotPool {
                             &expected_image,
                             proxy_row.as_ref(),
                         );
-                        let network =
-                            format!("{}-{}", config.network_prefix.trim(), slot.credential_id);
-                        let _ = self.docker.ensure_network(&network).await;
+                        let network = Self::network_name(config, slot.credential_id);
                         match self
                             .docker
-                            .create_container(&ContainerSpec {
-                                network: Some(network),
-                                ..spec
-                            })
+                            .ensure_network(&network, &config.network_pool)
                             .await
                         {
-                            Ok(container_id) => {
-                                let _ = storage::set_container_id(
-                                    self.pool(),
-                                    slot.credential_id,
-                                    Some(&container_id),
-                                )
-                                .await;
-                                let _ = self.docker.start_container(&slot.name).await;
-                            }
+                            Ok(()) => match self
+                                .docker
+                                .create_container(&ContainerSpec {
+                                    network: Some(network),
+                                    ..spec
+                                })
+                                .await
+                            {
+                                Ok(container_id) => {
+                                    let _ = storage::set_container_id(
+                                        self.pool(),
+                                        slot.credential_id,
+                                        Some(&container_id),
+                                    )
+                                    .await;
+                                    match self.docker.start_container(&slot.name).await {
+                                        Ok(()) => {
+                                            let _ = storage::record_event(
+                                                self.pool(),
+                                                slot.credential_id,
+                                                None,
+                                                "running",
+                                                Some("container_started"),
+                                                None,
+                                            )
+                                            .await;
+                                            next_container = Some(ContainerObservation::Running {
+                                                daemon_ok: false,
+                                            });
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(credential_id = slot.credential_id, error = %error, "启动槽位容器失败");
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(credential_id = slot.credential_id, error = %error, "重建槽位容器失败");
+                                }
+                            },
                             Err(error) => {
-                                tracing::warn!(credential_id = slot.credential_id, error = %error, "重建槽位容器失败");
+                                tracing::warn!(credential_id = slot.credential_id, error = %error, "创建槽位网络失败");
                             }
                         }
                     }
                 }
                 ContainerObservation::ContainerExited => {
-                    let _ = self.docker.start_container(&slot.name).await;
+                    if let Err(error) = self.docker.start_container(&slot.name).await {
+                        tracing::warn!(credential_id = slot.credential_id, error = %error, "重启已退出槽位容器失败");
+                    }
+                }
+                ContainerObservation::ImageMismatch | ContainerObservation::StartFailed => {
+                    let _ = self.docker.remove_container(&slot.name, true).await;
+                    let _ = storage::set_container_id(self.pool(), slot.credential_id, None).await;
+                    next_container = Some(ContainerObservation::Absent);
                 }
                 ContainerObservation::Running { daemon_ok: true } => {
                     // 健康时顺带刷新 OAuth 认证材料（token 可能已刷新）。
@@ -1021,10 +1275,57 @@ impl SlotPool {
                 }
                 _ => {}
             }
-        } else if matches!(desired_state, SlotDesiredState::Off)
-            && matches!(container, ContainerObservation::Running { .. })
-        {
-            let _ = self.docker.stop_container(&slot.name, 10).await;
+        } else {
+            let cleanup_reason = if !matches!(desired_state, SlotDesiredState::On) {
+                "desired_off"
+            } else if matches!(credential, CredentialObservation::Disabled) {
+                "credential_disabled"
+            } else if !self.credential_vm_enabled(slot.credential_id) {
+                "vm_disabled"
+            } else {
+                "egress_unbound"
+            };
+            let container_present = !matches!(
+                container,
+                ContainerObservation::Absent | ContainerObservation::Creating
+            );
+            let had_runtime = slot.container_id.is_some() || container_present;
+            let in_flight = self
+                .states
+                .read()
+                .get(&slot.credential_id)
+                .map(|state| state.in_flight)
+                .unwrap_or(0);
+            if in_flight > 0 {
+                tracing::debug!(
+                    credential_id = slot.credential_id,
+                    in_flight,
+                    reason = cleanup_reason,
+                    "槽位仍有在途请求，延后回收运行资源"
+                );
+            } else {
+                if let Err(error) = self
+                    .cleanup_slot_runtime(config, slot, container_present)
+                    .await
+                {
+                    tracing::warn!(credential_id = slot.credential_id, error = %error, "回收槽位运行资源失败");
+                }
+                if had_runtime {
+                    let _ = storage::record_event(
+                        self.pool(),
+                        slot.credential_id,
+                        None,
+                        "stopped",
+                        Some("runtime_cleaned"),
+                        Some(&json!({ "reason": cleanup_reason })),
+                    )
+                    .await;
+                }
+                next_container = Some(ContainerObservation::Absent);
+            }
+        }
+        if let Some(observation) = next_container {
+            container = observation;
         }
 
         // 更新内存态。
@@ -1325,11 +1626,20 @@ impl SlotPool {
 
     /// 管理动作：设置期望态（on/off）。
     pub async fn set_desired_state(&self, credential_id: u64, desired: &str) -> Result<SlotRecord> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.set_desired_state_locked(credential_id, desired).await
+    }
+
+    async fn set_desired_state_locked(
+        &self,
+        credential_id: u64,
+        desired: &str,
+    ) -> Result<SlotRecord> {
         self.ensure_schema().await?;
         let parsed =
             SlotDesiredState::parse(desired).ok_or_else(|| anyhow!("无效的期望态: {desired}"))?;
         if parsed == SlotDesiredState::Destroyed {
-            self.destroy_slot(credential_id).await?;
+            self.destroy_slot_locked(credential_id).await?;
             return storage::get_slot(self.pool(), credential_id)
                 .await?
                 .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"));
@@ -1351,12 +1661,16 @@ impl SlotPool {
             .await;
         }
         if parsed == SlotDesiredState::On {
-            self.reconcile_once().await?;
-        } else {
-            let name = format!("kiro-slot-{credential_id}");
-            let _ = self.docker.stop_container(&name, 10).await;
-            self.refresh_states_from_db().await?;
+            self.reconcile_once_locked().await?;
+        } else if let Some(slot) = storage::get_slot(self.pool(), credential_id).await?
+            && slot.deleted_at.is_none()
+        {
+            let config = self.config();
+            self.reconcile_slot(&config, &slot).await?;
         }
+        self.sessions
+            .lock()
+            .retain(|_, binding| binding.credential_id != credential_id);
         storage::get_slot(self.pool(), credential_id)
             .await?
             .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"))
@@ -1364,6 +1678,7 @@ impl SlotPool {
 
     /// 为单个凭据开启 VM：无槽位则创建，已有槽位则置 on 并 reconcile。
     pub async fn enable_vm_for_credential(&self, credential_id: u64) -> Result<SlotRecord> {
+        let _guard = self.reconcile_lock.lock().await;
         self.ensure_schema().await?;
         let Some(credential) = self.credential_by_id(credential_id) else {
             bail!("凭据不存在: {credential_id}");
@@ -1373,20 +1688,31 @@ impl SlotPool {
         }
         match storage::get_slot(self.pool(), credential_id).await? {
             Some(existing) if existing.deleted_at.is_none() => {
-                self.set_desired_state(credential_id, "on").await
+                self.set_desired_state_locked(credential_id, "on").await
             }
-            _ => self.provision_slot(credential_id).await,
+            _ => self.provision_slot_locked(credential_id).await,
         }
     }
 
-    /// 为单个凭据关闭 VM：停止运行中的槽位并保留记录（重新开启可恢复）。
+    /// 为单个凭据关闭 VM：停止并回收容器/网络，保留槽位记录与状态卷（重新开启可恢复）。
     pub async fn disable_vm_for_credential(&self, credential_id: u64) -> Result<()> {
+        let _guard = self.reconcile_lock.lock().await;
         self.ensure_schema().await?;
         let has_slot = storage::get_slot(self.pool(), credential_id)
             .await?
             .is_some_and(|slot| slot.deleted_at.is_none());
         if has_slot {
-            self.set_desired_state(credential_id, "off").await?;
+            self.set_desired_state_locked(credential_id, "off").await?;
+        } else {
+            let config = self.config();
+            let name = format!("kiro-slot-{credential_id}");
+            let _ = self.docker.stop_container(&name, 10).await;
+            let _ = self.docker.remove_container(&name, true).await;
+            let _ = self
+                .docker
+                .remove_network(&Self::network_name(&config, credential_id))
+                .await;
+            storage::set_container_id(self.pool(), credential_id, None).await?;
         }
         self.sessions
             .lock()
@@ -1396,10 +1722,16 @@ impl SlotPool {
 
     /// 管理动作：重建容器（保状态卷）。
     pub async fn recreate_slot(&self, credential_id: u64) -> Result<SlotRecord> {
+        let _guard = self.reconcile_lock.lock().await;
         self.ensure_schema().await?;
+        let config = self.config();
         let name = format!("kiro-slot-{credential_id}");
         let _ = self.docker.stop_container(&name, 10).await;
         let _ = self.docker.remove_container(&name, true).await;
+        let _ = self
+            .docker
+            .remove_network(&Self::network_name(&config, credential_id))
+            .await;
         storage::set_container_id(self.pool(), credential_id, None).await?;
         let _ = storage::record_event(
             self.pool(),
@@ -1410,28 +1742,52 @@ impl SlotPool {
             None,
         )
         .await;
-        self.reconcile_once().await?;
+        self.reconcile_once_locked().await?;
         storage::get_slot(self.pool(), credential_id)
             .await?
             .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"))
     }
 
-    /// 管理动作：销毁槽位（删容器 + 标记 destroyed；凭据本身保留）。
+    /// 管理动作：销毁槽位（删容器/网络/状态卷 + 标记 destroyed；凭据本身保留）。
     pub async fn destroy_slot(&self, credential_id: u64) -> Result<()> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.destroy_slot_locked(credential_id).await
+    }
+
+    async fn destroy_slot_locked(&self, credential_id: u64) -> Result<()> {
         self.ensure_schema().await?;
+        let config = self.config();
         let name = format!("kiro-slot-{credential_id}");
         let _ = self.docker.stop_container(&name, 10).await;
-        let _ = self.docker.remove_container(&name, true).await;
-        storage::mark_destroyed(self.pool(), credential_id).await?;
-        storage::record_event(
-            self.pool(),
-            credential_id,
-            None,
-            "destroyed",
-            Some("destroyed"),
-            None,
-        )
-        .await?;
+        if let Err(error) = self.docker.remove_container(&name, true).await {
+            tracing::warn!(credential_id, container = %name, error = %error, "销毁槽位容器失败");
+        }
+        if let Err(error) = self
+            .docker
+            .remove_network(&Self::network_name(&config, credential_id))
+            .await
+        {
+            tracing::warn!(credential_id, error = %error, "销毁槽位网络失败");
+        }
+        self.remove_slot_files(&config, credential_id);
+        let had_active_slot = storage::get_slot(self.pool(), credential_id)
+            .await?
+            .is_some_and(|slot| slot.deleted_at.is_none());
+        if had_active_slot {
+            storage::mark_destroyed(self.pool(), credential_id).await?;
+            storage::record_event(
+                self.pool(),
+                credential_id,
+                None,
+                "destroyed",
+                Some("destroyed"),
+                None,
+            )
+            .await?;
+        }
+        self.sessions
+            .lock()
+            .retain(|_, binding| binding.credential_id != credential_id);
         self.states.write().remove(&credential_id);
         let remaining = storage::list_slots(self.pool()).await?;
         self.has_slots
@@ -1511,6 +1867,11 @@ impl SlotPool {
 
     /// 为所有尚无槽位的凭据批量开槽（管理端显式触发或 auto_provision_existing）。
     pub async fn provision_missing(&self) -> Result<Vec<u64>> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.provision_missing_locked().await
+    }
+
+    async fn provision_missing_locked(&self) -> Result<Vec<u64>> {
         self.ensure_schema().await?;
         let config = self.config();
         if !config.enabled {
@@ -1534,7 +1895,7 @@ impl SlotPool {
             if self.credential_observation(id) == CredentialObservation::Disabled {
                 continue;
             }
-            match self.provision_slot(id).await {
+            match self.provision_slot_locked(id).await {
                 Ok(_) => created.push(id),
                 Err(error) => {
                     tracing::warn!(credential_id = id, error = %error, "批量开槽单条失败");
@@ -1556,6 +1917,11 @@ impl SlotPool {
     ///
     /// 返回需要附带到导入响应里的警告（不阻断导入）。
     pub async fn after_credential_import(&self, credential_id: u64) -> Vec<String> {
+        let _guard = self.reconcile_lock.lock().await;
+        self.after_credential_import_locked(credential_id).await
+    }
+
+    async fn after_credential_import_locked(&self, credential_id: u64) -> Vec<String> {
         let config = self.config();
         if !config.enabled {
             return Vec::new();
@@ -1588,7 +1954,7 @@ impl SlotPool {
             }
         }
         if config.auto_provision_on_import
-            && let Err(error) = self.provision_slot(credential_id).await
+            && let Err(error) = self.provision_slot_locked(credential_id).await
         {
             let message = format!("自动开通槽位失败: {error}");
             tracing::warn!(credential_id, error = %error, "导入后自动开通槽位失败");
@@ -1617,6 +1983,31 @@ mod tests {
                 reason: "b".to_string()
             }
         );
+    }
+
+    #[test]
+    fn slot_resource_names_map_to_credential_ids() {
+        assert_eq!(
+            SlotPool::slot_id_from_name("kiro-slot-12", "kiro-slot"),
+            Some(12)
+        );
+        assert_eq!(
+            SlotPool::slot_id_from_name("kiro-slot-net-12", "kiro-slot-net"),
+            Some(12)
+        );
+        assert_eq!(
+            SlotPool::slot_id_from_name("kiro-slot-net-12", "kiro-slot-net-"),
+            Some(12)
+        );
+        assert_eq!(
+            SlotPool::slot_id_from_name("kiro-slot-abc", "kiro-slot"),
+            None
+        );
+        assert_eq!(
+            SlotPool::slot_id_from_name("other-slot-12", "kiro-slot"),
+            None
+        );
+        assert_eq!(SlotPool::slot_id_from_name("kiro-slot-", "kiro-slot"), None);
     }
 
     #[test]
