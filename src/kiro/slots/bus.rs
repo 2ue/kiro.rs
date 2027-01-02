@@ -108,6 +108,15 @@ impl SlotStreamFrame {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct SlotBusy;
+impl std::fmt::Display for SlotBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("slot daemon is busy")
+    }
+}
+impl std::error::Error for SlotBusy {}
+
 pub struct SlotChatStream {
     lines: ChunkedLineReader<BufReader<Box<dyn tokio::io::AsyncRead + Unpin + Send>>>,
     finished: bool,
@@ -205,6 +214,7 @@ impl SlotBusClient {
         session_id: Option<&str>,
         request: &SlotChatRequest,
         deadline_ms: u64,
+        before_send: impl FnOnce() -> Result<()>,
     ) -> Result<SlotChatStream> {
         let (read_half, mut write_half) = self.connect().await?;
         let body = serde_json::to_vec(request)?;
@@ -221,6 +231,7 @@ impl SlotBusClient {
         if let Some(cli_session) = request.cli_session.as_deref() {
             headers.push(("x-slot-cli-session", cli_session.to_string()));
         }
+        before_send()?;
         write_http_request(
             &mut write_half,
             "POST",
@@ -231,6 +242,9 @@ impl SlotBusClient {
         .await?;
         let mut reader = BufReader::new(read_half);
         let head = read_response_head(&mut reader).await?;
+        if head.status == 503 {
+            return Err(SlotBusy.into());
+        }
         if head.status != 200 {
             let body = read_response_body(&mut reader, &head)
                 .await

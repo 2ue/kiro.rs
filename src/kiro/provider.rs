@@ -13537,6 +13537,21 @@ impl KiroProvider {
             .local_pool_route_state_fresh_for_route(model, route)
     }
 
+    pub(crate) fn local_pool_route_state_for_dispatch(
+        &self,
+        model: Option<&str>,
+        route: &str,
+        budget: &InferenceAttemptBudget,
+    ) -> LocalPoolRouteState {
+        let vm = budget.slot_dispatch.lock().clone();
+        let Some(vm) = vm.filter(|vm| Some(vm.model.as_str()) == model) else {
+            return self.local_pool_route_state_fresh_for_route(model, Some(route));
+        };
+        let slots = vm.pool.candidates(vm.session_key.as_deref());
+        self.token_manager
+            .local_pool_route_state_with_slots(model, Some(route), Some(&slots))
+    }
+
     pub fn dispatch_queue_full_retry_after(&self, model: &str, route: &str) -> Option<u64> {
         self.token_manager
             .dispatch_queue_full_retry_after_for_route(Some(model), Some(route))
@@ -13568,9 +13583,6 @@ impl KiroProvider {
         let mut excluded = budget.empty_turn_credential_ids();
         if let Some(route) = budget.dispatch_route() {
             excluded.extend(self.token_manager.credential_ids_rejecting_route(route));
-        }
-        if budget.vm_enabled_credentials_excluded() {
-            excluded.extend(self.token_manager.vm_enabled_credential_ids());
         }
         excluded
     }
@@ -18733,6 +18745,22 @@ impl KiroProvider {
         let (request_model, conversation_id) =
             Self::extract_dispatch_keys_from_request(request_body);
         let model = dispatch_model_filter.map(str::to_string).or(request_model);
+        let vm = inference_attempt_budget
+            .filter(|_| initial_config.slots.enabled)
+            .and_then(|budget| budget.slot_dispatch.lock().clone())
+            .filter(|vm| {
+                conversation_id.as_deref() == Some(vm.conversation_id.as_str())
+                    && model.as_deref() == Some(vm.model.as_str())
+            });
+        // The shared deadline also covers external dispatch and local rescue.
+        // A longer external wait must not extend a VM queue's local limit.
+        let acquire_mode = if vm.is_some() && initial_config.credential_dispatch_max_wait_secs > 0 {
+            acquire_mode.with_remaining_wait(Duration::from_secs(
+                initial_config.credential_dispatch_max_wait_secs,
+            ))
+        } else {
+            acquire_mode
+        };
         // Credentials whose route rules reject this request route never take it; excluding them
         // up front keeps every later retry, sticky and alternate check route-aware.
         let mut excluded_ids: HashSet<u64> =
@@ -18809,7 +18837,7 @@ impl KiroProvider {
             };
             let acquire_result = self
                 .token_manager
-                .acquire_context_for_dispatch_with_version_and_cooldown_budget(
+                .acquire_dispatch_with_slots(
                     model.as_deref(),
                     conversation_id.as_deref(),
                     &excluded_ids,
@@ -18826,12 +18854,13 @@ impl KiroProvider {
                     Some(&request_kiro_version),
                     inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_deadline),
                     inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_route),
+                    vm.as_deref(),
                 )
                 .await;
             if let Some(budget) = inference_attempt_budget {
                 budget.record_credential_dispatch_elapsed(acquire_started_at.elapsed());
             }
-            let mut ctx = match acquire_result {
+            let (mut ctx, slot_lease) = match acquire_result {
                 Ok(c) => c,
                 Err(e) => {
                     let call_failure_kind = Self::auxiliary_call_failure_kind(&e);
@@ -18874,6 +18903,146 @@ impl KiroProvider {
             let credential_label = self.credential_log_label(ctx.id);
             let credential_context = format!("账号 {}", credential_label);
             let attempt_started_at = Instant::now();
+
+            if let (Some(vm), Some(lease), Some(budget)) =
+                (vm.as_ref(), slot_lease, inference_attempt_budget)
+            {
+                use crate::kiro::slots::{bridge::ModelRejected, bus::SlotBusy};
+                use crate::kiro::token_manager::LocalSchedulerError;
+                apply_account_protection_request_jitter(&initial_config).await;
+                self.apply_upstream_request_pacing(&initial_config).await;
+                let mut sent = false;
+                let mut refused = None;
+                let response =
+                    Box::pin(
+                        vm.open(ctx.id, &ctx.credentials, lease, budget.request_id(), || {
+                            self.token_manager.validate_selected_dispatch(
+                                ctx.id,
+                                model.as_deref(),
+                                budget.dispatch_route(),
+                            )?;
+                            if !self.token_manager.credential_is_vm_enabled(ctx.id)
+                                || !vm.pool.can_send(ctx.id, vm.session_key.as_deref())
+                            {
+                                anyhow::bail!("slot state changed before dispatch");
+                            }
+                            if let Err(rejection) = budget.reserve(
+                                InferenceAttemptKind::LocalCredential,
+                                u32::from(preserve_external_attempt),
+                            ) {
+                                refused = Some(rejection);
+                                anyhow::bail!("slot attempt rejected");
+                            }
+                            budget.attribution().begin_send(
+                                total_send_attempts + 1,
+                                ctx.id,
+                                &credential_label,
+                            );
+                            budget.slot_sent.store(true, Ordering::Release);
+                            sent = true;
+                            Ok(())
+                        }),
+                    )
+                    .await;
+                if let Some(rejection) = refused {
+                    return Err(Self::inference_attempt_rejected_error(rejection, &attempts));
+                }
+                if sent {
+                    total_send_attempts += 1;
+                    budget.record_upstream_header_wait(attempt_started_at.elapsed());
+                }
+                match response {
+                    Ok(response) => {
+                        Self::push_attempt(
+                            &mut attempts,
+                            attempt,
+                            ctx.id,
+                            &credential_label,
+                            Some(response.status()),
+                            "response_headers_received",
+                            None::<&str>,
+                            None::<String>,
+                            attempt_started_at,
+                            model.as_deref(),
+                        );
+                        return Ok(ApiCallResponse {
+                            response,
+                            credential_id: ctx.id,
+                            in_flight_lease: ctx.take_in_flight_lease(),
+                            session_id: conversation_id.clone(),
+                            model: model.clone(),
+                            sticky_bound: ctx.sticky_bound,
+                            fallback_from_sticky: ctx.fallback_from_sticky,
+                            attempts,
+                            started_at: attempt_started_at,
+                        });
+                    }
+                    Err(error) => {
+                        let (kind, reason) = if error.is::<SlotBusy>() {
+                            (LocalSchedulerErrorKind::CapacityUnavailable, "slot_busy")
+                        } else if error.is::<ModelRejected>() {
+                            (
+                                LocalSchedulerErrorKind::NoModelCompatible,
+                                "slot_model_not_supported",
+                            )
+                        } else if !sent {
+                            (
+                                local_scheduler_error_kind(&error)
+                                    .unwrap_or(LocalSchedulerErrorKind::RequestExcludedAll),
+                                "slot_unavailable",
+                            )
+                        } else {
+                            // No evidence of rejection: the daemon may already be
+                            // producing output. Never replay the prompt.
+                            Self::push_attempt(
+                                &mut attempts,
+                                attempt,
+                                ctx.id,
+                                &credential_label,
+                                None,
+                                "fail",
+                                Some("slot_failed"),
+                                None::<String>,
+                                attempt_started_at,
+                                model.as_deref(),
+                            );
+                            return Err(Self::traced_error(
+                                "slot inference failed".to_string(),
+                                &attempts,
+                            ));
+                        };
+                        if sent {
+                            budget.slot_sent.store(false, Ordering::Release);
+                        }
+                        tracing::warn!(
+                            request_id,
+                            credential_id = ctx.id,
+                            reason,
+                            "VM slot not available for request"
+                        );
+                        Self::push_attempt(
+                            &mut attempts,
+                            attempt,
+                            ctx.id,
+                            &credential_label,
+                            None,
+                            if sent { "retry" } else { "skip" },
+                            Some(reason),
+                            None::<String>,
+                            attempt_started_at,
+                            model.as_deref(),
+                        );
+                        self.finish_attempt(&mut ctx);
+                        excluded_ids.insert(ctx.id);
+                        last_scheduler_error_kind = Some(kind);
+                        last_error = Some(LocalSchedulerError::new(kind, reason).into());
+                        if !sent {
+                            next_attempt = next_attempt.saturating_sub(1);
+                        }
+                        continue 'credential_attempt;
+                    }
+                }
+            }
 
             let mut config = initial_config.as_ref().clone();
             config.pin_kiro_version_for_request(request_kiro_version.clone());

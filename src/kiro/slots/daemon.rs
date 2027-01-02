@@ -539,6 +539,7 @@ async fn stream_chat<W: AsyncWriteExt + Unpin>(
     let result = if state.config.engine.eq_ignore_ascii_case("chat") {
         run_chat_engine(&state, &request, &cancel_flag, deadline_ms, writer).await
     } else {
+        let mut prompt_started = false;
         match run_acp_engine(
             &state,
             &request,
@@ -546,10 +547,24 @@ async fn stream_chat<W: AsyncWriteExt + Unpin>(
             &cancel_flag,
             deadline_ms,
             writer,
+            &mut prompt_started,
         )
         .await
         {
             Ok(()) => Ok(()),
+            Err(error) if error.is::<super::bridge::ModelRejected>() => {
+                write_frame(
+                    writer,
+                    &SlotStreamFrame::Error {
+                        kind: "model_not_supported".into(),
+                        message: None,
+                    },
+                )
+                .await
+            }
+            // The ACP prompt may already be running. In particular a broken
+            // UDS writer must not start a second inference via one-shot chat.
+            Err(error) if prompt_started => Err(error),
             Err(error) => {
                 tracing::warn!(error = %error, "ACP 引擎失败，回退 one-shot chat 引擎");
                 run_chat_engine(&state, &request, &cancel_flag, deadline_ms, writer).await
@@ -864,6 +879,13 @@ impl AcpClient {
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(response)) => {
                 if let Some(error) = response.get("error") {
+                    if error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .is_some_and(super::bridge::is_model_rejection)
+                    {
+                        return Err(super::bridge::ModelRejected.into());
+                    }
                     bail!(
                         "ACP {method} 返回错误: {}",
                         error
@@ -932,14 +954,17 @@ impl AcpClient {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| anyhow!("ACP session/new 未返回 sessionId"))?
             .to_string();
-        if !model.trim().is_empty() {
-            let _ = self
+        if !model.trim().is_empty()
+            && let Err(error) = self
                 .request(
                     "session/set_config_option",
                     json!({"sessionId": session_id, "configId": "model", "value": model.trim()}),
                     Duration::from_secs(10),
                 )
-                .await;
+                .await
+            && error.is::<super::bridge::ModelRejected>()
+        {
+            return Err(error);
         }
         if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
             let _ = self
@@ -1012,6 +1037,15 @@ impl AcpClient {
             }
         }
         *self.active_updates.lock() = None;
+        // Notifications and the RPC result have separate channels. Drain
+        // already queued updates when the result wins the final select.
+        if response.is_some() {
+            while let Ok(params) = update_rx.try_recv() {
+                if let Some(update) = params.get("update") {
+                    emit_acp_update(update, writer).await?;
+                }
+            }
+        }
         if cancelled || timed_out {
             self.pending.lock().remove(&id);
             let _ = self
@@ -1252,6 +1286,7 @@ async fn run_acp_engine<W: AsyncWriteExt + Unpin>(
     cancel_flag: &Arc<AtomicBool>,
     deadline_ms: u64,
     writer: &mut W,
+    prompt_started: &mut bool,
 ) -> Result<()> {
     let auth = read_auth_file(&state.config.auth_file)?;
     tracing::debug!(
@@ -1292,6 +1327,7 @@ async fn run_acp_engine<W: AsyncWriteExt + Unpin>(
             .await?;
             created
         };
+        *prompt_started = true;
         client
             .prompt_turn(
                 &acp_session,
@@ -1305,6 +1341,7 @@ async fn run_acp_engine<W: AsyncWriteExt + Unpin>(
     .await;
     if result.is_err() {
         // ACP 子进程可能已死或协议失步：丢弃客户端，下次请求重新 spawn。
+        state.acp_sessions.lock().clear();
         *guard = None;
     }
     result

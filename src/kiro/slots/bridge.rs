@@ -7,18 +7,12 @@
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use axum::{
-    body::Body,
-    http::{StatusCode, header},
-    response::{IntoResponse, Json, Response},
-};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::anthropic::envelope;
-use crate::anthropic::inference_attempt_budget::InferenceAttemptBudget;
 use crate::anthropic::types::MessagesRequest;
 use crate::kiro::slots::bus::{SlotChatRequest, SlotChatStream, SlotStreamFrame};
-use crate::kiro::slots::orchestrator::{SlotPool, SlotSelectionOutcome};
+use crate::kiro::slots::orchestrator::{SlotLease, SlotPool};
 
 /// 判断请求是否属于 M0 槽位域可承接的纯文本流量。
 pub fn can_route_to_slot(request: &MessagesRequest) -> bool {
@@ -355,6 +349,7 @@ impl CliTranslator {
         }
     }
 
+    #[cfg(test)]
     pub fn usage_json(&self) -> Value {
         json!({
             "input_tokens": self.input_tokens.unwrap_or(0),
@@ -363,398 +358,228 @@ impl CliTranslator {
     }
 }
 
-pub fn message_id() -> String {
-    format!("msg_{}", uuid::Uuid::new_v4().simple())
+/// Scoped to the prepared local conversation. Never attach this prompt to a
+/// tool call, a summary subrequest or another forced target sharing its budget.
+pub(crate) struct SlotDispatch {
+    pub pool: Arc<SlotPool>,
+    pub session_key: Option<String>,
+    pub conversation_id: String,
+    pub model: String,
+    request: SlotChatRequest,
+    pub served: AtomicBool,
 }
 
-/// 非流式 Anthropic message 响应体。
-pub fn build_anthropic_message(model: &str, translator: &CliTranslator) -> Value {
-    let mut content = Vec::new();
-    if !translator.text.is_empty() {
-        content.push(json!({"type": "text", "text": translator.text}));
+impl std::fmt::Debug for SlotDispatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotDispatch")
+            .field("model", &self.model)
+            .finish_non_exhaustive()
     }
-    json!({
-        "id": message_id(),
-        "type": "message",
-        "role": "assistant",
-        "model": model,
-        "content": content,
-        "stop_reason": translator.anthropic_stop_reason(),
-        "stop_sequence": null,
-        "usage": translator.usage_json(),
-    })
 }
 
-fn sse(event: &str, data: Value) -> String {
-    format!(
-        "event: {event}\ndata: {}\n\n",
-        serde_json::to_string(&data).unwrap_or_default()
-    )
-}
-
-fn message_start_sse(model: &str, id: &str) -> String {
-    sse(
-        "message_start",
-        json!({
-            "type": "message_start",
-            "message": {
-                "id": id,
-                "type": "message",
-                "role": "assistant",
-                "content": [],
-                "model": model,
-                "stop_reason": null,
-                "stop_sequence": null,
-                "usage": {"input_tokens": 0, "output_tokens": 0},
-            }
-        }),
-    )
-}
-
-fn error_sse(error_type: &str, message: &str) -> String {
-    sse(
-        "error",
-        json!({
-            "type": "error",
-            "error": {"type": error_type, "message": message}
-        }),
-    )
-}
-
-/// 槽位请求租约：保证每次成功打开的槽位对话恰好结算一次（含 SSE 客户端提前断开）。
-struct SlotChatLease {
-    pool: Arc<SlotPool>,
-    credential_id: u64,
-    session_key: Option<String>,
-    settled: bool,
-}
-
-impl SlotChatLease {
-    fn new(pool: &Arc<SlotPool>, credential_id: u64, session_key: Option<&str>) -> Self {
-        Self {
+impl SlotDispatch {
+    pub(crate) fn for_request(
+        pool: &Arc<SlotPool>,
+        payload: &MessagesRequest,
+        route: &str,
+        conversation_id: &str,
+        model: &str,
+    ) -> Option<Arc<Self>> {
+        if !pool.is_enabled() || !pool.has_any_slot() || !can_route_to_slot(payload) {
+            return None;
+        }
+        // ACP reuses a live session's model. Scope the resume key to the route
+        // and serving model, and never put raw user metadata into HTTP headers.
+        let session_key = session_key_from_request(payload).map(|key| {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(format!("{route}\0{model}\0{key}")))
+        });
+        Some(Arc::new(Self {
             pool: pool.clone(),
-            credential_id,
-            session_key: session_key.map(str::to_string),
-            settled: false,
-        }
+            session_key,
+            conversation_id: conversation_id.to_owned(),
+            model: model.to_owned(),
+            served: AtomicBool::new(false),
+            request: SlotChatRequest {
+                prompt: build_prompt(payload).ok()?,
+                cli_session: None,
+                model: crate::model::model_identity::legacy_kiro_wire_model_id(model),
+                effort: effort_from_request(payload),
+                trust_all_tools: true,
+                cwd_policy: "neutral".into(),
+                max_turns: 1,
+            },
+        }))
     }
 
-    fn finish(mut self, cli_session: Option<String>, success: bool, error_kind: Option<String>) {
-        self.settled = true;
-        self.pool.note_chat_outcome(
-            self.credential_id,
-            self.session_key.as_deref(),
-            cli_session,
-            success,
-            error_kind,
-        );
-    }
-}
-
-impl Drop for SlotChatLease {
-    fn drop(&mut self) {
-        if !self.settled {
-            self.pool.note_chat_outcome(
-                self.credential_id,
-                self.session_key.as_deref(),
-                None,
-                false,
-                Some("client_closed".to_string()),
-            );
-        }
-    }
-}
-
-/// 流式响应：边读总线帧边输出 Anthropic SSE。
-struct SseStreamState {
-    stream: SlotChatStream,
-    translator: CliTranslator,
-    lease: Option<SlotChatLease>,
-    text_block_open: bool,
-    finished: bool,
-    pending: Vec<String>,
-}
-
-impl SseStreamState {
-    fn settle_lease(&mut self) {
-        if let Some(lease) = self.lease.take() {
-            let cli_session = self.translator.cli_session.clone();
-            let error_kind = self.translator.error.as_ref().map(|(kind, _)| kind.clone());
-            lease.finish(cli_session, self.translator.error.is_none(), error_kind);
-        }
-    }
-
-    fn open_text_block(&mut self) -> Vec<String> {
-        if self.text_block_open {
-            return Vec::new();
-        }
-        self.text_block_open = true;
-        vec![sse(
-            "content_block_start",
-            json!({
-                "type": "content_block_start",
-                "index": 0,
-                "content_block": {"type": "text", "text": ""}
-            }),
-        )]
-    }
-
-    fn finish_events(&mut self) -> Vec<String> {
-        let mut events = Vec::new();
-        if self.text_block_open {
-            self.text_block_open = false;
-            events.push(sse(
-                "content_block_stop",
-                json!({"type": "content_block_stop", "index": 0}),
-            ));
-        }
-        if let Some((kind, message)) = &self.translator.error {
-            events.push(error_sse(
-                "api_error",
-                &format!(
-                    "slot cli failed: {kind}{}",
-                    message
-                        .as_deref()
-                        .map(|m| format!(" ({m})"))
-                        .unwrap_or_default()
-                ),
-            ));
-            return events;
-        }
-        events.push(sse(
-            "message_delta",
-            json!({
-                "type": "message_delta",
-                "delta": {"stop_reason": self.translator.anthropic_stop_reason(), "stop_sequence": null},
-                "usage": self.translator.usage_json(),
-            }),
-        ));
-        events.push(sse("message_stop", json!({"type": "message_stop"})));
-        events
-    }
-}
-
-fn sse_response_from_stream(
-    stream: SlotChatStream,
-    model: String,
-    lease: Option<SlotChatLease>,
-) -> impl futures::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send {
-    let message_id = message_id();
-    let initial = vec![message_start_sse(&model, &message_id)];
-    let state = SseStreamState {
-        stream,
-        translator: CliTranslator::new(),
-        lease,
-        text_block_open: false,
-        finished: false,
-        pending: initial,
-    };
-    futures::stream::unfold(state, |mut state| async move {
-        loop {
-            if let Some(chunk) = state.pending.pop() {
-                return Some((Ok(bytes::Bytes::from(chunk)), state));
+    pub(crate) async fn open(
+        self: &Arc<Self>,
+        id: u64,
+        credential: &crate::kiro::model::credentials::KiroCredentials,
+        lease: SlotLease,
+        request_id: &str,
+        before_send: impl FnOnce() -> Result<()>,
+    ) -> Result<reqwest::Response> {
+        let key = self.session_key.as_deref();
+        // The daemon's own timer only starts after it has accepted the chat.
+        // Bound the entire bus exchange as well, including missing HTTP headers
+        // and a stream that never sends its final frame.
+        let timeout = self
+            .pool
+            .config()
+            .request_timeout_secs
+            .max(1)
+            .saturating_mul(1000);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout);
+        let client =
+            tokio::time::timeout_at(deadline, self.pool.prepare_chat(id, credential)).await??;
+        let mut chat = self.request.clone();
+        chat.cli_session = self.pool.cli_session_for(id, key);
+        let stream = tokio::time::timeout_at(
+            deadline,
+            client.chat(request_id, key, &chat, timeout, before_send),
+        )
+        .await??;
+        let mut state = SlotResponse {
+            dispatch: self.clone(),
+            id,
+            _lease: lease,
+            deadline,
+            stream,
+            translator: CliTranslator::new(),
+            finished: false,
+        };
+        // Classify an explicit rejection before publishing even SSE headers.
+        // A session id alone is not inference output.
+        let first = state.next_chunk().await?;
+        self.served.store(true, Ordering::Release);
+        let body = futures::stream::unfold((Some(first), state), |(first, mut state)| async move {
+            if let Some(first) = first {
+                return Some((Ok::<_, std::io::Error>(first), (None, state)));
             }
             if state.finished {
                 return None;
             }
-            match state.stream.next_frame().await {
-                Ok(Some(frame)) => {
-                    let mut events = Vec::new();
-                    match &frame {
-                        SlotStreamFrame::Text { text } if !text.is_empty() => {
-                            events.extend(state.open_text_block());
-                            events.push(sse(
-                                "content_block_delta",
-                                json!({
-                                    "type": "content_block_delta",
-                                    "index": 0,
-                                    "delta": {"type": "text_delta", "text": text}
-                                }),
-                            ));
-                        }
-                        SlotStreamFrame::End { .. } | SlotStreamFrame::Error { .. } => {
-                            let mut translator = std::mem::take(&mut state.translator);
-                            translator.ingest(frame);
-                            state.translator = translator;
-                            events.extend(state.finish_events());
-                            state.finished = true;
-                            state.settle_lease();
-                        }
-                        _ => {
-                            let was_error = state.translator.error.is_some();
-                            state.translator.ingest(frame);
-                            if !was_error && state.translator.error.is_some() {
-                                events.extend(state.finish_events());
-                                state.finished = true;
-                                state.settle_lease();
-                            }
-                        }
-                    }
-                    if !events.is_empty() {
-                        state.pending = events.into_iter().rev().collect();
-                    }
-                }
-                Ok(None) => {
-                    state.translator.ingest(SlotStreamFrame::Error {
-                        kind: "stream_closed".to_string(),
-                        message: Some("slot bus stream closed without end frame".to_string()),
-                    });
-                    state.pending = state.finish_events().into_iter().rev().collect();
-                    state.finished = true;
-                    state.settle_lease();
-                }
-                Err(error) => {
-                    state.translator.ingest(SlotStreamFrame::Error {
-                        kind: "bus_error".to_string(),
-                        message: Some(error.to_string()),
-                    });
-                    state.pending = state.finish_events().into_iter().rev().collect();
-                    state.finished = true;
-                    state.settle_lease();
-                }
+            let next = state
+                .next_chunk()
+                .await
+                .map_err(|_| std::io::Error::other("slot stream interrupted"));
+            if next.is_err() {
+                state.finished = true;
             }
-        }
-    })
+            Some((next, (None, state)))
+        });
+        Ok(axum::http::Response::builder()
+            .header("content-type", "application/vnd.amazon.eventstream")
+            .body(reqwest::Body::wrap_stream(body))?
+            .into())
+    }
 }
 
-/// 网关入口：当 slots 启用且请求可承接时，选槽并经总线完成请求。
-///
-/// 返回 `None` 表示继续走现有 HTTP 直连管线（slots 关闭 / 无槽位 / 请求带工具等）。
-pub async fn maybe_handle_slot_request(
-    pool: &Arc<SlotPool>,
-    request: &MessagesRequest,
-    _endpoint: &str,
-    inference_attempt_budget: &InferenceAttemptBudget,
-) -> Option<Response> {
-    if !pool.is_enabled() {
-        return None;
-    }
-    if !can_route_to_slot(request) {
-        return None;
-    }
-    let session_key = session_key_from_request(request);
-    let credential_id = match pool.select_slot(session_key.as_deref()) {
-        SlotSelectionOutcome::NoSlots => {
-            if pool.has_any_slot() {
-                inference_attempt_budget.exclude_vm_enabled_credentials();
-            }
-            return None;
-        }
-        SlotSelectionOutcome::Selected(id) => id,
-        SlotSelectionOutcome::Unavailable { reason } => {
-            tracing::warn!(reason = %reason, "槽位不可调度，回退本地直连");
-            inference_attempt_budget.exclude_vm_enabled_credentials();
-            return None;
-        }
-    };
-    let prompt = match build_prompt(request) {
-        Ok(prompt) => prompt,
-        Err(error) => {
-            return Some(envelope::error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                format!("slot request translation failed: {error}"),
-            ));
-        }
-    };
-    let chat_request = SlotChatRequest {
-        prompt,
-        cli_session: pool.cli_session_for(credential_id, session_key.as_deref()),
-        model: request.model.clone(),
-        effort: effort_from_request(request),
-        trust_all_tools: true,
-        cwd_policy: "neutral".to_string(),
-        max_turns: 1,
-    };
-    let stream = match pool
-        .open_chat(credential_id, chat_request, session_key.as_deref())
-        .await
-    {
-        Ok(stream) => stream,
-        Err(error) => {
-            return Some(envelope::error_response(
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                format!("slot request failed: {error}"),
-            ));
-        }
-    };
+#[derive(Debug)]
+pub(crate) struct ModelRejected;
 
-    let lease = SlotChatLease::new(pool, credential_id, session_key.as_deref());
-    if request.stream {
-        let body = Body::from_stream(sse_response_from_stream(
-            stream,
-            request.model.clone(),
-            Some(lease),
-        ));
-        let mut response = Response::new(body);
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("text/event-stream"),
-        );
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-cache"),
-        );
-        response
-            .headers_mut()
-            .insert("x-kiro-slot", header::HeaderValue::from_static("1"));
-        Some(response)
-    } else {
-        let mut stream = stream;
-        let mut translator = CliTranslator::new();
+pub(crate) fn is_model_rejection(message: &str) -> bool {
+    message.starts_with("The model '") && message.contains("' is not available.")
+}
+
+impl std::fmt::Display for ModelRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("slot rejected the requested model")
+    }
+}
+impl std::error::Error for ModelRejected {}
+
+struct SlotResponse {
+    dispatch: Arc<SlotDispatch>,
+    id: u64,
+    _lease: SlotLease,
+    deadline: tokio::time::Instant,
+    stream: SlotChatStream,
+    translator: CliTranslator,
+    finished: bool,
+}
+
+impl SlotResponse {
+    // Reuse the provider's EventStream decoder so JSON and SSE share accounting,
+    // cancellation, screening, deadline and external pool handling.
+    async fn next_chunk(&mut self) -> Result<bytes::Bytes> {
         loop {
-            match stream.next_frame().await {
-                Ok(Some(frame)) => {
-                    let is_terminal = matches!(
-                        frame,
-                        SlotStreamFrame::End { .. } | SlotStreamFrame::Error { .. }
-                    );
-                    translator.ingest(frame);
-                    if is_terminal {
-                        break;
-                    }
+            let frame = tokio::time::timeout_at(self.deadline, self.stream.next_frame())
+                .await??
+                .ok_or_else(|| anyhow!("slot stream closed before end"))?;
+            let end = matches!(frame, SlotStreamFrame::End { .. });
+            self.translator.ingest(frame);
+            let t = &mut self.translator;
+            if let Some((kind, message)) = &t.error {
+                self.finished = true;
+                self.dispatch.pool.note_chat_outcome(
+                    self.id,
+                    self.dispatch.session_key.as_deref(),
+                    None,
+                    false,
+                );
+                if !self.dispatch.served.load(Ordering::Acquire)
+                    && (kind == "model_not_supported"
+                        || kind == "acp_error"
+                            && message.as_deref().is_some_and(is_model_rejection))
+                {
+                    return Err(ModelRejected.into());
                 }
-                Ok(None) => {
-                    translator.ingest(SlotStreamFrame::Error {
-                        kind: "stream_closed".to_string(),
-                        message: Some("slot bus stream closed without end frame".to_string()),
-                    });
-                    break;
-                }
-                Err(error) => {
-                    translator.ingest(SlotStreamFrame::Error {
-                        kind: "bus_error".to_string(),
-                        message: Some(error.to_string()),
-                    });
-                    break;
-                }
+                return Err(anyhow!("slot inference failed"));
             }
+            let event = |name: &str, data: Value| {
+                crate::kiro::parser::frame::encode_frame(
+                    "event",
+                    &[(":event-type", name)],
+                    &serde_json::to_vec(&data).expect("valid event"),
+                )
+            };
+            let bytes = if !t.text.is_empty() {
+                event(
+                    "assistantResponseEvent",
+                    json!({"content":std::mem::take(&mut t.text)}),
+                )
+            } else if !t.thinking.is_empty() {
+                event(
+                    "reasoningContentEvent",
+                    json!({"text":std::mem::take(&mut t.thinking)}),
+                )
+            } else if end {
+                self.finished = true;
+                self.dispatch.pool.note_chat_outcome(
+                    self.id,
+                    self.dispatch.session_key.as_deref(),
+                    t.cli_session.take(),
+                    true,
+                );
+                // End is authoritative even if the CLI has no usage figures.
+                let mut metadata = json!({});
+                if t.input_tokens.is_some() || t.output_tokens.is_some() {
+                    metadata["tokenUsage"] = json!({"uncachedInputTokens":t.input_tokens.unwrap_or_default().min(i32::MAX as u64),
+                        "outputTokens":t.output_tokens.unwrap_or_default().min(i32::MAX as u64)});
+                }
+                let stop = t.anthropic_stop_reason();
+                if stop == "refusal" {
+                    metadata["stopReason"] = json!("CONTENT_FILTERED");
+                }
+                let mut result = event("metadataEvent", metadata);
+                if let Some(credits) = t.credits {
+                    result.extend(event("meteringEvent", json!({"usage":credits})));
+                }
+                if stop == "max_tokens" {
+                    result.extend(crate::kiro::parser::frame::encode_frame(
+                        "exception",
+                        &[(":exception-type", "ContentLengthExceededException")],
+                        b"{}",
+                    ));
+                }
+                result
+            } else {
+                continue;
+            };
+            return Ok(bytes.into());
         }
-        lease.finish(
-            translator.cli_session.clone(),
-            translator.error.is_none(),
-            translator.error.as_ref().map(|(kind, _)| kind.clone()),
-        );
-        if let Some((kind, message)) = &translator.error {
-            return Some(envelope::error_response(
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                format!(
-                    "slot cli failed: {kind}{}",
-                    message
-                        .as_deref()
-                        .map(|m| format!(" ({m})"))
-                        .unwrap_or_default()
-                ),
-            ));
-        }
-        let body = build_anthropic_message(&request.model, &translator);
-        let mut response = Json(body).into_response();
-        response
-            .headers_mut()
-            .insert("x-kiro-slot", header::HeaderValue::from_static("1"));
-        Some(response)
     }
 }
 
@@ -769,7 +594,6 @@ impl CliTranslator {
 mod tests {
     use super::*;
     use crate::anthropic::types::{Message, Metadata};
-    use futures::StreamExt;
 
     fn plain_request(text: &str) -> MessagesRequest {
         MessagesRequest {
@@ -890,10 +714,6 @@ mod tests {
         assert_eq!(translator.cli_session.as_deref(), Some("sess_123"));
         assert_eq!(translator.anthropic_stop_reason(), "end_turn");
         assert!(translator.error.is_none());
-        let message = build_anthropic_message("claude-sonnet", &translator);
-        assert_eq!(message["content"][0]["text"], "OK-1");
-        assert_eq!(message["stop_reason"], "end_turn");
-        assert_eq!(message["role"], "assistant");
     }
 
     #[test]
@@ -956,42 +776,5 @@ mod tests {
         assert_eq!(translator.anthropic_stop_reason(), "max_tokens");
         translator.stop_reason = Some("cancelled".to_string());
         assert_eq!(translator.anthropic_stop_reason(), "end_turn");
-    }
-
-    #[tokio::test]
-    async fn sse_stream_emits_anthropic_event_sequence() {
-        use crate::kiro::slots::bus::{SlotStreamFrame, encode_chunked_frames};
-        let frames = vec![
-            SlotStreamFrame::Text {
-                text: "hel".to_string(),
-            },
-            SlotStreamFrame::Text {
-                text: "lo".to_string(),
-            },
-            SlotStreamFrame::End {
-                cli_exit_code: 0,
-                cli_session: None,
-                stop_reason: Some("end_turn".to_string()),
-            },
-        ];
-        let raw = format!(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{}",
-            String::from_utf8(encode_chunked_frames(&frames)).unwrap()
-        );
-        let stream = crate::kiro::slots::bus::test_stream_from_chunked(raw.into_bytes());
-        let body_stream = sse_response_from_stream(stream, "claude-sonnet".to_string(), None);
-        let chunks: Vec<_> = body_stream.collect().await;
-        let mut text = String::new();
-        for chunk in chunks {
-            text.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
-        }
-        assert!(text.contains("event: message_start"));
-        assert!(text.contains("\"type\":\"content_block_start\""));
-        assert!(text.contains("\"text\":\"hel\""));
-        assert!(text.contains("\"text\":\"lo\""));
-        assert!(text.contains("\"type\":\"content_block_stop\""));
-        assert!(text.contains("event: message_delta"));
-        assert!(text.contains("\"stop_reason\":\"end_turn\""));
-        assert!(text.contains("event: message_stop"));
     }
 }

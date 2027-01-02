@@ -23,7 +23,7 @@ use crate::model::config::SlotsConfig;
 use crate::storage::kiro_api_keys::StoredKiroApiKey;
 use crate::storage::postgres::{PostgresStore, ProxyResourceRow};
 
-use super::bus::{SlotBusClient, SlotChatRequest, SlotChatStream, SlotHealth};
+use super::bus::{SlotBusClient, SlotHealth};
 use super::daemon::SlotAuthFile;
 use super::docker::{ContainerSpec, DockerApi, DockerClient};
 use super::keys::{self, KeyRotationOutcome, SlotKeySelection};
@@ -40,20 +40,8 @@ pub const SLOT_LIFECYCLE_RUNNING: &str = "running";
 pub const SLOT_LIFECYCLE_DEGRADED: &str = "degraded";
 pub const SLOT_LIFECYCLE_STOPPED: &str = "stopped";
 
-/// 槽位选择结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SlotSelectionOutcome {
-    /// 池里没有任何槽位（slots 关闭或未开槽）：请求继续走直连域。
-    NoSlots,
-    /// 选中某个槽位（credential_id）。
-    Selected(u64),
-    /// 有槽位但当前都不可调度：返回 503，不静默回落直连域。
-    Unavailable { reason: String },
-}
-
 #[derive(Debug, Clone)]
 pub struct SlotRuntimeState {
-    pub credential_id: u64,
     pub name: String,
     pub desired_state: SlotDesiredState,
     pub container: ContainerObservation,
@@ -106,6 +94,32 @@ pub struct SlotSummary {
     pub in_flight: u32,
 }
 
+/// Extra admission constraints for a plain text request. The shared scheduler
+/// still owns model, route, proxy, quota, priority and queue decisions.
+#[derive(Default)]
+pub(crate) struct SlotCandidates {
+    pub blocked: HashSet<u64>,
+    pub busy: HashSet<u64>,
+    pub sticky: Option<u64>,
+}
+
+/// Reserved under the scheduler's selection gate. Cancellation at any await,
+/// including token refresh, UDS connect or streaming, returns the capacity.
+pub(crate) struct SlotLease {
+    pool: Arc<SlotPool>,
+    id: u64,
+}
+
+impl Drop for SlotLease {
+    fn drop(&mut self) {
+        if let Some(state) = self.pool.states.write().get_mut(&self.id) {
+            state.in_flight = state.in_flight.saturating_sub(1);
+            state.updated_at = Utc::now();
+        }
+        self.pool.token_manager.notify_dispatch_state_changed();
+    }
+}
+
 pub struct SlotPool {
     token_manager: Arc<MultiTokenManager>,
     postgres_store: Arc<PostgresStore>,
@@ -139,11 +153,11 @@ impl SlotPool {
     }
 
     pub fn config(&self) -> SlotsConfig {
-        self.token_manager.runtime_config().slots
+        self.token_manager.runtime_config_snapshot().slots.clone()
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.config().enabled
+        self.token_manager.runtime_config_snapshot().slots.enabled
     }
 
     pub fn has_any_slot(&self) -> bool {
@@ -472,6 +486,7 @@ impl SlotPool {
         config: &SlotsConfig,
         credential_id: u64,
         credential: &KiroCredentials,
+        token_prepared: bool,
     ) -> Result<SlotAuthFile> {
         if credential.is_api_key_credential() {
             let raw = credential
@@ -535,12 +550,19 @@ impl SlotPool {
         }
         // 回退：OAuth access token 由 daemon 在 ACP `--auth-method client` 下应答
         // `_kiro/auth/getAccessToken` 注入，不需要 ksk_ key。
-        let context = self
-            .token_manager
-            .acquire_context_for_credential(credential_id)
-            .await
-            .with_context(|| format!("获取凭据 {credential_id} 的 OAuth 上下文失败"))?;
-        let current = context.credentials;
+        // Dispatched requests already refreshed their token under the request's
+        // auxiliary budget. Provisioning and background sync still need a refresh.
+        let context;
+        let current = if token_prepared {
+            credential
+        } else {
+            context = self
+                .token_manager
+                .acquire_context_for_credential(credential_id)
+                .await
+                .with_context(|| format!("获取凭据 {credential_id} 的 OAuth 上下文失败"))?;
+            &context.credentials
+        };
         let access_token = current
             .access_token
             .as_deref()
@@ -570,15 +592,24 @@ impl SlotPool {
         std::fs::create_dir_all(&dir)
             .with_context(|| format!("创建槽位状态目录失败: {}", dir.display()))?;
         let path = dir.join("auth.json");
-        let temp = dir.join("auth.json.tmp");
+        let temp = dir.join(format!("auth-{}.tmp", uuid::Uuid::new_v4()));
         let bytes = serde_json::to_vec_pretty(auth)?;
-        std::fs::write(&temp, &bytes)?;
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        std::fs::rename(&temp, &path)?;
+        let mut file = options.open(&temp)?;
+        if let Err(error) = file
+            .write_all(&bytes)
+            .and_then(|()| std::fs::rename(&temp, &path))
+        {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -589,7 +620,7 @@ impl SlotPool {
             bail!("凭据不存在: {credential_id}");
         };
         let auth = self
-            .resolve_auth_file(&config, credential_id, &credential)
+            .resolve_auth_file(&config, credential_id, &credential, false)
             .await?;
         self.write_auth_file(&config, credential_id, &auth)?;
         Ok(())
@@ -687,7 +718,7 @@ impl SlotPool {
 
         // 认证材料先落盘（0600 状态卷），容器启动后 daemon 读取。
         match self
-            .resolve_auth_file(&config, credential_id, &credential)
+            .resolve_auth_file(&config, credential_id, &credential, false)
             .await
         {
             Ok(auth) => {
@@ -882,7 +913,7 @@ impl SlotPool {
         }
     }
 
-    async fn refresh_states_from_db(&self) -> Result<()> {
+    pub(crate) async fn refresh_states_from_db(&self) -> Result<()> {
         let slots = storage::list_slots(self.pool()).await?;
         self.has_slots.store(!slots.is_empty(), Ordering::Relaxed);
         let mut states = self.states.write();
@@ -902,7 +933,6 @@ impl SlotPool {
             let entry = states
                 .entry(slot.credential_id)
                 .or_insert_with(|| SlotRuntimeState {
-                    credential_id: slot.credential_id,
                     name: slot.name.clone(),
                     desired_state: SlotDesiredState::parse(&slot.desired_state)
                         .unwrap_or(SlotDesiredState::On),
@@ -1350,7 +1380,6 @@ impl SlotPool {
             let entry = states
                 .entry(slot.credential_id)
                 .or_insert_with(|| SlotRuntimeState {
-                    credential_id: slot.credential_id,
                     name: slot.name.clone(),
                     desired_state,
                     container: container.clone(),
@@ -1381,49 +1410,83 @@ impl SlotPool {
         Ok(())
     }
 
-    /// 选中一个可调度的槽位（新会话只允许 On；粘性会话允许 Restricted）。
-    pub fn select_slot(&self, session_key: Option<&str>) -> SlotSelectionOutcome {
+    fn sticky_id(&self, key: Option<&str>) -> Option<u64> {
+        let key = key?;
+        let ttl = self
+            .token_manager
+            .runtime_config_snapshot()
+            .slots
+            .session_ttl_secs
+            .max(60) as i64;
+        let sessions = self.sessions.lock();
+        let binding = sessions.get(key)?;
+        ((Utc::now() - binding.last_used_at).num_seconds() < ttl).then_some(binding.credential_id)
+    }
+
+    pub(crate) fn candidates(&self, key: Option<&str>) -> SlotCandidates {
+        let sticky = self.sticky_id(key);
         let config = self.config();
+        let mut candidates = SlotCandidates {
+            sticky,
+            ..Default::default()
+        };
+        let vm_ids = self.token_manager.vm_enabled_credential_ids();
         let states = self.states.read();
-        if states.is_empty() {
-            return SlotSelectionOutcome::NoSlots;
-        }
-        let ttl_secs = config.session_ttl_secs.max(60) as i64;
-        let now = Utc::now();
-        {
-            let mut sessions = self.sessions.lock();
-            sessions.retain(|_, binding| (now - binding.last_used_at).num_seconds() < ttl_secs);
-            if let Some(key) = session_key
-                && let Some(binding) = sessions.get_mut(key)
-                && let Some(state) = states.get(&binding.credential_id)
-                && state.decision.allows_sticky_session()
-                && self.credential_vm_enabled(binding.credential_id)
-            {
-                binding.last_used_at = now;
-                return SlotSelectionOutcome::Selected(binding.credential_id);
+        for id in vm_ids {
+            match states.get(&id) {
+                Some(state)
+                    if config.enabled
+                        && state.desired_state == SlotDesiredState::On
+                        && (state.decision.allows_new_session()
+                            || (sticky == Some(id) && state.decision.allows_sticky_session())) =>
+                {
+                    if state.in_flight >= config.max_concurrent_per_slot.max(1) {
+                        candidates.busy.insert(id);
+                    }
+                }
+                _ => {
+                    candidates.blocked.insert(id);
+                }
             }
         }
-        let mut candidates: Vec<&SlotRuntimeState> = states
-            .values()
-            .filter(|state| {
-                state.decision.allows_new_session()
-                    && self.credential_vm_enabled(state.credential_id)
+        candidates
+    }
+
+    pub(crate) fn can_send(&self, id: u64, key: Option<&str>) -> bool {
+        let sticky = self.sticky_id(key) == Some(id);
+        self.is_enabled()
+            && self.states.read().get(&id).is_some_and(|s| {
+                s.desired_state == SlotDesiredState::On
+                    && (s.decision.allows_new_session()
+                        || sticky && s.decision.allows_sticky_session())
             })
-            .collect();
-        if candidates.is_empty() {
-            let reason = states
-                .values()
-                .next()
-                .and_then(|state| state.decision.reason_string().map(str::to_string))
-                .unwrap_or_else(|| "no_schedulable_slot".to_string());
-            return SlotSelectionOutcome::Unavailable { reason };
+    }
+    pub(crate) fn reserve(self: &Arc<Self>, id: u64, key: Option<&str>) -> Option<SlotLease> {
+        let config = self.config();
+        let sticky = self.sticky_id(key) == Some(id);
+        let mut states = self.states.write();
+        let state = states.get_mut(&id)?;
+        if !config.enabled
+            || state.desired_state != SlotDesiredState::On
+            || !(state.decision.allows_new_session()
+                || sticky && state.decision.allows_sticky_session())
+            || state.in_flight >= config.max_concurrent_per_slot.max(1)
+        {
+            return None;
         }
-        candidates.sort_by_key(|state| (state.in_flight, state.credential_id));
-        SlotSelectionOutcome::Selected(candidates[0].credential_id)
+        state.in_flight += 1;
+        state.updated_at = Utc::now();
+        Some(SlotLease {
+            pool: self.clone(),
+            id,
+        })
     }
 
     pub fn cli_session_for(&self, credential_id: u64, session_key: Option<&str>) -> Option<String> {
         let key = session_key?;
+        if self.sticky_id(Some(key)) != Some(credential_id) {
+            return None;
+        }
         let sessions = self.sessions.lock();
         let binding = sessions.get(key)?;
         (binding.credential_id == credential_id)
@@ -1431,86 +1494,38 @@ impl SlotPool {
             .flatten()
     }
 
-    /// 打开一次槽位对话（经 UDS 总线 `/internal/v1/chat`）。
-    pub async fn open_chat(
+    pub(crate) async fn prepare_chat(
         &self,
         credential_id: u64,
-        request: SlotChatRequest,
-        session_key: Option<&str>,
-    ) -> Result<SlotChatStream> {
+        credential: &KiroCredentials,
+    ) -> Result<SlotBusClient> {
         let config = self.config();
-        if !config.enabled {
-            bail!("slots.enabled=false");
-        }
         self.ensure_schema().await?;
         let slot = storage::get_slot(self.pool(), credential_id)
             .await?
-            .filter(|slot| slot.deleted_at.is_none())
-            .ok_or_else(|| anyhow!("槽位不存在: {credential_id}"))?;
-        // 请求前推送最新认证材料（OAuth token 可能刚刷新过）。
-        self.push_auth(credential_id).await?;
-        let client = self.bus_client(&config, credential_id)?;
-        let deadline_ms = config.request_timeout_secs.max(30) * 1000;
-        let request_id = uuid::Uuid::new_v4().to_string();
+            .filter(|slot| slot.deleted_at.is_none() && slot.desired_state == "on")
+            .ok_or_else(|| anyhow!("槽位不可用: {credential_id}"))?;
+        if !config.enabled
+            || !credential.is_vm_enabled()
+            || slot.egress_proxy_resource_id != credential.proxy_resource_id
+            || (config.require_egress_proxy && slot.egress_proxy_resource_id.is_none())
         {
-            let mut states = self.states.write();
-            if let Some(state) = states.get_mut(&credential_id) {
-                state.in_flight = state.in_flight.saturating_add(1);
-                state.updated_at = Utc::now();
-            }
+            bail!("槽位出口或开关已变更");
         }
-        match client
-            .chat(&request_id, session_key, &request, deadline_ms)
-            .await
-        {
-            Ok(stream) => {
-                if let Some(key) = session_key {
-                    let mut sessions = self.sessions.lock();
-                    let binding = sessions
-                        .entry(key.to_string())
-                        .or_insert(SlotSessionBinding {
-                            credential_id,
-                            cli_session: request.cli_session.clone(),
-                            soft_failures: 0,
-                            last_used_at: Utc::now(),
-                        });
-                    binding.credential_id = credential_id;
-                    if request.cli_session.is_some() {
-                        binding.cli_session = request.cli_session.clone();
-                    }
-                    binding.last_used_at = Utc::now();
-                }
-                Ok(stream)
-            }
-            Err(error) => {
-                self.note_chat_outcome(
-                    credential_id,
-                    session_key,
-                    None,
-                    false,
-                    Some("bus_connect_failed".to_string()),
-                );
-                Err(error).with_context(|| format!("槽位 {} 总线请求失败", slot.name))
-            }
-        }
+        let auth = self
+            .resolve_auth_file(&config, credential_id, credential, true)
+            .await?;
+        self.write_auth_file(&config, credential_id, &auth)?;
+        self.bus_client(&config, credential_id)
     }
 
-    /// 记录一次对话结果：更新会话粘性绑定与软失败计数。
-    pub fn note_chat_outcome(
+    pub(crate) fn note_chat_outcome(
         &self,
         credential_id: u64,
         session_key: Option<&str>,
         cli_session: Option<String>,
         success: bool,
-        _error_kind: Option<String>,
     ) {
-        {
-            let mut states = self.states.write();
-            if let Some(state) = states.get_mut(&credential_id) {
-                state.in_flight = state.in_flight.saturating_sub(1);
-                state.updated_at = Utc::now();
-            }
-        }
         let Some(key) = session_key else { return };
         let mut sessions = self.sessions.lock();
         if success {
@@ -1522,13 +1537,19 @@ impl SlotPool {
                     soft_failures: 0,
                     last_used_at: Utc::now(),
                 });
+            if binding.credential_id != credential_id {
+                binding.cli_session = None;
+            }
             binding.credential_id = credential_id;
             if let Some(session) = cli_session {
                 binding.cli_session = Some(session);
             }
             binding.soft_failures = 0;
             binding.last_used_at = Utc::now();
-        } else if let Some(binding) = sessions.get_mut(key) {
+        } else if let Some(binding) = sessions
+            .get_mut(key)
+            .filter(|b| b.credential_id == credential_id)
+        {
             binding.soft_failures = binding.soft_failures.saturating_add(1);
             binding.last_used_at = Utc::now();
             if binding.soft_failures >= 2 {
@@ -1967,23 +1988,6 @@ impl SlotPool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn slot_selection_outcome_shapes() {
-        assert_eq!(SlotSelectionOutcome::NoSlots, SlotSelectionOutcome::NoSlots);
-        assert_eq!(
-            SlotSelectionOutcome::Selected(3),
-            SlotSelectionOutcome::Selected(3)
-        );
-        assert_ne!(
-            SlotSelectionOutcome::Unavailable {
-                reason: "a".to_string()
-            },
-            SlotSelectionOutcome::Unavailable {
-                reason: "b".to_string()
-            }
-        );
-    }
 
     #[test]
     fn slot_resource_names_map_to_credential_ids() {

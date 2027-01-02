@@ -24,22 +24,50 @@
 
 ### 请求链路
 
-```
-Anthropic /v1/messages（纯文本无工具）
-  → handlers::post_messages_inner_impl 拿到 runtime_config 后
-  → bridge::maybe_handle_slot_request(&SlotPool, &payload, &endpoint)
-      ├─ slots 关闭 / 无任何槽位 / 请求带 tools 或非文本块 → None（继续现有直连管线）
-      ├─ 有槽位但全部不可调度 → 503 overloaded_error（不静默回落直连）
-      └─ 选中槽位 credential_id
-          → SlotPool::open_chat（会话粘性、并发闸、请求前刷新 auth.json）
-          → UDS HTTP POST /internal/v1/chat（Bearer slot token）
-          → 容器内 slot-daemon → 官方 kiro-cli（ACP 常驻或 chat one-shot）
-          → chunked NDJSON SlotStreamFrame 回传
-          → 网关侧 CliTranslator 归一化 → Anthropic JSON / SSE 响应（带 x-kiro-slot: 1）
+网关先检查入口和池策略。指定外部直连或禁止本地的请求按各自的策略处理。其余请求在解析本地目标模型后，使用共享调度器同时选择账号和传输方式。
+
+```text
+Messages 请求
+  → 路由策略、模型映射、内容检查
+  → 本地预检和账号调度
+      ├─ 纯文本、已启用 VM 且有槽位 → 预留账号和槽位，刷新认证文件，经 UDS 发给槽位
+      ├─ 非 VM 账号、工具或非文本请求、VM 关闭或未开槽 → 现有本地 HTTP 通道
+      └─ 无可用候选 → 按配置进入本地队列、交给外部池或返回错误
+  → 本地两种通道共用 Kiro EventStream 解码、用量记录和 Anthropic JSON / SSE 输出
 ```
 
-带工具/图片/tool_use/tool_result 的请求保持走现有 HTTP 直连管线（A3 无工具分流），
-避免工具回传语义未闭环前破坏客户端工具循环。
+| 条件 | 行为 |
+|---|---|
+| 账号有模型白名单或黑名单 | 账号白名单为空时继承订阅等级清单，两者均为空时不限制模型。黑名单模式只排除列出的模型。两种模式均受有效的已验证模型目录约束 |
+| 账号限制入口 | 同时检查本地池和账号的路由规则。会话绑定不能放宽规则。CLI 会话按入口和实际模型隔离 |
+| 槽位处于 restricted | 仅允许已有且未过期的同账号绑定。off、unschedulable、已销毁及缺少必需代理的槽位不发送推理 |
+| 本地已有可用候选 | 使用配置的负载均衡、fast、优先级、冷却、RPM 和并发限制。排队唤醒后重新检查，发送前再次验证账号 |
+| 所有启用的本地账号均不支持模型 | 开启 `fallbackOnUnsupportedModel` 时，匹配的外部池直接接收请求。本地不等待容量，也不发送推理。所有本地账号均禁用时使用 `fallbackOnNoAvailableCredentials` |
+| 本地占满且允许立即溢出 | 开启 `localPoolPreflightEnabled` 和 `fallbackOnLocalCapacityExhausted` 时，符合原请求模型、入口和请求体模式的外部池可直接接收，外部池执行自己的排队策略 |
+| 外部池不匹配或不允许立即溢出 | 本地存在能恢复的容量时按本地等待上限和队列容量排队。队满、超时、禁用、冷却和无匹配模型分别受对应策略控制。无匹配模型不会等并发释放 |
+| 槽位明确拒绝模型、返回繁忙或连接前失败 | 在请求内排除此账号，尝试其余本地账号，再按失败原因及发送预算决定是否交给外部池。外部池收到原请求的模型 |
+| 已发送且结果不确定，或已产生输出后断流 | 结束本次请求，防止隐式重发。断开连接会释放网关的槽位和调度租约 |
+| 守护进程无响应 | 网关在准备认证、等待总线响应头和读取帧时共用一次 `slots.requestTimeoutSecs` 限时。超时后释放网关容量，两端各自执行超时控制 |
+
+### 调度回归测试
+
+在 Unix 上配置专用的 `KIRO_RS_TEST_POSTGRES_URL` 和 `KIRO_RS_TEST_REDIS_URL`。测试使用隔离的数据库 schema、Redis 前缀、临时 Unix socket 和本机 HTTP 服务，模拟 CLI 及外部池。测试不需要启动 Docker 编排器。
+
+```sh
+KIRO_RS_REQUIRE_STORAGE_TESTS=1 cargo test --locked --bin kiro-rs -- '::vm_dispatch::' 'kiro::slots::' --test-threads=4
+```
+
+`src/anthropic/handlers/tests/vm_dispatch.rs` 从真实 Messages 路由发起请求。断言依据实际总线请求、HTTP 上游计数和请求用量记录。关键场景的预期结果如下。
+
+| 场景 | 验证点 |
+|---|---|
+| 两个账号各四种模型配置，四种入口授权组合，流式和非流式各一遍 | 共 128 次请求。56 次命中有权限的本地账号，72 次仅外部池有发送记录 |
+| 8 个 fast 为 10 的 FREE 账号允许 Haiku 和 auto，5 个 PRO 账号允许 Sonnet 5 和 Opus 5.5 | 禁用 PRO 后，后两个模型的每次请求本地发送 0 次，外部发送 1 次 |
+| 两个槽位各允许并发 2，同时提交 12 次请求并保持本地占用 | 每个槽位各收到 2 次请求，另外 8 次进入外部池。取消和释放后本地可再次接单 |
+| 关闭立即溢出，在 Redis 全局并发上限为 1 时提交两次请求 | Redis 先记录 1 个在途、1 个排队。释放后两个请求均由本地完成，在途和排队计数均归零 |
+| 真实 slot-daemon 配合模拟 ACP 子进程 | 检查多段文本、SSE 起止事件、会话创建或模型设置拒绝时的实际 prompt 数量 |
+
+这里的本地发送指网关发往槽位或本地 HTTP 上游的推理请求。守护进程收到请求后仍可能在执行 prompt 前拒绝模型。测试不验证第三方账号实时权限、真实代理连通性或线上吞吐量。
 
 ### 槽位状态机
 
