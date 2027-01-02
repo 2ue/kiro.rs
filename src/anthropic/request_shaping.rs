@@ -5,6 +5,9 @@
 //! upstream model, because their whole point is fingerprinting whoever generated them. Both
 //! hold whether or not the forced mapping is enabled, so they live here and every
 //! `/v1/messages` request goes through them.
+//!
+//! cctest 100: `knowledge` (cutoff fact) and `model_attribution` (integer-sequence probes)
+//! read these shaped requests. Always on for `/v1/messages`.
 
 use serde_json::json;
 

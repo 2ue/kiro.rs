@@ -135,6 +135,10 @@ fn generate_thinking_prefix(
 
 /// 强制模型收敛时，目标模型（4.5 系）只理解明确的思考长度：adaptive / effort 换算成 enabled 和长度，
 /// 外显模型名带 `-thinking` 时按客户端要求输出可见思考。
+///
+/// cctest 100: `signature_proto` / `stream_structure` need the upstream to emit thinking;
+/// this prefix asks the converged target for it. Switch: `forcedModelMapping.enabled`
+/// (plus `promptInjection.defaults.thinkingControls` / `thinkingOutputPolicy`).
 fn forced_thinking_prefix(
     req: &MessagesRequest,
     forced: &crate::anthropic::forced_model::ForcedTarget,

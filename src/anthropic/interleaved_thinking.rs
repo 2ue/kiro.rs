@@ -30,6 +30,10 @@ struct HeldText {
 }
 
 /// 流式过滤器：把紧邻 tool_use 之前的 text 块改写为空 thinking 块。
+///
+/// cctest 100: `stream_structure` expects the official interleaved shape — text
+/// before a tool call arrives as an empty thinking block. Switch:
+/// `forcedModelMapping.interleavedTextAsThinking` (default on).
 pub(crate) struct InterleavedTextAsThinking {
     held: Option<HeldText>,
     /// `display: "updates"`: the converted block keeps the text as a progress update instead of
