@@ -255,6 +255,7 @@ pub struct AccountOverrides {
     pub usage_projection_output_uplift_percent: Option<u32>,
     /// 上游非流式响应缺少官方字段时补齐（`stop_details`、`container`、
     /// `diagnostics`、`usage` 的明细计数）。只补缺失字段，完整响应原样透传。
+    /// cctest 100: `stream_structure`（流式侧同时补官方字段与 ping 保活）。
     #[serde(default)]
     pub fill_message_shape: Option<bool>,
     /// 上游 SSE 用 `event:name` / `data:{...}`（冒号后无空格）时补成标准
@@ -269,16 +270,20 @@ pub struct AccountOverrides {
     pub same_pool_retry_count: Option<u32>,
     /// 上游给的 thinking 签名解不出标准信封时，改成本地按同样布局铸的签名。
     /// 不开这个开关的账号，签名原样透传。
+    /// cctest 100: `signature_proto` / `stream_structure`（上游不产 thinking 时合成带签名的
+    /// 前导 thinking block）。
     #[serde(default)]
     pub substitute_thinking_signature: Option<bool>,
     /// 上游不接受 `document` 内容块时，把文档改写成同样内容文本块再发。
     /// 不开这个开关的账号，内容块原样透传。
+    /// cctest 100: `doc_recognition`（PDF 文本提取）。
     #[serde(default)]
     pub degrade_document_blocks: Option<bool>,
     #[serde(default)]
     pub model_min_max_tokens: Option<Vec<crate::platform::registry::compat::ModelMinMaxTokensRule>>,
     /// 上游模型把自己的产品名当作身世时，改写成官方身份。只改写自称句，
     /// 正文、代码和引用不受影响。不开这个开关的账号，文本原样透传。
+    /// cctest 100: `model_attribution`。
     #[serde(default)]
     pub identity_guard: Option<bool>,
     /// 可见文本里带 `antml:` 命名空间时，按官方网关的做法去掉前缀。

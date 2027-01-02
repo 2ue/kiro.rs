@@ -5,6 +5,9 @@
 //! the identity the API presents, leaving code, quotations, and ordinary prose
 //! that merely mentions the name untouched: a sentence is only rewritten when it
 //! speaks about the assistant itself.
+//!
+//! cctest 100: `model_attribution` reads the self-description. Switch: account
+//! override `identityGuard`.
 
 use std::sync::OnceLock;
 
