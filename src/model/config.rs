@@ -6795,6 +6795,16 @@ impl Config {
         }
         self.resolve_default_endpoint()
     }
+
+    /// 解析凭据对外使用的上游协议身份（CLI/IDE 族与 wire 版本）。
+    pub fn resolve_protocol_for_credentials(
+        &self,
+        credentials: &crate::kiro::model::credentials::KiroCredentials,
+    ) -> crate::kiro::endpoint::KiroProtocol {
+        let endpoint = self.resolve_endpoint_for_credentials(credentials);
+        crate::kiro::endpoint::protocol_for_endpoint_name(&endpoint, credentials)
+            .unwrap_or(crate::kiro::endpoint::KiroProtocol::IdeLegacy)
+    }
 }
 
 fn default_kiro_version() -> String {

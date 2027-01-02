@@ -31,21 +31,8 @@ pub struct AccountIdentityProfile {
 impl AccountIdentityProfile {
     pub fn from_credentials(credentials: &KiroCredentials, config: &Config) -> Self {
         let resolution = resolve_from_credentials(credentials, config);
-        let endpoint = credentials
-            .endpoint
-            .as_deref()
-            .unwrap_or(&config.default_endpoint)
-            .to_string();
-        let (ua_profile, tls_profile) = match endpoint.as_str() {
-            "cli" => (
-                "kiro-cli-rust-1.3.15-streaming-0.1.16551",
-                tls_profile_name(config.tls_backend),
-            ),
-            _ => (
-                "kiro-ide-js-1.0.34-codewhispererstreaming",
-                tls_profile_name(config.tls_backend),
-            ),
-        };
+        let endpoint = config.resolve_endpoint_for_credentials(credentials);
+        let protocol = config.resolve_protocol_for_credentials(credentials);
 
         Self {
             credential_id: credentials.id,
@@ -59,8 +46,8 @@ impl AccountIdentityProfile {
             api_region: credentials.effective_api_region(config).to_string(),
             endpoint,
             proxy_resource_id: credentials.proxy_resource_id,
-            ua_profile,
-            tls_profile,
+            ua_profile: protocol.ua_profile(),
+            tls_profile: tls_profile_name(config.tls_backend),
         }
     }
 }
@@ -100,16 +87,73 @@ mod tests {
             profile.machine_id_source,
             MachineIdSource::DerivedRefreshToken
         );
-        assert_eq!(profile.endpoint, "cli");
-        assert_eq!(
-            profile.ua_profile,
-            "kiro-cli-rust-1.3.15-streaming-0.1.16551"
-        );
+        assert_eq!(profile.endpoint, "cli-responses");
+        assert_eq!(profile.ua_profile, "kiro-cli-3.14.0-responses");
         assert!(!profile.machine_id_hash.contains("refresh-secret"));
         assert!(!profile.machine_id_hash.contains(&profile.machine_id));
 
         credentials.refresh_token = Some("other-secret".to_string());
         let other = AccountIdentityProfile::from_credentials(&credentials, &config);
         assert_ne!(profile.machine_id_hash, other.machine_id_hash);
+    }
+
+    #[test]
+    fn profile_protocol_follows_resolved_endpoint() {
+        let config = Config::default();
+        let cases = [
+            ("cli", "cli", "kiro-cli-rust-1.6.0-streaming-0.1.19636"),
+            (
+                "cli-responses",
+                "cli-responses",
+                "kiro-cli-3.14.0-responses",
+            ),
+            ("ide", "ide", "kiro-ide-js-1.0.34-codewhispererstreaming"),
+            ("ide-responses", "ide-responses", "kiro-ide-1.6.8-responses"),
+            ("responses", "responses", "kiro-ide-1.6.8-responses"),
+            (
+                "runtime",
+                "runtime",
+                "kiro-ide-js-1.0.34-codewhispererstreaming",
+            ),
+        ];
+        for (configured, expected_endpoint, expected_ua) in cases {
+            let credentials = KiroCredentials {
+                id: Some(1),
+                refresh_token: Some("refresh-secret".to_string()),
+                auth_method: Some("social".to_string()),
+                endpoint: Some(configured.to_string()),
+                ..Default::default()
+            };
+            let profile = AccountIdentityProfile::from_credentials(&credentials, &config);
+            assert_eq!(
+                profile.endpoint, expected_endpoint,
+                "configured={configured}"
+            );
+            assert_eq!(profile.ua_profile, expected_ua, "configured={configured}");
+        }
+
+        let api_key = KiroCredentials {
+            id: Some(2),
+            auth_method: Some("api_key".to_string()),
+            kiro_api_key: Some("ksk_test".to_string()),
+            endpoint: Some("responses".to_string()),
+            ..Default::default()
+        };
+        let profile = AccountIdentityProfile::from_credentials(&api_key, &config);
+        assert_eq!(profile.ua_profile, "kiro-cli-3.14.0-responses");
+
+        let mut ide_responses_config = Config::default();
+        ide_responses_config.default_endpoint = "ide".to_string();
+        ide_responses_config.ide_protocol_version = "responses".to_string();
+        let default_credentials = KiroCredentials {
+            id: Some(3),
+            refresh_token: Some("refresh-secret".to_string()),
+            auth_method: Some("social".to_string()),
+            ..Default::default()
+        };
+        let profile =
+            AccountIdentityProfile::from_credentials(&default_credentials, &ide_responses_config);
+        assert_eq!(profile.endpoint, "ide-responses");
+        assert_eq!(profile.ua_profile, "kiro-ide-1.6.8-responses");
     }
 }

@@ -42,7 +42,7 @@ use crate::kiro::endpoint::cli::{
 use crate::kiro::endpoint::responses::{CLI_RESPONSES_ENDPOINT_NAME, RESPONSES_ENDPOINT_NAME};
 use crate::kiro::endpoint::{
     EndpointOperation, EndpointRoutingPlan, KiroEndpoint, RequestContext, configured_upstream_url,
-    endpoint_auth_kind, resolve_endpoint_candidates,
+    endpoint_auth_kind, protocol_for_endpoint_name, resolve_endpoint_candidates_for_primary,
 };
 use crate::kiro::machine_id;
 use crate::kiro::model::available_models::{
@@ -2661,9 +2661,58 @@ mod tests {
             plan.preferred_endpoint(),
             crate::kiro::endpoint::responses::RESPONSES_ENDPOINT_NAME
         );
+        assert_eq!(plan.fallback_order(), ["ide".to_string()]);
+    }
+
+    #[test]
+    fn responses_wire_fallbacks_stay_inside_the_same_protocol_family() {
+        let mut cli_credentials = degrade_test_credential();
+        cli_credentials.endpoint = Some("cli-responses".to_string());
+        let plan = KiroProvider::inference_routing_plan(&cli_credentials, &Config::default());
+        assert_eq!(plan.preferred_endpoint(), "cli-responses");
+        assert_eq!(plan.fallback_order(), ["cli".to_string()]);
+
+        let mut ide_credentials = degrade_test_credential();
+        ide_credentials.endpoint = Some("ide-responses".to_string());
+        let plan = KiroProvider::inference_routing_plan(&ide_credentials, &Config::default());
+        assert_eq!(plan.preferred_endpoint(), "ide-responses");
+        assert_eq!(plan.fallback_order(), ["ide".to_string()]);
+
+        let mut api_key_responses = degrade_test_credential();
+        api_key_responses.auth_method = Some("api_key".to_string());
+        api_key_responses.kiro_api_key = Some("ksk_test".to_string());
+        api_key_responses.endpoint = Some("responses".to_string());
+        let plan = KiroProvider::inference_routing_plan(&api_key_responses, &Config::default());
+        assert_eq!(plan.preferred_endpoint(), "responses");
+        assert_eq!(plan.fallback_order(), ["cli".to_string()]);
+    }
+
+    #[test]
+    fn global_protocol_version_resolves_default_credentials_protocol() {
+        let credentials = degrade_test_credential();
+        let mut config = Config::default();
         assert_eq!(
-            plan.fallback_order(),
-            ["ide".to_string(), "cli".to_string()]
+            config.resolve_endpoint_for_credentials(&credentials),
+            "cli-responses"
+        );
+        assert_eq!(
+            config
+                .resolve_protocol_for_credentials(&credentials)
+                .ua_profile(),
+            "kiro-cli-3.14.0-responses"
+        );
+
+        config.default_endpoint = "ide".to_string();
+        config.ide_protocol_version = "responses".to_string();
+        assert_eq!(
+            config.resolve_endpoint_for_credentials(&credentials),
+            "ide-responses"
+        );
+        assert_eq!(
+            config
+                .resolve_protocol_for_credentials(&credentials)
+                .ua_profile(),
+            "kiro-ide-1.6.8-responses"
         );
     }
 
@@ -14395,8 +14444,10 @@ impl KiroProvider {
         config: &Config,
         operation: EndpointOperation,
     ) -> anyhow::Result<Vec<Arc<dyn KiroEndpoint>>> {
-        let names = resolve_endpoint_candidates(
+        let primary = config.resolve_endpoint_for_credentials(credentials);
+        let names = resolve_endpoint_candidates_for_primary(
             credentials,
+            &primary,
             self.endpoints.values().map(Arc::as_ref),
             &EndpointRoutingPlan::from_config(config),
             operation,
@@ -14540,13 +14591,7 @@ impl KiroProvider {
         endpoint_override: Option<&str>,
     ) -> EndpointRoutingPlan {
         let plan = EndpointRoutingPlan::from_config(config);
-        let resolved_primary = credentials
-            .endpoint
-            .as_deref()
-            .map(str::trim)
-            .filter(|endpoint| !endpoint.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| plan.preferred_endpoint().to_string());
+        let resolved_primary = config.resolve_endpoint_for_credentials(credentials);
         // P1-3：轮换只替换"本次请求的主端点"，故障转移候选顺序维持全局配置；
         // 显式端点凭据不轮换（override 恒为 None）。
         let rotated = endpoint_override.map(str::trim);
@@ -14558,30 +14603,35 @@ impl KiroProvider {
             None => plan,
         };
         if plan.enabled() {
-            return plan;
+            return EndpointRoutingPlan::new(primary.to_string(), true, plan.fallback_order().to_vec());
         }
-        // P1：旧 wire `cli` 在旗标探测开启时把 `cli-responses` 接为隐式降级候选，
-        // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发；认证过滤由
-        // `resolve_endpoint_candidates` 继续把关（cli-responses 支持 ApiKey）。
-        let fallback = match primary {
-            RESPONSES_ENDPOINT_NAME => vec![
-                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
-                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
-            ],
-            crate::kiro::endpoint::CLI_RESPONSES_ENDPOINT_NAME => vec![
-                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
-                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
-            ],
-            crate::kiro::endpoint::IDE_RESPONSES_ENDPOINT_NAME => vec![
-                crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
-                crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string(),
-            ],
+        // 新 wire 只在同一协议族内降级到旧 wire，避免 CLI/IDE 身份混用。
+        // 旧 wire `cli` 在旗标探测开启时把 `cli-responses` 接为隐式降级候选，
+        // 供 429（USER_REQUEST_RATE_EXCEEDED）降级重发。
+        let fallback = match primary.as_str() {
+            RESPONSES_ENDPOINT_NAME => {
+                let legacy = match protocol_for_endpoint_name(&primary, credentials) {
+                    Some(protocol)
+                        if protocol.family() == crate::kiro::endpoint::KiroProtocolFamily::Cli =>
+                    {
+                        crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()
+                    }
+                    _ => crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string(),
+                };
+                vec![legacy]
+            }
+            crate::kiro::endpoint::CLI_RESPONSES_ENDPOINT_NAME => {
+                vec![crate::kiro::endpoint::cli::CLI_ENDPOINT_NAME.to_string()]
+            }
+            crate::kiro::endpoint::IDE_RESPONSES_ENDPOINT_NAME => {
+                vec![crate::kiro::endpoint::ide::IDE_ENDPOINT_NAME.to_string()]
+            }
             CLI_ENDPOINT_NAME if config.kiro_cli_feature_config_probing_enabled => {
                 vec![CLI_RESPONSES_ENDPOINT_NAME.to_string()]
             }
-            _ => return plan,
+            _ => return EndpointRoutingPlan::new(primary, false, Vec::new()),
         };
-        EndpointRoutingPlan::new(primary.to_string(), true, fallback)
+        EndpointRoutingPlan::new(primary, true, fallback)
     }
 
     /// 解析推理请求的端点候选，并按缓存的特性旗标执行请求级降级。
@@ -14596,10 +14646,12 @@ impl KiroProvider {
     ) -> Vec<String> {
         // P1-3：开关关闭或门槛不满足时恒为 None，解析链与引入轮换前完全一致。
         let endpoint_override = self.endpoint_rotation_override(credentials, config);
-        let names = resolve_endpoint_candidates(
+        let plan = Self::inference_routing_plan(credentials, config, endpoint_override.as_deref());
+        let names = resolve_endpoint_candidates_for_primary(
             credentials,
+            plan.preferred_endpoint(),
             self.endpoints.values().map(Arc::as_ref),
-            &Self::inference_routing_plan(credentials, config, endpoint_override.as_deref()),
+            &plan,
             EndpointOperation::Inference,
         );
         let Some(FeatureConfigState::CreateResponseEnabled) = feature_config_state else {

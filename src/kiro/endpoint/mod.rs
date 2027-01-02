@@ -49,6 +49,87 @@ pub enum EndpointOperation {
     Mcp,
 }
 
+/// Upstream protocol family. CLI and IDE speak different request shapes and client identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KiroProtocolFamily {
+    Cli,
+    Ide,
+}
+
+impl KiroProtocolFamily {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cli => "cli",
+            Self::Ide => "ide",
+        }
+    }
+}
+
+/// Concrete protocol selected for a credential: family plus wire generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KiroProtocol {
+    CliLegacy,
+    CliResponses,
+    IdeLegacy,
+    IdeResponses,
+}
+
+impl KiroProtocol {
+    pub const fn family(self) -> KiroProtocolFamily {
+        match self {
+            Self::CliLegacy | Self::CliResponses => KiroProtocolFamily::Cli,
+            Self::IdeLegacy | Self::IdeResponses => KiroProtocolFamily::Ide,
+        }
+    }
+
+    pub const fn is_responses(self) -> bool {
+        matches!(self, Self::CliResponses | Self::IdeResponses)
+    }
+
+    pub const fn ua_profile(self) -> &'static str {
+        match self {
+            Self::CliLegacy => "kiro-cli-rust-1.6.0-streaming-0.1.19636",
+            Self::CliResponses => "kiro-cli-3.14.0-responses",
+            Self::IdeLegacy => "kiro-ide-js-1.0.34-codewhispererstreaming",
+            Self::IdeResponses => "kiro-ide-1.6.8-responses",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CliLegacy => "cli-legacy",
+            Self::CliResponses => "cli-responses",
+            Self::IdeLegacy => "ide-legacy",
+            Self::IdeResponses => "ide-responses",
+        }
+    }
+}
+
+/// Resolve the protocol identity for a concrete endpoint name.
+///
+/// `responses` is the legacy auto-identity endpoint: API-key credentials speak CLI while
+/// OAuth credentials speak IDE. Compatibility routes speak the IDE identity.
+pub fn protocol_for_endpoint_name(
+    endpoint_name: &str,
+    credentials: &KiroCredentials,
+) -> Option<KiroProtocol> {
+    match endpoint_name.trim() {
+        cli::CLI_ENDPOINT_NAME => Some(KiroProtocol::CliLegacy),
+        responses::CLI_RESPONSES_ENDPOINT_NAME => Some(KiroProtocol::CliResponses),
+        ide::IDE_ENDPOINT_NAME
+        | runtime::RUNTIME_ENDPOINT_NAME
+        | codewhisperer::CODEWHISPERER_ENDPOINT_NAME
+        | amazonq::AMAZONQ_ENDPOINT_NAME => Some(KiroProtocol::IdeLegacy),
+        responses::IDE_RESPONSES_ENDPOINT_NAME => Some(KiroProtocol::IdeResponses),
+        responses::RESPONSES_ENDPOINT_NAME => Some(if credentials.is_api_key_credential() {
+            KiroProtocol::CliResponses
+        } else {
+            KiroProtocol::IdeResponses
+        }),
+        _ => None,
+    }
+}
+
 /// 从凭据字段归一化端点候选链所需的认证类型。
 pub fn endpoint_auth_kind(credentials: &KiroCredentials) -> EndpointAuthKind {
     if credentials.is_api_key_credential() {
@@ -159,7 +240,8 @@ impl EndpointRoutingPlan {
 ///
 /// 主端点始终位于首位，即使策略关闭、候选不存在或主端点的能力声明暂未完善。
 /// 这保证了策略层接入前后的默认行为一致。只有开启策略后，候选端点才需要同时
-/// 满足：已注册、不是主端点、未重复，并声明支持当前认证类型。
+/// 满足：已注册、不是主端点、未重复、声明支持当前认证类型，并且与主端点属于
+/// 同一协议族（CLI/IDE 不得在回退链中混用身份）。
 pub fn resolve_endpoint_candidates<'a, I>(
     credentials: &KiroCredentials,
     registered: I,
@@ -172,14 +254,40 @@ where
     let primary_endpoint = credentials
         .endpoint
         .as_deref()
-        .unwrap_or(plan.preferred_endpoint())
-        .trim();
+        .map(str::trim)
+        .filter(|endpoint| !endpoint.is_empty())
+        .unwrap_or_else(|| plan.preferred_endpoint().trim());
+    resolve_endpoint_candidates_for_primary(
+        credentials,
+        primary_endpoint,
+        registered,
+        plan,
+        operation,
+    )
+}
+
+/// Same as [`resolve_endpoint_candidates`] but uses an already-resolved primary endpoint.
+///
+/// Callers with access to `Config` pass `Config::resolve_endpoint_for_credentials` so global
+/// protocol-version aliases and runtime protocol overrides stay authoritative.
+pub fn resolve_endpoint_candidates_for_primary<'a, I>(
+    credentials: &KiroCredentials,
+    primary_endpoint: &str,
+    registered: I,
+    plan: &EndpointRoutingPlan,
+    operation: EndpointOperation,
+) -> Vec<String>
+where
+    I: IntoIterator<Item = &'a dyn KiroEndpoint>,
+{
+    let primary_endpoint = primary_endpoint.trim();
     let mut candidates = vec![primary_endpoint.to_string()];
     if !plan.enabled() {
         return candidates;
     }
 
     let auth_kind = endpoint_auth_kind(credentials);
+    let primary_protocol = protocol_for_endpoint_name(primary_endpoint, credentials);
     let registered = registered
         .into_iter()
         .map(|endpoint| (endpoint.name(), endpoint))
@@ -188,13 +296,19 @@ where
 
     for name in plan.fallback_order() {
         let name = name.trim();
-        if name.is_empty() || !seen.insert(name.to_string()) {
+        if name.is_empty() || seen.contains(name) {
             continue;
         }
         let Some(endpoint) = registered.get(name) else {
             continue;
         };
+        if let Some(primary_protocol) = primary_protocol
+            && endpoint.protocol(credentials).family() != primary_protocol.family()
+        {
+            continue;
+        }
         if endpoint.supports_auth_kind(auth_kind) && endpoint.supports_operation(operation) {
+            seen.insert(name.to_string());
             candidates.push(name.to_string());
         }
     }
@@ -414,6 +528,11 @@ fn decode_json_hex4(hex: &[u8]) -> Option<u16> {
 pub trait KiroEndpoint: Send + Sync {
     /// 端点名称（对应 credentials.endpoint / config.defaultEndpoint 的取值）
     fn name(&self) -> &'static str;
+
+    /// 该端点实现对外使用的上游协议身份。
+    fn protocol(&self, credentials: &KiroCredentials) -> KiroProtocol {
+        protocol_for_endpoint_name(self.name(), credentials).unwrap_or(KiroProtocol::IdeLegacy)
+    }
 
     /// 声明该实现接受的凭据认证类型。
     ///
@@ -710,6 +829,99 @@ mod tests {
             ),
             vec!["cli"],
             "API-key 请求不能回退到 IDE OAuth 协议"
+        );
+    }
+
+    #[test]
+    fn endpoint_protocol_mapping_matches_request_identity() {
+        let social = KiroCredentials {
+            auth_method: Some("social".to_string()),
+            refresh_token: Some("refresh".to_string()),
+            ..Default::default()
+        };
+        let api_key = KiroCredentials {
+            auth_method: Some("api_key".to_string()),
+            kiro_api_key: Some("ksk_test".to_string()),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            IdeEndpoint::new().protocol(&social),
+            KiroProtocol::IdeLegacy
+        );
+        assert_eq!(
+            CliEndpoint::new().protocol(&api_key),
+            KiroProtocol::CliLegacy
+        );
+        assert_eq!(
+            ResponsesEndpoint::cli().protocol(&social),
+            KiroProtocol::CliResponses
+        );
+        assert_eq!(
+            ResponsesEndpoint::ide().protocol(&social),
+            KiroProtocol::IdeResponses
+        );
+        assert_eq!(
+            ResponsesEndpoint::new().protocol(&api_key),
+            KiroProtocol::CliResponses
+        );
+        assert_eq!(
+            ResponsesEndpoint::new().protocol(&social),
+            KiroProtocol::IdeResponses
+        );
+        assert_eq!(
+            RuntimeEndpoint::new().protocol(&social).family(),
+            KiroProtocolFamily::Ide
+        );
+    }
+
+    #[test]
+    fn endpoint_routing_plan_keeps_fallback_inside_protocol_family() {
+        let endpoints: Vec<Box<dyn KiroEndpoint>> = vec![
+            Box::new(ResponsesEndpoint::ide()),
+            Box::new(ResponsesEndpoint::cli()),
+            Box::new(IdeEndpoint::new()),
+            Box::new(CliEndpoint::new()),
+        ];
+        let social = KiroCredentials {
+            auth_method: Some("social".to_string()),
+            refresh_token: Some("refresh".to_string()),
+            ..Default::default()
+        };
+        let plan = EndpointRoutingPlan::new(
+            "ide-responses",
+            true,
+            vec![
+                "cli-responses".to_string(),
+                "ide".to_string(),
+                "cli".to_string(),
+            ],
+        );
+        assert_eq!(
+            resolve_endpoint_candidates(
+                &social,
+                registered_refs(&endpoints),
+                &plan,
+                EndpointOperation::Inference,
+            ),
+            vec!["ide-responses", "ide"],
+            "OAuth IDE 请求不能回退到 CLI responses 身份"
+        );
+
+        let cli_plan = EndpointRoutingPlan::new(
+            "cli-responses",
+            true,
+            vec!["ide-responses".to_string(), "ide".to_string()],
+        );
+        assert_eq!(
+            resolve_endpoint_candidates(
+                &social,
+                registered_refs(&endpoints),
+                &cli_plan,
+                EndpointOperation::Inference,
+            ),
+            vec!["cli-responses"],
+            "CLI responses 请求不能回退到 IDE 身份"
         );
     }
 
