@@ -195,9 +195,7 @@ impl ThinkingSignatureState {
             || contains(bytes, b"signature_delta")
             || contains(bytes, b"thinking_delta")
             || contains(bytes, b"content_block_stop")
-            || (self.synthesize
-                && !self.saw_thinking
-                && contains(bytes, b"content_block_start"));
+            || (self.synthesize && !self.saw_thinking && contains(bytes, b"content_block_start"));
         if !needs_scan {
             return bytes.to_vec();
         }
