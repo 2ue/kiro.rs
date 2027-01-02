@@ -14940,6 +14940,7 @@ fn generic_forwarding_strips_caller_fingerprint_and_proxy_headers() {
         ("accept-language", "zh-CN"),
         ("x-kiro-slot", "1"),
         ("x-slot-request-id", "req-internal"),
+        ("x-stainless-runtime", "node"),
         ("x-amz-user-agent", "internal"),
         ("x-custom", "kept"),
         ("anthropic-version", "2024-02-29"),
@@ -14966,6 +14967,7 @@ fn generic_forwarding_strips_caller_fingerprint_and_proxy_headers() {
         "accept-language",
         "x-kiro-slot",
         "x-slot-request-id",
+        "x-stainless-runtime",
         "x-amz-user-agent",
     ] {
         assert!(
@@ -15102,6 +15104,7 @@ fn header_overrides_reject_forwarding_and_browser_fingerprint_headers() {
         "accept-language",
         "x-kiro-slot",
         "x-slot-request-id",
+        "x-stainless-os",
     ] {
         assert!(
             normalize_external_pool_header_overrides(HashMap::from([(

@@ -15144,6 +15144,7 @@ fn is_sensitive_forward_header(lower: &str) -> bool {
         || lower.starts_with("x-kiro-")
         || lower.starts_with("x-slot-")
         || lower.starts_with("x-internal-")
+        || lower.starts_with("x-stainless-")
         || lower.starts_with("x-amz-")
         || lower.starts_with("x-goog-")
 }
